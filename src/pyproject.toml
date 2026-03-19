@@ -1,0 +1,31 @@
+[tool.poetry]
+name = "record-invoice"
+version = "0.1.0"
+description = ""
+authors = ["bpn21 <bpngaire@gmail.com>"]
+readme = "README.md"
+packages = [{include = "record_invoice"}]
+
+[tool.poetry.dependencies]
+python = ">=3.10,<4.0"
+Django="5.2"
+celery="*"
+django-celery-beat="*"
+psycopg2-binary="2.9.5"
+redis="*"
+django-cors-headers="3.14.0"
+python-dotenv="0.21.1"
+pytz="2022.6"
+datetime_nepali="*"
+gunicorn = "*"
+
+django-templated-email="*"
+pycryptodome="3.19.1"
+django-oauth-toolkit="2.2.0"
+djangorestframework="3.14.0"
+djangorestframework-simplejwt="5.2.2"
+
+
+[build-system]
+requires = ["poetry-core"]
+build-backend = "poetry.core.masonry.api"

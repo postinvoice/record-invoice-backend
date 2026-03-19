@@ -1,0 +1,147 @@
+# If your application is a simple Django app that runs in a single container,
+# a Dockerfile might be sufficient.
+#  If your application involves multiple services (e.g., web server, database), then a docker-compose.yml file might be more appropriate.
+
+version: "3.8"
+
+services:
+  api:
+    build:
+      context: src
+      dockerfile: docker/local/Dockerfile
+    command: python manage.py runserver 0.0.0.0:8000
+    volumes:
+      - ./src/:/app
+    ports:
+      - 8000:8000
+    depends_on:
+      - db
+      - cache
+      - worker
+      - beat
+    environment:
+      - TZ=Asia/Kathmandu
+      - PYTHONUNBUFFERED=1
+      # DB connection inside Docker network: service name + internal port 5432
+      - SQL_HOST=db
+      - SQL_PORT=5432
+      - SQL_DATABASE=recinv
+      - SQL_USER=postgres
+      - SQL_PASSWORD=macbookair
+      - SQL_ENGINE=django.db.backends.postgresql
+    # networks:
+    #   - mynetwork
+    env_file:
+      - ./src/config/.env
+    container_name: rec_inv
+
+  db:
+    container_name: recinv_db
+    image: postgres:14-alpine
+    # environment:
+    # - POSTGRES_DB=recinv
+    # - POSTGRES_USER=postgres
+    # - POSTGRES_PASSWORD=macbookair
+    # - REPLICATION_USER=replicator
+    # - REPLICATION_PASSWORD=replicator_pass
+    # - REPLICATION_CIDR=172.18.0.0/16
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./docker/postgres/primary/initdb:/docker-entrypoint-initdb.d:ro
+      # This maps a host folder containing scripts (initdb) into the container’s /docker-entrypoint-initdb.d directory as read-only (ro).
+      # PostgreSQL’s official Docker entrypoint automatically executes all .sh and .sql files in /docker-entrypoint-initdb.d during the first initialization of the database (only if $PGDATA is empty).
+      # Here, your scripts create the replication user and configure WAL settings.
+    ports:
+      - 5433:5432
+        # left represents the host machine
+  # db_replica_1:
+  #   # container_name: config_db_replica_1
+  #   image: postgres:13.4-alpine
+  #   environment:
+  #     - POSTGRES_DB=recinv
+  #     - POSTGRES_USER=postgres_replica_1
+  #     - POSTGRES_PASSWORD=macbookair_replica_1
+  #     - PRIMARY_HOST=recinv_db
+  #     - REPLICATION_USER=replicator
+  #     - REPLICATION_PASSWORD=replicator_pass
+  #   # networks:
+  #   #   - mynetwork
+  #   ports:
+  #     - 5434:5432
+  #       # left represents the host machine
+  #   volumes:
+  #     - postgres_data_replica1:/var/lib/postgresql/data
+  #     - ./docker/postgres/replica/docker-entrypoint-replica.sh:/docker-entrypoint-replica.sh:ro
+  #   command: ["/bin/bash", "/docker-entrypoint-replica.sh"]
+  # db_replica_2:
+  #   # container_name: config_db_replica_2
+  #   image: postgres:13.4-alpine
+  #   environment:
+  #     - POSTGRES_DB=config
+  #     - POSTGRES_USER=postgres_replica_2
+  #     - POSTGRES_PASSWORD=macbookair_replica_2
+  #     - PRIMARY_HOST=recinv_db
+  #     # - REPLICATION_USER=replicator
+  #     # - REPLICATION_PASSWORD=replicator_pass
+  #   volumes:
+  #     - postgres_data_replica2:/var/lib/postgresql/data
+  #     # Replica’s own persistent data directory (separate from primary).
+  #     # This mounts a Docker volume called postgres_data to the container’s PostgreSQL data directory ($PGDATA).
+  #     # Purpose: Persistent storage of your databases. Even if the container is deleted, the data remains.
+  #     - ./docker/postgres/replica/docker-entrypoint-replica.sh:/docker-entrypoint-replica.sh:ro
+  #     # Mounts a custom entrypoint script for the replica.
+  #     # Purpose: Handles replica initialization (running pg_basebackup from primary, creating standby.signal, configuring primary_conninfo, etc.).
+
+  #   command: ["/bin/bash", "/docker-entrypoint-replica.sh"]
+  #   # Ensures replica is correctly initialized from primary on first start.
+  #   # networks:
+  #   #   - mynetwork
+  #   ports:
+  #     - 5435:5432
+  #       # left represents the host machine
+
+  cache:
+    image: redis:7.0.4-alpine
+    ports:
+      - 6379:6379
+    expose:
+      - 6379
+    environment:
+      - REDIS_PASSWORD=recinv
+    command: redis-server --requirepass recinv
+    container_name: recinv_cache
+
+  worker:
+    build:
+      context: src
+      dockerfile: docker/local/Dockerfile
+    command: celery -A config worker --loglevel=info
+    volumes:
+      - ./src:/app
+    depends_on:
+      - cache
+    environment:
+      - TZ=Asia/Kathmandu
+    env_file:
+      - ./src/config/.env
+    container_name: celery_worker
+
+  beat:
+    build:
+      context: src
+      dockerfile: docker/local/Dockerfile
+    command: celery -A config beat --loglevel=info
+    volumes:
+      - ./src:/app
+    depends_on:
+      - cache
+    environment:
+      - TZ=Asia/Kathmandu
+    env_file:
+      - ./src/config/.env
+    container_name: celery_beat
+
+volumes:
+  postgres_data:
+  # postgres_data_replica1:
+  # postgres_data_replica2:

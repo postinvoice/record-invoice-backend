@@ -1,0 +1,43 @@
+from django.db import models
+from django.conf import settings
+
+
+# Create your models here.
+class Category(models.Model):
+    name = models.CharField(max_length=200, null=False, blank=False)
+    description = models.TextField()
+
+    class Meta:
+        db_table = '"expense_data"."category"'
+
+
+class Expense(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.DO_NOTHING,
+        related_name="expense",
+    )
+
+    date = models.DateTimeField()
+    category = models.ForeignKey("Category", on_delete=models.DO_NOTHING)
+    name = models.CharField(max_length=200, null=False, blank=False)
+    price = models.FloatField()
+    quantity = models.FloatField()
+
+    title = models.TextField(null=True, blank=True)
+    remarks = models.TextField(null=True, blank=True)
+    description = models.TextField(null=True, blank=True)
+    shipping_charge = models.TextField(null=True, blank=True)
+    total_amount = models.FloatField()
+    bs_date = models.CharField(null=True, blank=True)
+    # null=True → allows the database column to store NULL (important for existing rows).
+    # blank=True → allows Django forms and admin to leave this field empty (form-level validation).
+
+    class Meta:
+        db_table = '"expense_data"."expense"'
+        constraints = [
+            models.UniqueConstraint(
+                fields=["user", "name", "quantity", "price", "date"],
+                name="unique_expense_in_a_day",
+            )
+        ]

@@ -1,0 +1,793 @@
+import os
+import base64
+import jwt
+
+from datetime import datetime, timedelta, timezone as dt_timezone
+from django.conf import settings
+from django.contrib.auth import authenticate, get_user_model
+from django.db import transaction
+from django.utils import timezone
+
+from rest_framework import status
+from rest_framework.decorators import api_view
+from rest_framework.exceptions import APIException, ValidationError
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from rest_framework_simplejwt.exceptions import TokenError
+from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
+from rest_framework_simplejwt.tokens import RefreshToken
+from rest_framework_simplejwt.views import TokenRefreshView
+
+from apps.account.email import send_otp, forgot_password_send_otp
+from apps.account.models import User, OTP, UserToken, BlacklistedToken
+from apps.account.renderers import UserRenderer
+from apps.account.serializers import (
+    UserRegistationSerializer,
+    UserLoginSerializer,
+    UserProfileViewSerializer,
+    UserChangePasswordViewSerializer,
+    SendResetPasswordEmailViewSerializer,
+)
+
+# from apps.account.models import UserEncryptionKey
+# from apps.aes.aes import decrypt_text, unwrap_key, generate_salt, wrap_key
+# from apps.aes.decrypt import decrypt_attribute
+from .exceptions import MultileDeviceLoggedIn
+
+
+def get_tokens_for_user(refresh):
+    return {
+        "refresh": str(refresh),
+        "access": str(refresh.access_token),
+    }
+
+
+class UserRegistrationView(APIView):
+    permission_classes = [AllowAny]
+    print("HERE I AM at registration view...........")
+
+    def post(self, request, format=None):
+        print("HERE I AM at registration view...........POST")
+        serializer = UserRegistationSerializer(data=request.data)
+        device_info = request.META.get("HTTP_USER_AGENT", "") + str(
+            request.data.get("screen_size")
+        )
+        print("HERE I AM at registration view")
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    # password = serializer.validated_data.get("password")
+                    # username = serializer.validated_data.get("username")
+                    # email = serializer.validated_data.get("email")
+                    # name = serializer.validated_data.get("name")
+                    # name = serializer.validated_data.get("organization_name")
+                    user = serializer.save()  # This calls the create() method
+
+                    refresh = RefreshToken.for_user(user)
+
+                    token = get_tokens_for_user(refresh)
+                    decoded_token = jwt.decode(
+                        str(refresh),
+                        settings.SECRET_KEY,
+                        algorithms=["HS256"],
+                    )
+                    expiry_time = datetime.fromtimestamp(
+                        decoded_token.get("exp"), dt_timezone.utc
+                    )
+                    try:
+                        UserToken.objects.create(
+                            user=user,
+                            token=token["refresh"],
+                            access_token=(token["access"]),
+                            refresh_token=(refresh),
+                            device_info=device_info,
+                            expiry_time=expiry_time,
+                        )
+                    except Exception as e:
+                        print("ERRR>>>>>>>>>>>>", e)
+                    return Response(
+                        {
+                            "token": token,
+                            "message": "Registration Successful",
+                            "status": status.HTTP_201_CREATED,
+                        },
+                        status=status.HTTP_201_CREATED,
+                    )
+
+            except Exception as e:
+                print("HERE I AM at registration error")
+                import traceback
+
+                traceback.print_exc()
+                return Response(
+                    {"error": str(e)},
+                    status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                )
+        else:
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class UserLoginView(APIView):
+    # renderer_classes = [UserRenderer]
+    def post(self, request, format=None):
+        print("Request Origin:", request.headers.get("Origin"))
+        print("Request Host:", request.get_host())
+        # request.session.clear()
+        try:
+            serializer = UserLoginSerializer(data=request.data)
+            serializer.is_valid(raise_exception=True)
+            username = serializer.validated_data.get("username")
+            password = serializer.validated_data.get("password")
+            user = authenticate(username=username, password=password)
+
+            if user is None:
+                raise ValidationError("Password or Username did not match")
+            refresh = RefreshToken.for_user(user)
+            access_token = str(refresh.access_token)
+            refresh_token = str(refresh)
+
+            decoded_token = jwt.decode(
+                refresh_token, settings.SECRET_KEY, algorithms=["HS256"]
+            )
+            expiry_time = datetime.fromtimestamp(
+                decoded_token.get("exp"), dt_timezone.utc
+            )
+
+            device_info = str(request.META.get("HTTP_USER_AGENT", "")) + str(
+                request.data.get("screen_size")
+            )
+
+            user_device = UserToken.objects.filter(user=user, device_info=device_info)
+
+            # if user_device.exists():
+            #     token = UserToken.objects.get(user=user)
+            #     old_refresh = UserToken.objects.get(user=user).token
+            #     user_tokens = UserToken.objects.filter(user=user).count()
+            #     token.token = refresh_token
+            #     token.access_token = access_token
+            #     expiry_time = expiry_time
+            #     token.save()
+
+            #     # if user_tokens > 1:
+            #     #     BlacklistedToken.objects.create(token=old_refresh)
+
+            #     if user_device.exists():
+            #         return Response(
+            #             {
+            #                 "token": {
+            #                     "refresh": refresh_token,
+            #                     "access": access_token,
+            #                 },
+            #                 "message": "Login Successful",
+            #                 "reason": "SAVED DEVICE",
+            #             },
+            #             status=status.HTTP_200_OK,
+            #         )
+
+            try:
+                active_tokens_count = UserToken.objects.filter(user=user).count()
+
+                if active_tokens_count >= 3:
+                    try:
+                        email = user.email
+                        raise MultileDeviceLoggedIn(
+                            detail=f"Device Limit exceeded, Otp has been successfully sent to {email}",
+                            otp=send_otp(email, user)
+                            if os.environ.get("DEBUG")
+                            else "****",
+                            id=user.id,
+                        )
+                    except MultileDeviceLoggedIn as exc:
+                        return Response(exc.detail, status=exc.status_code)
+                    except Exception as e:
+                        return Response(
+                            {"detail....", str(e)}, status=status.HTTP_400_BAD_REQUEST
+                        )
+                else:
+                    UserToken.objects.create(
+                        user=User.objects.get(id=user.id),
+                        token=refresh_token,
+                        access_token=access_token,
+                        refresh_token=refresh_token,
+                        device_info=device_info,
+                        expiry_time=expiry_time,
+                    )
+
+                return Response(
+                    {
+                        "token": {
+                            "refresh": refresh_token,
+                            "access": access_token,
+                        },
+                        "message": "Login Successful",
+                    },
+                    status=status.HTTP_200_OK,
+                )
+            except Exception as e:
+                return Response(
+                    {"error": str(e)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        except ValidationError as e:
+            import traceback
+
+            traceback.print_exc()
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        except MultileDeviceLoggedIn as e:
+            return Response({"error": str(e)}, status=status.HTTP_412_BAD_REQUEST)
+
+        except Exception as e:
+            return Response(
+                {"detail": f"Internal Server Error {e}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class UserProfileView(APIView):
+    renderer_classes = [UserRenderer]
+
+    def get(self, request, format=None):
+        serializer = UserProfileViewSerializer(request.user)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class UserLogoutView(APIView):
+    def post(self, request):
+        auth_header = request.headers.get("Authorization")
+        if not auth_header or not auth_header.startswith("Bearer"):
+            return Response(
+                {"message": "Authorization header missing or invalid."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        else:
+            access_token = auth_header.split(" ")[1]
+
+        device_info = request.META.get("HTTP_USER_AGENT", "") + str(
+            request.data.get("screen_size")
+        )
+        try:
+            userDevice = UserToken.objects.get(
+                user=request.user, access_token=access_token
+            )
+            userDevice.delete()
+        except UserToken.DoesNotExist:
+            pass
+        except Exception as e:
+            print(f"ERROR: ....{repr(e)}")
+
+        refresh_token = request.data.get("token")
+        authorization = request.headers.get("Authorization")
+        if authorization and authorization.startswith("Bearer "):
+            access_token = authorization.split("Bearer ")[1]
+        if refresh_token:
+            BlacklistedToken.objects.get_or_create(token=refresh_token)
+            BlacklistedToken.objects.get_or_create(token=access_token)
+        request.session.clear()
+
+        return Response(
+            {"message": "User logged out successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class NoOldRefreshToken(APIException):
+    status_code = 400
+    detail_message = "Refresh token is required"
+
+
+class CustomRefreshTokenView(TokenRefreshView):
+    def post(self, request, *args, **kwargs):
+        User = get_user_model()
+
+        old_refresh = request.data.get("refresh", None)
+
+        if not old_refresh:
+            # return Response(
+            #     {"error": "Refresh token is required"},
+            #     status=status.HTTP_400_BAD_REQUEST,
+            # )
+            raise NoOldRefreshToken
+
+        try:
+            # Validate the token
+            valid_old_refresh = RefreshToken(old_refresh)
+
+            authorization = request.headers.get("Authorization")
+            if authorization and authorization.startswith("Bearer "):
+                access_token = authorization.split("Bearer ")[1]
+
+            user_id = valid_old_refresh.payload.get("user_id")
+            valid_old_refresh = str(valid_old_refresh)
+
+            try:
+                user = User.objects.get(id=user_id)
+            except User.DoesNotExist:
+                return Response(
+                    {"error": "User not found"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                BlacklistedToken.objects.get(token=valid_old_refresh)
+                return Response(
+                    {"error": "Token already blacklisted"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            except BlacklistedToken.DoesNotExist:
+                BlacklistedToken.objects.get_or_create(token=valid_old_refresh)
+                BlacklistedToken.objects.get_or_create(token=access_token)
+
+            refresh = RefreshToken.for_user(user)
+            request.session.set_expiry(10000)
+            new_refresh = str(refresh)
+            decoded_token = jwt.decode(
+                new_refresh,
+                settings.SECRET_KEY,
+                algorithms=["HS256"],
+            )
+            expiry_time = datetime.fromtimestamp(
+                decoded_token.get("exp"), dt_timezone.utc
+            )
+            try:
+                user_token = UserToken.objects.get(refresh_token=valid_old_refresh)
+                token = get_tokens_for_user(refresh)
+                user_token.token = token["refresh"]
+                user_token.refresh_token = token["refresh"]
+                user_token.access_token = token["access"]
+                user_token.expiry_time = expiry_time
+                user_token.save()
+                return Response(
+                    {
+                        "token": token,
+                        "message": "Login Successful",
+                        "reason": "REFRESHED",
+                    },
+                    status=status.HTTP_200_OK,
+                )
+
+                return Response(
+                    token,
+                    status=status.HTTP_200_OK,
+                )
+            except Exception as e:
+                import traceback
+
+                traceback.print_exc()
+                return Response(
+                    {"detail: ", repr(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+        except TokenError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+
+            return Response(
+                {
+                    "error": "Unexpected error occurred",
+                    "detail": str(e),
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+@api_view(["POST"])
+def reset_profile(request):
+    user = request.user
+    password = request.query_params.get("password")
+
+    if not password:
+        raise ValidationError("Password is required")
+    if not user.check_password(password):
+        raise ValidationError("Wrong Password")
+    try:
+        with transaction.atomic():
+            user.invoice.all().delete()
+            user.purchase_order.all().delete()
+            user.expense.all().delete()
+            user.sales_product.all().delete()
+            user.sales_client.all().delete()
+            user.purchase_product.all().delete()
+            user.purchase_supplier.all().delete()
+            user.credit_note.all().delete()
+
+            return Response(
+                {"detail": "Profile reset successful."}, status=status.HTTP_200_OK
+            )
+
+    except Exception as e:
+        return Response(
+            {
+                "detail": f"Profile reset successful.{e}",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+
+class UserChangePasswordView(APIView):
+    def post(self, request):
+        """
+        Change password without touching ANY data records!
+        Only the key wrapping changes, not the data!
+        """
+
+        old_password = request.data.get("old_password")
+        new_password = request.data.get("new_password")
+        if not new_password or not old_password:
+            raise ValidationError("Old Password and New Password is required")
+
+        # Get the user's key record
+        # key_record = UserEncryptionKey.objects.get(user=request.user)
+
+        # Unwrap the encryption key using OLD password
+        # orginal_encryption_key = unwrap_key(
+        #     key_record.wrapped_key,
+        #     old_password,  # "oldpass123"
+        #     key_record.salt,
+        # )
+
+        # Generate new salt for new password
+        # new_salt_bytes = os.urandom(16)  # This returns raw bytes
+        # new_salt = base64.b64encode(new_salt_bytes).decode()  # base64 string
+
+        # Re-wrap the SAME encryption key with NEW password
+        # new_wrapped_key = wrap_key(
+        #     orginal_encryption_key,  # Same key!
+        #     new_password,  # "newpass456"
+        #     new_salt,
+        # )
+        # Update ONLY the key record - NO data records touched!
+        # key_record.wrapped_key = new_wrapped_key
+        # key_record.salt = new_salt
+        # try:
+        # key_record.save()
+        request.user.set_password(new_password)
+        request.user.save()
+        # update_session_auth_hash(request, request.user)
+        # return Response("DONE")
+        # except Exception as e:
+        # return Response({"detail": e}, status=status.HTTP_200_OK)
+
+
+class SendResetPasswordEmailView(APIView):
+    renderer_classes = [UserRenderer]
+
+    def post(self, request, format=None):
+        serializer = SendResetPasswordEmailViewSerializer(data=request.data)
+        if serializer.is_valid(raise_exception=True):
+            return Response(
+                {"msg": "Password reset sent. Please check you email."},
+                status=status.HTTP_200_OK,
+            )
+        else:
+            return ValidationError("error")
+
+
+class UserPasswordResetView(APIView):
+    renderer_classes = [UserRenderer]
+
+    def post(self, request, uid, token, format=None):
+        serializer = SendResetPasswordEmailViewSerializer(
+            data=request.data, context={"uid": uid, "token": token}
+        )
+        if serializer.is_valid(raise_exception=True):
+            return Response({"msg": "Password reset successfully"})
+        else:
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class SendOtpView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        email = request.user.email
+        send_otp(email, request)
+        return Response(
+            {"message": f"Otp has been successfully send to {email}"},
+            status=status.HTTP_200_OK,
+        )
+
+
+class SendResetPasswordOtpView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        email = request.data.get("email", None)
+        username = request.data.get("username", None)
+        if email is None or username is None:
+            return ValidationError("Email and Username is required")
+        forgot_password_send_otp(email, username)
+        return Response(
+            {"message": f"Otp has been successfully send to {email}"},
+            status=status.HTTP_200_OK,
+        )
+
+
+class VerifyOtpView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        otp = request.data.get("otp")
+        username = request.data.get("username", None)
+        email = request.data.get("email", None)
+
+        current_time = timezone.now()
+        try:
+            if username and email:
+                user = User.objects.get(email=email, username=username)
+            if username:
+                user = User.objects.get(username=username)
+            else:
+                user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            return Response({"error": "User not found"}, status=404)
+        user_otp = OTP.objects.filter(user=user).order_by("created_at")
+        last_otp = user_otp.last()
+        otp_created_at = last_otp.created_at
+        time_difference = current_time - otp_created_at
+        device_info = request.META.get("HTTP_USER_AGENT", "") + str(
+            request.data.get("screen_size")
+        )
+
+        if time_difference < timedelta(minutes=5):
+            if int(last_otp.otp) == int(otp):
+                user.is_varified = True
+
+                active_tokens_count = UserToken.objects.filter(user=user).count()
+
+                if active_tokens_count > 1:
+                    oldest_token = (
+                        UserToken.objects.filter(user=user)
+                        .order_by("created_at")
+                        .first()
+                    )
+                    BlacklistedToken.objects.get_or_create(
+                        token=oldest_token.refresh_token
+                    )
+                    BlacklistedToken.objects.get_or_create(
+                        token=oldest_token.access_token
+                    )
+                    oldest_token.delete()
+                    # all_avaliable_tokens = UserToken.objects.filter(user=user)
+                    # for token in all_avaliable_tokens:
+                    # BlacklistedToken.objects.create(token=token.token)
+
+                refresh = RefreshToken.for_user(user)
+                access_token = str(refresh.access_token)
+                decoded_token = jwt.decode(
+                    str(refresh), settings.SECRET_KEY, algorithms=["HS256"]
+                )
+                expiry_time = datetime.fromtimestamp(
+                    decoded_token.get("exp"), dt_timezone.utc
+                )
+                try:
+                    UserToken.objects.create(
+                        user=user,
+                        token=str(refresh),
+                        access_token=(access_token),
+                        refresh_token=(refresh),
+                        device_info=device_info,
+                        expiry_time=expiry_time,
+                    )
+                except Exception as e:
+                    print("ERRR>>>>>>>>>>>>", e)
+                return Response(
+                    {
+                        "message": "OTP verified",
+                        "token": {
+                            "refresh": str(refresh),
+                            "access": access_token,
+                        },
+                    },
+                    status=status.HTTP_200_OK,
+                )
+            else:
+                return Response(
+                    {"error": "Invalid OTP"}, status=status.HTTP_400_BAD_REQUEST
+                )
+        else:
+            return Response(
+                {"error": "OTP expired"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+
+class NewPasswordView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        email = request.data.get("email", None)
+        new_password = request.data.get("new_password", None)
+        confirm_password = request.data.get("confirm_password", None)
+        if not new_password == confirm_password:
+            raise ValidationError("Password did not match")
+        try:
+            user = User.objects.get(email=email)
+        except User.DoesNotExist:
+            raise ValidationError("User does not exist")
+
+        user.set_password(new_password)
+        user.save()
+        return Response(
+            {"detail": "Password reset successfully"}, status=status.HTTP_200_OK
+        )
+
+
+class UserLogoutView(APIView):
+    def post(self, request):
+        auth_header = request.headers.get("Authorization")
+        if not auth_header or not auth_header.startswith("Bearer"):
+            return Response(
+                {"message": "Authorization header missing or invalid."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+        else:
+            access_token = auth_header.split(" ")[1]
+
+        device_info = request.META.get("HTTP_USER_AGENT", "") + str(
+            request.data.get("screen_size")
+        )
+        try:
+            userDevice = UserToken.objects.get(
+                user=request.user, access_token=access_token
+            )
+            userDevice.delete()
+        except UserToken.DoesNotExist:
+            pass
+        except Exception as e:
+            print(f"ERROR: ....{repr(e)}")
+
+        refresh_token = request.data.get("token")
+        authorization = request.headers.get("Authorization")
+        if authorization and authorization.startswith("Bearer "):
+            access_token = authorization.split("Bearer ")[1]
+        if refresh_token:
+            BlacklistedToken.objects.get_or_create(token=refresh_token)
+            BlacklistedToken.objects.get_or_create(token=access_token)
+        request.session.clear()
+
+        return Response(
+            {"message": "User logged out successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+class NoOldRefreshToken(APIException):
+    status_code = 400
+    detail_message = "Refresh token is required"
+
+
+class CustomRefreshTokenView(TokenRefreshView):
+    def post(self, request, *args, **kwargs):
+        User = get_user_model()
+
+        old_refresh = request.data.get("refresh", None)
+
+        if not old_refresh:
+            # return Response(
+            #     {"error": "Refresh token is required"},
+            #     status=status.HTTP_400_BAD_REQUEST,
+            # )
+            raise NoOldRefreshToken
+
+        try:
+            # Validate the token
+            valid_old_refresh = RefreshToken(old_refresh)
+
+            authorization = request.headers.get("Authorization")
+            if authorization and authorization.startswith("Bearer "):
+                access_token = authorization.split("Bearer ")[1]
+
+            user_id = valid_old_refresh.payload.get("user_id")
+            valid_old_refresh = str(valid_old_refresh)
+
+            try:
+                user = User.objects.get(id=user_id)
+            except User.DoesNotExist:
+                return Response(
+                    {"error": "User not found"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                BlacklistedToken.objects.get(token=valid_old_refresh)
+                return Response(
+                    {"error": "Token already blacklisted"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            except BlacklistedToken.DoesNotExist:
+                BlacklistedToken.objects.get_or_create(token=valid_old_refresh)
+                BlacklistedToken.objects.get_or_create(token=access_token)
+
+            refresh = RefreshToken.for_user(user)
+            request.session.set_expiry(10000)
+            new_refresh = str(refresh)
+            decoded_token = jwt.decode(
+                new_refresh,
+                settings.SECRET_KEY,
+                algorithms=["HS256"],
+            )
+            expiry_time = datetime.fromtimestamp(
+                decoded_token.get("exp"), dt_timezone.utc
+            )
+            try:
+                user_token = UserToken.objects.get(refresh_token=valid_old_refresh)
+                token = get_tokens_for_user(refresh)
+                user_token.token = token["refresh"]
+                user_token.refresh_token = token["refresh"]
+                user_token.access_token = token["access"]
+                user_token.expiry_time = expiry_time
+                user_token.save()
+                return Response(
+                    {
+                        "token": token,
+                        "message": "Login Successful",
+                        "reason": "REFRESHED",
+                    },
+                    status=status.HTTP_200_OK,
+                )
+
+                return Response(
+                    token,
+                    status=status.HTTP_200_OK,
+                )
+            except Exception as e:
+                import traceback
+
+                traceback.print_exc()
+                return Response(
+                    {"detail: ", repr(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+                )
+
+        except TokenError as e:
+            return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+
+            return Response(
+                {
+                    "error": "Unexpected error occurred",
+                    "detail": str(e),
+                },
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+@api_view(["POST"])
+def reset_profile(request):
+    user = request.user
+    password = request.query_params.get("password")
+
+    if not password:
+        raise ValidationError("Password is required")
+    if not user.check_password(password):
+        raise ValidationError("Wrong Password")
+    try:
+        with transaction.atomic():
+            user.invoice.all().delete()
+            user.purchase_order.all().delete()
+            user.expense.all().delete()
+            user.sales_product.all().delete()
+            user.sales_client.all().delete()
+            user.purchase_product.all().delete()
+            user.purchase_supplier.all().delete()
+            user.credit_note.all().delete()
+
+            return Response(
+                {"detail": "Profile reset successful."}, status=status.HTTP_200_OK
+            )
+
+    except Exception as e:
+        return Response(
+            {
+                "detail": f"Profile reset successful.{e}",
+            },
+            status=status.HTTP_400_BAD_REQUEST,
+        )

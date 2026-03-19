@@ -1,0 +1,67 @@
+from rest_framework import serializers
+from apps.purchase.models import (
+    Product,
+    PurchaseOrder,
+    Category,
+    Supplier,
+    PurchaseOrderProduct,
+    Payment,
+)
+
+
+class ProductSerialier(serializers.ModelSerializer):
+    class Meta:
+        model = Product
+        fields = "__all__"
+
+
+class CategoriesSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Category
+        fields = "__all__"
+
+
+# PurchaseOrderProductSerializer
+class PurchaseOrderProductSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = PurchaseOrderProduct
+        fields = "__all__"
+
+
+class PurchaseOrderProductForResposeSerializer(serializers.ModelSerializer):
+    product = ProductSerialier(read_only=True)
+
+    class Meta:
+        model = PurchaseOrderProduct
+        fields = "__all__"
+
+
+class SupplierSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Supplier
+        db_table = "supplier"
+        fields = "__all__"
+
+
+class PurchaseOrderSerializer(serializers.ModelSerializer):
+    category = CategoriesSerializer(read_only=True)
+
+    class Meta:
+        model = PurchaseOrder
+        fields = "__all__"
+
+
+class PaymentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Payment
+        db_table = "purchase_payment"
+        fields = "__all__"
+
+
+class PurchaseOrderForPOResponseSerializer(serializers.ModelSerializer):
+    products = PurchaseOrderProductForResposeSerializer(many=True, read_only=True)
+    payments = PaymentSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = PurchaseOrder
+        fields = "__all__"

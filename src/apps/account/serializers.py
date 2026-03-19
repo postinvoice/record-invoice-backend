@@ -1,0 +1,369 @@
+from rest_framework import serializers
+from django.contrib.auth import authenticate
+from apps.account.models import User
+from django.utils.encoding import smart_str, force_bytes
+from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
+from django.contrib.auth.tokens import PasswordResetTokenGenerator
+
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from django.db import transaction
+from rest_framework_simplejwt.tokens import RefreshToken
+import jwt
+from django.conf import settings
+from datetime import datetime, timezone
+from rest_framework import serializers
+
+
+"""
+The password2 field in your UserRegistationSerializer should be a serializers.CharField instead of a models.CharField. The serializers.CharField is used to define how the field should be serialized, whereas models.CharField is used to define how the field should be stored in the database.
+"""
+
+from rest_framework import serializers
+from .models import User
+
+
+class UserRegistationSerializer(serializers.ModelSerializer):
+    password2 = serializers.CharField(style={"input_type": "password"}, write_only=True)
+
+    class Meta:
+        model = User
+        fields = [
+            "username",
+            "password",
+            "email",
+            "name",
+            "password2",
+            "organization_name",
+            "email",
+        ]
+        extra_kwargs = {"password": {"write_only": True}}
+
+    def validate(self, attrs):
+        password = attrs.get("password")
+        password2 = attrs.get("password2")
+
+        if password != password2:
+            raise serializers.ValidationError(
+                "Password and Confirm password does not match"
+            )
+
+        return attrs
+
+    def create(self, validated_data):
+        # Remove password2 from validated_data, it was use to validate password1 and passord2
+        validated_data.pop("password2", None)
+
+        # Create user using the manager method
+        # calling creat_user method! not create method, using create method will save raw password which is insecure and incorrect.
+        user = User.objects.create_user(
+            username=validated_data.get("username"),
+            password=validated_data.get("password"),
+            email=validated_data.get("email"),
+            name=validated_data.get("name"),
+            organization_name=validated_data.get("organization_name"),
+        )
+        return user
+
+
+class UserProfileSerializer(serializers.ModelSerializer):
+    """Serializer for displaying decrypted user data"""
+
+    class Meta:
+        model = User
+        fields = [
+            "id",
+            "username",
+            "email",
+            "name",
+            "is_active",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "username", "created_at", "updated_at"]
+
+
+class UserRegistrationView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request, format=None):
+        serializer = UserRegistationSerializer(data=request.data)
+
+        if serializer.is_valid():
+            try:
+                with transaction.atomic():
+                    print("Starting user registration...")
+                    user = (
+                        serializer.save()
+                    )  # This calls create() -> create_user() -> save()
+
+                    print(f"User {user.username} created successfully")
+
+                    # Generate tokens
+                    refresh = RefreshToken.for_user(user)
+                    token = {
+                        "refresh": str(refresh),
+                        "access": str(refresh.access_token),
+                    }
+
+                    # Store token info if needed
+                    device_info = request.META.get("HTTP_USER_AGENT", "") + str(
+                        request.data.get("screen_size", "")
+                    )
+
+                    # Decode token for expiry time
+                    decoded_token = jwt.decode(
+                        str(refresh.access_token),
+                        settings.SECRET_KEY,
+                        algorithms=["HS256"],
+                    )
+                    expiry_time = datetime.fromtimestamp(
+                        decoded_token.get("exp"), timezone.utc
+                    )
+
+                    # Create user token record (assuming you have this model)
+                    # UserToken.objects.create(
+                    #     user=user,
+                    #     token=token["access"],
+                    #     device_info=device_info,
+                    #     expiry_time=expiry_time,
+                    # )
+
+                    return Response(
+                        {
+                            "token": token,
+                            "message": "Registration Successful",
+                            "user_id": user.id,
+                            "username": user.username,
+                        },
+                        status=status.HTTP_201_CREATED,
+                    )
+
+            except Exception as e:
+                print(f"Registration failed: {e}")
+                return Response(
+                    {"error": "Registration failed", "details": str(e)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class UserProfileView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        """Get decrypted user profile data"""
+        password = request.GET.get("password")
+
+        if not password:
+            return Response(
+                {"error": "Password required for decryption"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            decrypted_data = request.user.decrypt_for_user(password)
+            return Response(decrypted_data, status=status.HTTP_200_OK)
+
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to decrypt user data: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def patch(self, request):
+        """Update user profile with encryption"""
+        password = request.data.get("password")
+
+        if not password:
+            return Response(
+                {"error": "Password required for encryption"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            # Verify password first
+            if not request.user.check_password(password):
+                return Response(
+                    {"error": "Invalid password"}, status=status.HTTP_400_BAD_REQUEST
+                )
+
+            # Get encryption key
+            if settings.ENABLE_ENCRYPTION:
+                key_record = UserEncryptionKey.objects.get(user=request.user)
+                actual_key = unwrap_key(
+                    key_record.wrapped_key, password, key_record.salt
+                )
+
+                # Update fields
+                fields_to_update = []
+
+                if "email" in request.data:
+                    request.user.email = encrypt_text(request.data["email"], actual_key)
+                    fields_to_update.append("email")
+
+                if "name" in request.data:
+                    request.user.name = encrypt_text(request.data["name"], actual_key)
+                    fields_to_update.append("name")
+
+                if fields_to_update:
+                    request.user.save(update_fields=fields_to_update)
+
+            return Response(
+                {"message": "Profile updated successfully"}, status=status.HTTP_200_OK
+            )
+
+        except Exception as e:
+            return Response(
+                {"error": f"Update failed: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+class UserLoginSerializer(serializers.Serializer):
+    # ❌ Don't use ModelSerializer for login.
+    username = serializers.CharField()
+    password = serializers.CharField(write_only=True)
+
+    def validate(self, attrs):
+        username = attrs.get("username")
+        password = attrs.get("password")
+
+        if not username or not password:
+            raise serializers.ValidationError(
+                "Both username and password are required."
+            )
+
+        # Use the correct field: if your USERNAME_FIELD is email, change this
+
+        user = authenticate(username=username, password=password)
+
+        if not user:
+            raise serializers.ValidationError("Invalid credentials.")
+
+        # attrs["user"] = user
+        return attrs
+
+
+"""The reason you need to define email in the serializer even though it's already in the User model is that the serializer defines the structure of the data that is being sent to the server.
+In this case, the UserLoginSerializer is used to serialize and validate the data sent from the client-side to the server-side during login. It expects the data to have an email field and a password field.
+If you don't define the email field in the serializer, the serializer won't be able to validate the email field in the incoming data, and hence the validation fails, and it throws the error "user with this email already exists."
+However, when you define the email field in the serializer, the serializer is able to validate the email field in the incoming data, and if it's valid, the authentication process happens, and you get the response "Login Successful."
+So, even though the email field is already defined in the User model, you still need to define it in the serializer as well to ensure that the incoming data is validated correctly."""
+
+import base64
+from django.db import transaction
+
+
+class UserProfileViewSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = User
+        fields = ["id", "email", "organization_name", "email"]
+
+
+class UserChangePasswordViewSerializer(serializers.Serializer):
+    old_password = serializers.CharField(
+        max_length=255, style={"input_type": "password"}, write_only=True
+    )
+    password = serializers.CharField(
+        max_length=255, style={"input_type": "password"}, write_only=True
+    )
+    password2 = serializers.CharField(
+        max_length=255, style={"input_type": "password"}, write_only=True
+    )
+
+    class Meta:
+        fields = ["old_password", "password", "password2"]
+
+    def validate(self, attrs):
+        old_password = attrs.get("old_password")
+        password = attrs.get("password")
+        password2 = attrs.get("password2")
+        user = self.context.get("user")
+
+        if password != password2:
+            raise serializers.ValidationError(
+                "Password and Confirm Password don't match"
+            )
+
+        # Check if the old password matches the user's current password
+        if not authenticate(username=user.email, password=old_password):
+            raise serializers.ValidationError("Old password is incorrect")
+
+        # CRITICAL: Re-wrap encryption key with new password
+        try:
+            with transaction.atomic():
+                # Now it's safe to change the user's password
+                user.set_password(password)
+                user.save()
+
+        except Exception as e:
+            raise serializers.ValidationError(
+                f"Failed to re-wrap encryption key: {str(e)}"
+            )
+
+        return attrs
+
+
+class SendResetPasswordEmailViewSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=255)
+
+    class Meta:
+        fields = ["email"]
+
+    def validate(self, attrs):
+        email = attrs.get("email")
+        if User.objects.filter(email=email).exists():
+            user = User.objects.get(email=email)
+            uid = urlsafe_base64_encode(force_bytes(user.id))
+            print("encoded uid", uid)
+            token = PasswordResetTokenGenerator().make_token(user)
+            print("password Reset Token", token)
+            link = "http://localhost:8080/api/account/reset/" + uid + "/" + token
+            print("Password reset link", link)
+            # Send Email
+            return attrs
+
+        else:
+            raise ValidationError("you are Registered User")
+
+
+class UserPasswordResetSerializer(serializers.Serializer):
+    password = serializers.CharField(
+        max_length=255, style={"input_type": "password"}, write_only=True
+    )
+    password2 = serializers.CharField(
+        max_length=255, style={"input_type": "password"}, write_only=True
+    )
+
+    class Meta:
+        fields = ["password", "password2"]
+
+    def validate(self, attrs):
+        password = attrs.get("password")
+        password2 = attrs.get("password2")
+        # user = self.context.get('user')
+        uid = self.context.get("uid")
+        token = self.context.get("token")
+        if password != password2:
+            raise serializers.ValidationError(
+                "password and conform Password doesn't match"
+            )
+        id = smart_str(urlsafe_base64_decode(uid))
+        user = User.objects.get(id=id)
+        if not PasswordResetTokenGenerator().check_token(user, token):
+            raise ValidationError("Token is not valid or exprired.")
+        user.set_password(password)
+        user.save()
+        return attrs
+
+
+class OTPVerificationSerializer(serializers.Serializer):
+    user_id = serializers.IntegerField()
+    otp = serializers.CharField(max_length=6)
+    username = serializers.CharField()
+    password = serializers.CharField()
+    screen_size = serializers.CharField(required=False, allow_blank=True)
