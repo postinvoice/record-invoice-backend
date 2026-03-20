@@ -13,8 +13,28 @@ ALLOWED_HOSTS = [
 ]
 
 CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_HEADERS = ["*"]
-CORS_ALLOW_METHODS = ["*"]
+# Align with base settings: do not use wildcard origins with credentials.
+CORS_ALLOW_ALL_ORIGINS = False
+
+# If you need additional origins per environment, set `CORS_ALLOWED_ORIGINS`
+# as a comma-separated string in production.
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        "CORS_ALLOWED_ORIGINS",
+        "https://www.recordinvoice.com,https://recordinvoice.com",
+    ).split(",")
+    if origin.strip()
+]
+
+CORS_ALLOW_HEADERS = [
+    "authorization",
+    "content-type",
+    "accept",
+    "x-csrftoken",
+    "x-requested-with",
+]
+CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_ALLOW_CREDENTIALS = True
 
 DATABASES = {

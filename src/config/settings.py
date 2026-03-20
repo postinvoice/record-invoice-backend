@@ -91,9 +91,33 @@ ALLOWED_HOSTS = [
     "localhost",
 ]
 
-CORS_ALLOW_ALL_ORIGINS = True
-CORS_ALLOW_HEADERS = ["*"]
-CORS_ALLOW_METHODS = ["*"]
+# CORS
+# NOTE: Do NOT use wildcard origins together with credentials.
+# Browsers block responses when:
+#   request uses credentials mode "include" AND
+#   Access-Control-Allow-Origin is "*".
+CORS_ALLOW_ALL_ORIGINS = False
+
+# Comma-separated list works well for different deploy environments.
+# Example (env): https://www.recordinvoice.com,https://recordinvoice.com
+CORS_ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.environ.get(
+        "CORS_ALLOWED_ORIGINS",
+        "https://www.recordinvoice.com,https://recordinvoice.com",
+    ).split(",")
+    if origin.strip()
+]
+
+# Keep this broad enough for common DRF/JWT usage.
+CORS_ALLOW_HEADERS = [
+    "authorization",
+    "content-type",
+    "accept",
+    "x-csrftoken",
+    "x-requested-with",
+]
+CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_ALLOW_CREDENTIALS = True
 
 
