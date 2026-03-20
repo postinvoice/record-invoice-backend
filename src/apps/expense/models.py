@@ -23,7 +23,6 @@ class Expense(models.Model):
     name = models.CharField(max_length=200, null=False, blank=False)
     price = models.FloatField()
     quantity = models.FloatField()
-    expense_type = models.CharField(max_length=200, null=False, blank=False)
 
     title = models.TextField(null=True, blank=True)
     remarks = models.TextField(null=True, blank=True)
