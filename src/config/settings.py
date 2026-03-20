@@ -84,7 +84,17 @@ INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + PROJECT_APPS
 #     "0.0.0.0",
 #     "0.0.0.0:8000",
 # ]
-ALLOWED_HOSTS = ["*"]
+ALLOWED_HOSTS = [
+    "recordinvoice.com",
+    "www.recordinvoice.com",
+    "record-invoice-backend-master.onrender.com",
+    "localhost",
+]
+
+CORS_ALLOW_ALL_ORIGINS = True
+CORS_ALLOW_HEADERS = ["*"]
+CORS_ALLOW_METHODS = ["*"]
+CORS_ALLOW_CREDENTIALS = True
 
 
 REST_FRAMEWORK = {
