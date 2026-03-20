@@ -38,13 +38,13 @@ services:
   db:
     container_name: recinv_db
     image: postgres:14-alpine
-    # environment:
-    # - POSTGRES_DB=recinv
-    # - POSTGRES_USER=postgres
-    # - POSTGRES_PASSWORD=macbookair
-    # - REPLICATION_USER=replicator
-    # - REPLICATION_PASSWORD=replicator_pass
-    # - REPLICATION_CIDR=172.18.0.0/16
+    environment:
+      - POSTGRES_DB=recinv
+      - POSTGRES_USER=postgres
+      - POSTGRES_PASSWORD=macbookair
+      - REPLICATION_USER=replicator
+      - REPLICATION_PASSWORD=replicator_pass
+      - REPLICATION_CIDR=172.18.0.0/16
     volumes:
       - postgres_data:/var/lib/postgresql/data
       - ./docker/postgres/primary/initdb:/docker-entrypoint-initdb.d:ro
