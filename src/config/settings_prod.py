@@ -17,18 +17,18 @@ ALLOWED_HOSTS = [
 #     "0.0.0.0",
 #     "0.0.0.0:8000",
 # ]
-ALLOWED_HOSTS = [
-    "recordinvoice.com",
-    "www.recordinvoice.com",
-    "record-invoice-backend-master.onrender.com",
-    "localhost",
-    "0.0.0.0",
-    "127.0.0.1",
-    # Local dev (Docker / gunicorn) often receives Host with port included.
-    "0.0.0.0:8000",
-    "127.0.0.1:8000",
-    "localhost:8000",
-]
+# ALLOWED_HOSTS = [
+#     "recordinvoice.com",
+#     "www.recordinvoice.com",
+#     "record-invoice-backend-master.onrender.com",
+#     "localhost",
+#     "0.0.0.0",
+#     "127.0.0.1",
+#     # Local dev (Docker / gunicorn) often receives Host with port included.
+#     "0.0.0.0:8000",
+#     "127.0.0.1:8000",
+#     "localhost:8000",
+# ]
 
 # CORS
 # NOTE: Do NOT use wildcard origins together with credentials.
@@ -52,13 +52,6 @@ CORS_ALLOWED_ORIGINS = [
                 "capacitor://localhost:80",
                 "capacitor://localhost:8080",
                 "capacitor://localhost:9000",
-                # Local development (Quasar / Vue)
-                "http://localhost",
-                "http://localhost:8080",
-                "http://localhost:9000",
-                "http://127.0.0.1",
-                "http://127.0.0.1:8080",
-                "http://127.0.0.1:9000",
             ]
         ),
     ).split(",")
