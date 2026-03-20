@@ -79,47 +79,6 @@ PROJECT_APPS = ["apps.account", "apps.sales", "apps.expense", "apps.purchase"]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + PROJECT_APPS
 
-# ALLOWED_HOSTS = [
-#     "localhost",
-#     "0.0.0.0",
-#     "0.0.0.0:8000",
-# ]
-ALLOWED_HOSTS = [
-    "recordinvoice.com",
-    "www.recordinvoice.com",
-    "record-invoice-backend-master.onrender.com",
-    "localhost",
-]
-
-# CORS
-# NOTE: Do NOT use wildcard origins together with credentials.
-# Browsers block responses when:
-#   request uses credentials mode "include" AND
-#   Access-Control-Allow-Origin is "*".
-CORS_ALLOW_ALL_ORIGINS = False
-
-# Comma-separated list works well for different deploy environments.
-# Example (env): https://www.recordinvoice.com,https://recordinvoice.com
-CORS_ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.environ.get(
-        "CORS_ALLOWED_ORIGINS",
-        "https://www.recordinvoice.com,https://recordinvoice.com",
-    ).split(",")
-    if origin.strip()
-]
-
-# Keep this broad enough for common DRF/JWT usage.
-CORS_ALLOW_HEADERS = [
-    "authorization",
-    "content-type",
-    "accept",
-    "x-csrftoken",
-    "x-requested-with",
-]
-CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
-CORS_ALLOW_CREDENTIALS = True
-
 
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": [

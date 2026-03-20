@@ -12,21 +12,60 @@ ALLOWED_HOSTS = [
     "localhost",
 ]
 
-CORS_ALLOW_ALL_ORIGINS = True
-# Align with base settings: do not use wildcard origins with credentials.
+# ALLOWED_HOSTS = [
+#     "localhost",
+#     "0.0.0.0",
+#     "0.0.0.0:8000",
+# ]
+ALLOWED_HOSTS = [
+    "recordinvoice.com",
+    "www.recordinvoice.com",
+    "record-invoice-backend-master.onrender.com",
+    "localhost",
+    "0.0.0.0",
+    "127.0.0.1",
+    # Local dev (Docker / gunicorn) often receives Host with port included.
+    "0.0.0.0:8000",
+    "127.0.0.1:8000",
+    "localhost:8000",
+]
+
+# CORS
+# NOTE: Do NOT use wildcard origins together with credentials.
+# Browsers block responses when:
+#   request uses credentials mode "include" AND
+#   Access-Control-Allow-Origin is "*".
 CORS_ALLOW_ALL_ORIGINS = False
 
-# If you need additional origins per environment, set `CORS_ALLOWED_ORIGINS`
-# as a comma-separated string in production.
+# Comma-separated list works well for different deploy environments.
+# Example (env): https://www.recordinvoice.com,https://recordinvoice.com
 CORS_ALLOWED_ORIGINS = [
     origin.strip()
     for origin in os.environ.get(
         "CORS_ALLOWED_ORIGINS",
-        "https://www.recordinvoice.com,https://recordinvoice.com",
+        ",".join(
+            [
+                "https://www.recordinvoice.com",
+                "https://recordinvoice.com",
+                # Capacitor (mobile)
+                "capacitor://localhost",
+                "capacitor://localhost:80",
+                "capacitor://localhost:8080",
+                "capacitor://localhost:9000",
+                # Local development (Quasar / Vue)
+                "http://localhost",
+                "http://localhost:8080",
+                "http://localhost:9000",
+                "http://127.0.0.1",
+                "http://127.0.0.1:8080",
+                "http://127.0.0.1:9000",
+            ]
+        ),
     ).split(",")
     if origin.strip()
 ]
 
+# Keep this broad enough for common DRF/JWT usage.
 CORS_ALLOW_HEADERS = [
     "authorization",
     "content-type",
@@ -36,6 +75,7 @@ CORS_ALLOW_HEADERS = [
 ]
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_ALLOW_CREDENTIALS = True
+
 
 DATABASES = {
     "default": {
