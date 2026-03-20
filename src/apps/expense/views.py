@@ -55,7 +55,7 @@ class ExpenseView(APIView):
             try:
                 serializer.save()
             except IntegrityError as e:
-                raise ValidationError({"detail": "Item already Exist"})
+                raise ValidationError({"detail": f"{e}"})
 
         return Response("Expense Created", status=status.HTTP_201_CREATED)
 
