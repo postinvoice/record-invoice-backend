@@ -1,7 +1,7 @@
 #!/bin/sh
 set -e
 
-export DJANGO_SETTINGS_MODULE=config.settings_prod
+# export DJANGO_SETTINGS_MODULE=config.settings_prod
 
 # Run migrations (optional but recommended)
 python manage.py collectstatic --noinput
