@@ -172,11 +172,16 @@ class UserLoginView(APIView):
                 if active_tokens_count >= 3:
                     try:
                         email = user.email
+                        send_otp(email, user)
+                        last_otp = OTP.objects.filter(user=user).order_by("-id").first()
+                        otp_for_response = (
+                            last_otp.otp
+                            if last_otp and os.environ.get("DEBUG")
+                            else "****"
+                        )
                         raise MultileDeviceLoggedIn(
                             detail=f"Device Limit exceeded, Otp has been successfully sent to {email}",
-                            otp=send_otp(email, user)
-                            if os.environ.get("DEBUG")
-                            else "****",
+                            otp=otp_for_response,
                             id=user.id,
                         )
                     except MultileDeviceLoggedIn as exc:
@@ -502,6 +507,7 @@ class SendResetPasswordOtpView(APIView):
         username = request.data.get("username", None)
         if email is None or username is None:
             return ValidationError("Email and Username is required")
+
         forgot_password_send_otp(email, username)
         return Response(
             {"message": f"Otp has been successfully send to {email}"},
