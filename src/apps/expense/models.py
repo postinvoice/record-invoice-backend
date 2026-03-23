@@ -22,7 +22,6 @@ class Expense(models.Model):
     category = models.ForeignKey("Category", on_delete=models.DO_NOTHING)
     name = models.CharField(max_length=200, null=False, blank=False)
     price = models.FloatField()
-    quantity = models.FloatField()
 
     title = models.TextField(null=True, blank=True)
     remarks = models.TextField(null=True, blank=True)
@@ -37,7 +36,7 @@ class Expense(models.Model):
         db_table = '"expense_data"."expense"'
         constraints = [
             models.UniqueConstraint(
-                fields=["user", "name", "quantity", "price", "date"],
+                fields=["user", "name", "price", "date"],
                 name="unique_expense_in_a_day",
             )
         ]
