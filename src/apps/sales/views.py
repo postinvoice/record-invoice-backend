@@ -1844,6 +1844,5 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
     def list(self, request):
         user_id = request.user.id
         client = request.query_params.get("client", None)
-        pass
         data = self.sales_product_monthly(user_id, client)
         return Response(data)

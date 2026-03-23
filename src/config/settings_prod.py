@@ -37,26 +37,30 @@ ALLOWED_HOSTS = [
 #   Access-Control-Allow-Origin is "*".
 CORS_ALLOW_ALL_ORIGINS = False
 
-# Comma-separated list works well for different deploy environments.
-# Example (env): https://www.recordinvoice.com,https://recordinvoice.com
-CORS_ALLOWED_ORIGINS = [
-    origin.strip()
-    for origin in os.environ.get(
-        "CORS_ALLOWED_ORIGINS",
-        ",".join(
-            [
-                "https://www.recordinvoice.com",
-                "https://recordinvoice.com",
-                # Capacitor (mobile)
-                "capacitor://localhost",
-                "capacitor://localhost:80",
-                "capacitor://localhost:8080",
-                "capacitor://localhost:9000",
-            ]
-        ),
-    ).split(",")
-    if origin.strip()
+# Capacitor (mobile) must always be allowed, even if you override
+# CORS_ALLOWED_ORIGINS via environment variables.
+CAPACITOR_ORIGINS = [
+    "capacitor://localhost",
+    "capacitor://localhost:80",
+    "capacitor://localhost:8080",
+    "capacitor://localhost:9000",
 ]
+
+# Default web origins for this project (used only when env var is not set).
+DEFAULT_WEB_ORIGINS = [
+    "https://www.recordinvoice.com",
+    "https://recordinvoice.com",
+]
+
+env_origins = [
+    o.strip()
+    for o in os.environ.get("CORS_ALLOWED_ORIGINS", "").split(",")
+    if o.strip()
+]
+web_origins = env_origins or DEFAULT_WEB_ORIGINS
+
+# Always allow Capacitor origins; keep order and dedupe.
+CORS_ALLOWED_ORIGINS = list(dict.fromkeys(web_origins + CAPACITOR_ORIGINS))
 
 # Keep this broad enough for common DRF/JWT usage.
 CORS_ALLOW_HEADERS = [
@@ -64,6 +68,7 @@ CORS_ALLOW_HEADERS = [
     "content-type",
     "accept",
     "x-csrftoken",
+    "x-xsrf-token",
     "x-requested-with",
 ]
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]

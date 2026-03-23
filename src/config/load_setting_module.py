@@ -15,5 +15,7 @@ from dotenv import load_dotenv
 ROOT_DIR = Path(__file__).resolve().parent
 print("ROOT DIR", ROOT_DIR)
 load_dotenv(os.path.join(ROOT_DIR, ".env"), override=True)
+# Also allow project root .env (next to manage.py / /app/.env).
+load_dotenv(os.path.join(ROOT_DIR.parent, ".env"), override=True)
 
 DJANGO_SETTINGS_MODULE = os.environ["DJANGO_SETTINGS_MODULE"]

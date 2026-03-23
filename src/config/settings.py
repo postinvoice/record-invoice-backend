@@ -26,7 +26,11 @@ IMAGE_URL = "/image/"
 # See https://docs.djangoproject.com/en/3.2/howto/deployment/checklist/
 
 ENV_ROOT = Path(__file__).resolve().parent
+# Support both locations:
+# - project root (next to manage.py): BASE_DIR/.env  (recommended for container deploys)
+# - config folder: config/.env (current local setup)
 load_dotenv(os.path.join(ENV_ROOT, ".env"), override=True)
+load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # Read from environment (e.g. .env) with a safe default for local/dev.

@@ -1,7 +1,9 @@
 #!/bin/sh
 set -e
 
-# export DJANGO_SETTINGS_MODULE=config.settings_prod
+if [ "${DEVELOPMENT:-}" = "prod" ] || [ "${ENV:-}" = "production" ] || [ "${DJANGO_ENV:-}" = "production" ]; then
+  export DJANGO_SETTINGS_MODULE="${DJANGO_SETTINGS_MODULE:-config.settings_prod}"
+fi
 
 # Run migrations (optional but recommended)
 python manage.py collectstatic --noinput
