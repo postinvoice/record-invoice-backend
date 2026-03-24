@@ -29,8 +29,10 @@ ENV_ROOT = Path(__file__).resolve().parent
 # Support both locations:
 # - project root (next to manage.py): BASE_DIR/.env  (recommended for container deploys)
 # - config folder: config/.env (current local setup)
-load_dotenv(os.path.join(ENV_ROOT, ".env"), override=True)
-load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
+# load_dotenv(os.path.join(ENV_ROOT, ".env"))
+# load_dotenv(os.path.join(BASE_DIR, ".env"))
+
+print("TEST from env:", os.environ.get("TEST"))
 
 # SECURITY WARNING: keep the secret key used in production secret!
 # Read from environment (e.g. .env) with a safe default for local/dev.
@@ -38,6 +40,7 @@ SECRET_KEY = os.environ.get(
     "SECRET_KEY",
     "django-insecure-%l_!p-z#j7wixb0_!b$$9_l*8#@vq%0f56f@o3*&8@vdk^87-q",
 )
+
 
 DATABASE_ROUTERS = ["config.routers.db_routers.Router"]
 
