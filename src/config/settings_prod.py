@@ -3,7 +3,8 @@ from celery.schedules import crontab
 
 from .settings import *
 
-DEBUG = os.environ.get("DEBUG", default=0)
+
+DEBUG = os.environ.get("DEBUG", "0") == "1"
 
 ALLOWED_HOSTS = [
     "recordinvoice.com",

@@ -49,10 +49,10 @@ os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 
 ROOT_DIR = Path(__file__).resolve().parent.parent
 
-DEFAULT_AUTO_FIELD = os.environ.get("DEFAULT_AUTO_FIELD")
+DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND")
 EMAIL_HOST = os.environ.get("EMAIL_HOST")
-EMAIL_PORT = os.environ.get("EMAIL_PORT")
+EMAIL_PORT = int(os.environ.get("EMAIL_PORT", 587))
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD")
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS") == "True"
@@ -177,7 +177,7 @@ AUTH_USER_MODEL = "account.User"
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL")
 CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND")
-CELERY_ACCEPT_CONTENT = [os.environ.get("CELERY_ACCEPT_CONTENT")]
+CELERY_ACCEPT_CONTENT = ["json"]
 CELERY_TASK_SERIALIZER = os.environ.get("CELERY_TASK_SERIALIZER")
 CELERY_RESULT_SERIALIZER = os.environ.get("CELERY_RESULT_SERIALIZER")
 CELERY_TIMEZONE = os.environ.get("CELERY_TIMEZONE")
