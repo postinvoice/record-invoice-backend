@@ -508,6 +508,12 @@ class SendOtpView(APIView):
                 status=status.HTTP_503_SERVICE_UNAVAILABLE,
             )
 
+        if success:
+            return Response(
+                {"message": f"Otp has been successfully send to {email}"},
+                status=status.HTTP_200_OK,
+            )
+
 
 class SendResetPasswordOtpView(APIView):
     permission_classes = [AllowAny]
