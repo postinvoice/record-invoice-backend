@@ -10,17 +10,21 @@ def send_otp(email, user):
     try:
         otp = random.randint(1000, 9999)
         OTP.objects.create(user=user, otp=otp)
-        otp = OTP.objects.filter(user=user).last()
-        otp = otp.otp
+
+        otp = OTP.objects.filter(user=user).last().otp
         user.otp = otp
         user.save()
-        # if os.environ.get("DEBUG"):
-        #     return otp
+
         subject = "Sita Sweet Home Production"
-        message = f"Your otp is {otp}. Do not share this otp with anyone one. \n Kinds regards\n Sita Sweet Home Production.\n"
+        message = f"Your otp is {otp}. Do not share this otp."
+
         send_mail(subject, message, settings.EMAIL_HOST_USER, [email])
+
+        return True, None
+
     except Exception as e:
-        raise APIException(str(e))
+        # return safe message + actual error (optional)
+        return False, str(e)
 
 
 def forgot_password_send_otp(email, username):

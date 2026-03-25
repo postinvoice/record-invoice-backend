@@ -168,28 +168,33 @@ class UserLoginView(APIView):
 
             try:
                 active_tokens_count = UserToken.objects.filter(user=user).count()
+                print(active_tokens_count, "Active Token Count")
 
                 if active_tokens_count >= 3:
-                    try:
-                        email = user.email
-                        send_otp(email, user)
-                        last_otp = OTP.objects.filter(user=user).order_by("-id").first()
-                        otp_for_response = (
-                            last_otp.otp
-                            if last_otp and os.environ.get("DEBUG")
-                            else "****"
-                        )
-                        raise MultileDeviceLoggedIn(
-                            detail=f"Device Limit exceeded, Otp has been successfully sent to {email}",
-                            otp=otp_for_response,
-                            id=user.id,
-                        )
-                    except MultileDeviceLoggedIn as exc:
-                        return Response(exc.detail, status=exc.status_code)
-                    except Exception as e:
+                    email = user.email
+
+                    success, error = send_otp(email, user)
+
+                    if not success:
                         return Response(
-                            {"detail....", str(e)}, status=status.HTTP_400_BAD_REQUEST
+                            {
+                                "detail": "Failed to send OTP",
+                                "error": error,
+                            },
+                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
                         )
+
+                    last_otp = OTP.objects.filter(user=user).order_by("-id").first()
+
+                    otp_for_response = (
+                        last_otp.otp if last_otp and os.environ.get("DEBUG") else "****"
+                    )
+
+                    raise MultileDeviceLoggedIn(
+                        detail=f"Device limit exceeded, OTP sent to {email}",
+                        otp=otp_for_response,
+                        id=user.id,
+                    )
                 else:
                     UserToken.objects.create(
                         user=User.objects.get(id=user.id),
