@@ -86,6 +86,9 @@ DATABASES = {
         "PASSWORD": os.environ.get("SQL_PASSWORD"),
         "HOST": os.environ.get("SQL_HOST"),
         "PORT": os.environ.get("SQL_PORT"),
+        "OPTIONS": {
+            "sslmode": "require",
+        },
     },
     # "replica1": {
     #     "NAME": os.environ.get("SQL_DATABASE_REPLICA_1"),
