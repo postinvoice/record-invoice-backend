@@ -497,11 +497,16 @@ class SendOtpView(APIView):
 
     def post(self, request):
         email = request.user.email
-        send_otp(email, request)
-        return Response(
-            {"message": f"Otp has been successfully send to {email}"},
-            status=status.HTTP_200_OK,
-        )
+        success, error = send_otp(email, request.user)
+
+        if error:
+            return Response(
+                {
+                    "detail": "OTP generated but failed to send email",
+                    "error": str(error),
+                },
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
 
 
 class SendResetPasswordOtpView(APIView):
