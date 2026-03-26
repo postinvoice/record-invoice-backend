@@ -5,7 +5,7 @@ from .settings import *
 
 
 DEBUG = os.environ.get("DEBUG", "0") == "1"
-
+print("DEBUG: ", os.environ.get("DEBUG"))
 ALLOWED_HOSTS = [
     "recordinvoice.com",
     "www.recordinvoice.com",
