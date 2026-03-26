@@ -8,5 +8,10 @@ class MultileDeviceLoggedIn(APIException):
     default_code = "precondition_failed"
 
     def __init__(self, detail=None, otp=None, id=None):
-        if detail is not None:
-            self.detail = {"message": detail, "otp": otp, "user_id": id}
+        custom_detail = {
+            "message": detail or self.default_detail,
+            "otp": otp,
+            "user_id": id,
+        }
+        super().__init__(custom_detail)
+        # super().__init__() properly initializes DRF exception
