@@ -51,20 +51,13 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 EMAIL_BACKEND = os.environ.get("EMAIL_BACKEND")
-print("EMAIL_BACKEND", EMAIL_BACKEND)
 EMAIL_HOST = os.environ.get("EMAIL_HOST")
-print("EMAIL_HOST", EMAIL_HOST)
 EMAIL_PORT = int(os.environ.get("EMAIL_PORT", 587))
-print("EMAIL_PORT", EMAIL_PORT)
 EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER")
-print("EMAIL_HOST_USER", EMAIL_HOST_USER)
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD")
-print("EMAIL_HOST_PASSWORD", EMAIL_HOST_PASSWORD)
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS") == "True"
-print("EMAIL_USE_TLS", EMAIL_USE_TLS)
 EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL") == "True"
-print("EMAIL_USE_SSL", EMAIL_USE_SSL)
-
+EMAIL_TIMEOUT = 10
 
 # SECURITY WARNING: don't run with debug turned on in production!
 
