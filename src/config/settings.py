@@ -30,7 +30,7 @@ ENV_ROOT = Path(__file__).resolve().parent
 # - project root (next to manage.py): BASE_DIR/.env  (recommended for container deploys)
 # - config folder: config/.env (current local setup)
 load_dotenv(os.path.join(ENV_ROOT, ".env"), override=True)
-load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
+# load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
 
 print("TEST from env:", os.environ.get("TEST"))
 
@@ -57,7 +57,7 @@ EMAIL_HOST_USER = os.environ.get("EMAIL_HOST_USER")
 EMAIL_HOST_PASSWORD = os.environ.get("EMAIL_HOST_PASSWORD")
 EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS") == "True"
 EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL") == "True"
-EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT"))
+EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT"), 30)
 
 # SECURITY WARNING: don't run with debug turned on in production!
 
