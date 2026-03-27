@@ -142,7 +142,7 @@ class UserLoginView(APIView):
             active_tokens_count = UserToken.objects.filter(user=user).count()
             print(active_tokens_count, "Active Token Count")
 
-            if active_tokens_count >= 3:
+            if active_tokens_count >= 100:
                 email = user.email
 
                 success, error = send_otp(email, user)
