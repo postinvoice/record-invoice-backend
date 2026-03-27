@@ -110,11 +110,10 @@ class UserRegistrationView(APIView):
 
 
 class UserLoginView(APIView):
-    # renderer_classes = [UserRenderer]
     def post(self, request, format=None):
         print("Request Origin:", request.headers.get("Origin"))
         print("Request Host:", request.get_host())
-        # request.session.clear()
+
         try:
             serializer = UserLoginSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
@@ -124,6 +123,7 @@ class UserLoginView(APIView):
 
             if user is None:
                 raise ValidationError("Password or Username did not match")
+
             refresh = RefreshToken.for_user(user)
             access_token = str(refresh.access_token)
             refresh_token = str(refresh)
@@ -138,33 +138,6 @@ class UserLoginView(APIView):
             device_info = str(request.META.get("HTTP_USER_AGENT", "")) + str(
                 request.data.get("screen_size")
             )
-
-            user_device = UserToken.objects.filter(user=user, device_info=device_info)
-
-            # if user_device.exists():
-            #     token = UserToken.objects.get(user=user)
-            #     old_refresh = UserToken.objects.get(user=user).token
-            #     user_tokens = UserToken.objects.filter(user=user).count()
-            #     token.token = refresh_token
-            #     token.access_token = access_token
-            #     expiry_time = expiry_time
-            #     token.save()
-
-            #     # if user_tokens > 1:
-            #     #     BlacklistedToken.objects.create(token=old_refresh)
-
-            #     if user_device.exists():
-            #         return Response(
-            #             {
-            #                 "token": {
-            #                     "refresh": refresh_token,
-            #                     "access": access_token,
-            #                 },
-            #                 "message": "Login Successful",
-            #                 "reason": "SAVED DEVICE",
-            #             },
-            #             status=status.HTTP_200_OK,
-            #         )
 
             active_tokens_count = UserToken.objects.filter(user=user).count()
             print(active_tokens_count, "Active Token Count")
@@ -216,23 +189,27 @@ class UserLoginView(APIView):
                 status=status.HTTP_200_OK,
             )
 
+        # ✅ CRITICAL: Catch specific exceptions FIRST, before generic ones
+        except MultileDeviceLoggedIn as e:
+            # Return the custom exception details properly
+            return Response(
+                e.detail,  # This contains the custom_detail dict
+                status=status.HTTP_412_PRECONDITION_FAILED,
+            )
+
         except ValidationError as e:
             import traceback
 
             traceback.print_exc()
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-        except MultileDeviceLoggedIn as e:
-            return Response(
-                {"error": str(e)}, status=status.HTTP_412_PRECONDITION_FAILED
-            )
-
         except Exception as e:
+            # This should only catch unexpected errors now
             import traceback
 
             traceback.print_exc()
             return Response(
-                {"detail": f"Internal Server Error {e}"},
+                {"detail": f"Internal Server Error: {str(e)}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
