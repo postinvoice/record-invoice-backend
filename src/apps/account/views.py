@@ -166,60 +166,55 @@ class UserLoginView(APIView):
             #             status=status.HTTP_200_OK,
             #         )
 
-            try:
-                active_tokens_count = UserToken.objects.filter(user=user).count()
-                print(active_tokens_count, "Active Token Count")
+            active_tokens_count = UserToken.objects.filter(user=user).count()
+            print(active_tokens_count, "Active Token Count")
 
-                if active_tokens_count >= 3:
-                    email = user.email
+            if active_tokens_count >= 3:
+                email = user.email
 
-                    success, error = send_otp(email, user)
+                success, error = send_otp(email, user)
 
-                    if not success:
-                        return Response(
-                            {
-                                "detail": "Failed to send OTP",
-                                "error": error,
-                            },
-                            status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                        )
-
-                    last_otp = OTP.objects.filter(user=user).order_by("-id").first()
-
-                    otp_for_response = (
-                        last_otp.otp if last_otp and os.environ.get("DEBUG") else "****"
-                    )
-
-                    raise MultileDeviceLoggedIn(
-                        detail=f"Device limit exceeded, OTP sent to {email}",
-                        otp=otp_for_response,
-                        id=user.id,
-                    )
-                else:
-                    UserToken.objects.create(
-                        user=User.objects.get(id=user.id),
-                        token=refresh_token,
-                        access_token=access_token,
-                        refresh_token=refresh_token,
-                        device_info=device_info,
-                        expiry_time=expiry_time,
-                    )
-
-                return Response(
-                    {
-                        "token": {
-                            "refresh": refresh_token,
-                            "access": access_token,
+                if not success:
+                    return Response(
+                        {
+                            "detail": "Failed to send OTP",
+                            "error": error,
                         },
-                        "message": "Login Successful",
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+                print("OTP SEND SUCCESSFULLY")
+
+                last_otp = OTP.objects.filter(user=user).order_by("-id").first()
+
+                otp_for_response = (
+                    last_otp.otp if last_otp and os.environ.get("DEBUG") else "****"
+                )
+
+                raise MultileDeviceLoggedIn(
+                    detail=f"Device limit exceeded, OTP sent to {email}",
+                    otp=otp_for_response,
+                    id=user.id,
+                )
+            else:
+                UserToken.objects.create(
+                    user=User.objects.get(id=user.id),
+                    token=refresh_token,
+                    access_token=access_token,
+                    refresh_token=refresh_token,
+                    device_info=device_info,
+                    expiry_time=expiry_time,
+                )
+
+            return Response(
+                {
+                    "token": {
+                        "refresh": refresh_token,
+                        "access": access_token,
                     },
-                    status=status.HTTP_200_OK,
-                )
-            except Exception as e:
-                return Response(
-                    {"error": str(e)},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+                    "message": "Login Successful",
+                },
+                status=status.HTTP_200_OK,
+            )
 
         except ValidationError as e:
             import traceback
@@ -228,9 +223,14 @@ class UserLoginView(APIView):
             return Response({"error": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         except MultileDeviceLoggedIn as e:
-            return Response({"error": str(e)}, status=status.HTTP_412_BAD_REQUEST)
+            return Response(
+                {"error": str(e)}, status=status.HTTP_412_PRECONDITION_FAILED
+            )
 
         except Exception as e:
+            import traceback
+
+            traceback.print_exc()
             return Response(
                 {"detail": f"Internal Server Error {e}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,

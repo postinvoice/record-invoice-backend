@@ -4,7 +4,7 @@ from rest_framework import status
 
 class MultileDeviceLoggedIn(APIException):
     status_code = status.HTTP_412_PRECONDITION_FAILED
-    default_detail = ""
+    default_detail = "Device limit exceeded"
     default_code = "precondition_failed"
 
     def __init__(self, detail=None, otp=None, id=None):
