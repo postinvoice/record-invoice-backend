@@ -7,7 +7,7 @@ from django.db import connection, router, transaction, IntegrityError
 from django.db.models import Sum, Q, F
 from django.db.models.functions import TruncDate, TruncMonth
 from django.core.exceptions import ObjectDoesNotExist
-
+from rest_framework.exceptions import APIException
 # from apps.utils.clients_utils import decrypt_client_data
 
 
@@ -1844,5 +1844,8 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
     def list(self, request):
         user_id = request.user.id
         client = request.query_params.get("client", None)
-        data = self.sales_product_monthly(user_id, client)
-        return Response(data)
+        try:
+            data = self.sales_product_monthly(user_id, client)
+            return Response(data)
+        except Exception as e:
+            raise APIException(f"Failed to fetch monthly product sales: {str(e)}")
