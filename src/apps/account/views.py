@@ -214,6 +214,19 @@ class UserLoginView(APIView):
             )
 
 
+class CheckPasswordView(APIView):
+    def post(self, request):
+        user = request.user
+        password = request.query_params.get("password")
+
+        if not password:
+            raise ValidationError("Password is required")
+        if not user.check_password(password):
+            raise ValidationError("Wrong Password")
+
+        return Response(status=status.HTTP_200_OK)
+
+
 class UserProfileView(APIView):
     renderer_classes = [UserRenderer]
 
