@@ -13,6 +13,7 @@ from apps.account.views import (
     UserLogoutView,
     CustomRefreshTokenView,
     reset_profile,
+    CheckPasswordView,
 )
 # from .views import UserProfileView
 
@@ -23,6 +24,7 @@ urlpatterns = [
     path("refresh/", CustomRefreshTokenView.as_view()),
     path("logout/", UserLogoutView.as_view()),
     path("send-otp/", SendOtpView.as_view()),
+    path("check-password/", CheckPasswordView.as_view()),
     path("send-reset-password-otp/", SendResetPasswordOtpView.as_view()),
     path("new-password/", NewPasswordView.as_view()),
     path("verify-otp/", VerifyOtpView.as_view(), name="verify-otp"),
