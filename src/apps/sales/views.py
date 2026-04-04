@@ -7,15 +7,17 @@ from django.db import connection, router, transaction, IntegrityError
 from django.db.models import Sum, Q, F
 from django.db.models.functions import TruncDate, TruncMonth
 from django.core.exceptions import ObjectDoesNotExist
-from rest_framework.exceptions import APIException
+
 # from apps.utils.clients_utils import decrypt_client_data
+from django.conf import settings
 
 
+from rest_framework.views import APIView
+from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.exceptions import APIException
 from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
-from rest_framework.response import Response
-from rest_framework.views import APIView
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from rest_framework.exceptions import ValidationError
 
@@ -27,7 +29,6 @@ from apps.sales.emails.email_quotation import send_email as send_quotation_email
 from apps.expense.models import Expense
 
 # from apps.account.utils import get_session_encryption_key
-from django.conf import settings
 from apps.sales.models import (
     Client,
     Product,

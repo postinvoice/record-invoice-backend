@@ -85,7 +85,13 @@ THIRD_PARTY_APPS = ["rest_framework", "corsheaders", "django_celery_beat"]
 
 DJANGO_SETTINGS_MODULE = os.environ.get("DJANGO_SETTINGS_MODULE")
 
-PROJECT_APPS = ["apps.account", "apps.sales", "apps.expense", "apps.purchase"]
+PROJECT_APPS = [
+    "apps.account",
+    "apps.sales",
+    "apps.expense",
+    "apps.purchase",
+    "apps.finance",
+]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + PROJECT_APPS
 
