@@ -26,9 +26,9 @@ class PartyView(APIView):
         serializer.is_valid(raise_exception=True)
         try:
             serializer.save()
-        except IntegrityError as e:
+        except IntegrityError:
             return Response(
-                {"message": f"Already Registered {str(e)}"},
+                {"message": "Already Registered"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
