@@ -1,6 +1,7 @@
 from django.shortcuts import render
 from rest_framework.views import APIView
 from apps.finance.serializers import PartySerializer
+from apps.finance.models import Party
 from rest_framework.response import Response
 from rest_framework import status
 from django.db import IntegrityError
@@ -33,3 +34,22 @@ class PartyView(APIView):
             )
 
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def get(self, request):
+        queryset = Party.objects.all()
+        serializer = PartySerializer(queryset, many=True)
+        serializer.is_valid(raise_exception=True)
+
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def patch(self, request, id):
+        party = Party.objects.get(id=id)
+        serializer = PartySerializer(party, request.data, partial=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, id):
+        if id is None:
+            raise ValidationError("Id is required")
+        party = Party.objects.get(id=id)
+        party.delete()
+        return Response(status=status.HTTP_200_OK)

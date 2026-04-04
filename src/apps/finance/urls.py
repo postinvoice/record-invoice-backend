@@ -7,4 +7,5 @@ from apps.finance.views import PartyView
 
 urlpatterns = [
     path("party/", PartyView.as_view()),
+    path("party/<int:id>", PartyView.as_view()),
 ]
