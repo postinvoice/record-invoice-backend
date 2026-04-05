@@ -1,7 +1,13 @@
 from django.db import models
+from django.conf import settings
 
 
 class Party(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.DO_NOTHING,
+        related_name="finance_party",
+    )
     name = models.CharField(max_length=255)
     is_customer = models.BooleanField(default=False)
     is_supplier = models.BooleanField(default=False)
@@ -22,6 +28,11 @@ class Party(models.Model):
 
 
 class Liability(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.DO_NOTHING,
+        related_name="finance_liability",
+    )
     name = models.CharField(max_length=255)
     liability_type = models.CharField(
         max_length=50,
