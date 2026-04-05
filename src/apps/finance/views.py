@@ -12,10 +12,10 @@ from rest_framework.exceptions import ValidationError
 # Create your views here.
 class PartyView(APIView):
     def post(self, request):
-        print("HERE I AM")
         if request.data.get("type", None) is None:
             raise ValidationError("Type is required")
 
+        request.data["user"] = request.user
         if request.data["type"] == "customer":
             request.data["is_customer"] = False
         if request.data["type"] == "supplier":
