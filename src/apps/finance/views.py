@@ -26,7 +26,7 @@ class PartyView(APIView):
         serializer = PartySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
-            serializer.save()
+            serializer.save(user=request.user)
         except IntegrityError:
             return Response(
                 {"message": "Already Registered"},
