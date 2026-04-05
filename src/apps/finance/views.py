@@ -45,6 +45,7 @@ class PartyView(APIView):
     def patch(self, request, id):
         party = Party.objects.get(id=id, user=request.user)
         serializer = PartySerializer(party, request.data, partial=True)
+        serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
