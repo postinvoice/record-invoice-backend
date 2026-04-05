@@ -6,3 +6,4 @@ class PartySerializer(serializers.ModelSerializer):
     class Meta:
         model = Party
         fields = "__all__"
+        read_only_fields = ["user"]

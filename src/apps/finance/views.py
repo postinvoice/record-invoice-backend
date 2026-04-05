@@ -15,7 +15,6 @@ class PartyView(APIView):
         if request.data.get("type", None) is None:
             raise ValidationError("Type is required")
 
-        request.data["user"] = request.user
         if request.data["type"] == "customer":
             request.data["is_customer"] = False
         if request.data["type"] == "supplier":
@@ -38,8 +37,6 @@ class PartyView(APIView):
     def get(self, request):
         queryset = Party.objects.filter(user=request.user)
         serializer = PartySerializer(queryset, many=True)
-        serializer.is_valid(raise_exception=True)
-
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def patch(self, request, id):
