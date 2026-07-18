@@ -4,11 +4,26 @@ from django.conf import settings
 
 # Create your models here.
 class Category(models.Model):
+    CATEGORY_TYPES = [
+        ("Business", "Business"),
+        ("Personal", "Personal"),
+        ("Household", "Household"),
+        ("Lifestyle", "Lifestyle"),
+        ("Kids", "Kids"),
+        ("General", "General"),
+    ]
+
     name = models.CharField(max_length=200, null=False, blank=False)
     description = models.TextField()
+    category_type = models.CharField(
+        max_length=50, choices=CATEGORY_TYPES, null=True, blank=True
+    )
 
     class Meta:
         db_table = '"expense_data"."category"'
+
+    def __str__(self):
+        return self.name
 
 
 class Expense(models.Model):

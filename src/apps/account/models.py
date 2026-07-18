@@ -68,11 +68,25 @@ class OTP(models.Model):
 
 
 class User(AbstractBaseUser):
+    BUSINESS_CATEGORY_CHOICES = [
+        ("Food/Grains", "Food / Grains"),
+        ("Clothing/Dress", "Clothing / Dress"),
+        ("General Retail", "General Retail"),
+        ("Services", "Services"),
+        ("Other", "Other"),
+    ]
+
     username = models.TextField(unique=True)
     email = models.TextField(null=True, blank=True)
     name = models.TextField()
     address = models.TextField(null=True, blank=True)
     organization_name = models.TextField(null=True, blank=True)
+    business_category = models.CharField(
+        max_length=50,
+        choices=BUSINESS_CATEGORY_CHOICES,
+        null=True,
+        blank=True,
+    )
     is_active = models.BooleanField(default=True)
     is_admin = models.BooleanField(default=False)
     created_at = models.DateField(auto_now_add=True)

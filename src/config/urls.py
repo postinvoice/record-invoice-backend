@@ -9,7 +9,7 @@ urlpatterns = [
     path("api/sales/", include("apps.sales.urls")),
     path("api/unlock-session/", UnlockSessionView.as_view(), name="unlock-session"),
     path("api/account/", include("apps.account.urls")),
-    # path("api/purchase/", include("apps.purchase.urls")),
+    path("api/purchase/", include("apps.purchase.urls")),
     path("api/expense/", include("apps.expense.urls")),
     path("api/finance/", include("apps.finance.urls")),
 ] + static(settings.IMAGE_URL, document_root=settings.IMAGE_ROOT)

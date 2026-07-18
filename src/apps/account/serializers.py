@@ -38,6 +38,7 @@ class UserRegistationSerializer(serializers.ModelSerializer):
             "password2",
             "organization_name",
             "email",
+            "business_category",
         ]
         extra_kwargs = {"password": {"write_only": True}}
 
@@ -64,6 +65,7 @@ class UserRegistationSerializer(serializers.ModelSerializer):
             email=validated_data.get("email"),
             name=validated_data.get("name"),
             organization_name=validated_data.get("organization_name"),
+            business_category=validated_data.get("business_category"),
         )
         return user
 
@@ -78,6 +80,8 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "username",
             "email",
             "name",
+            "organization_name",
+            "business_category",
             "is_active",
             "created_at",
             "updated_at",
@@ -261,7 +265,7 @@ from django.db import transaction
 class UserProfileViewSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "email", "organization_name", "email"]
+        fields = ["id", "email", "organization_name", "business_category", "email"]
 
 
 class UserChangePasswordViewSerializer(serializers.Serializer):

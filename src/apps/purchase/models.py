@@ -21,10 +21,23 @@ def get_fiscal_year():
 
 
 class Category(models.Model):
-    name = models.CharField(max_length=100)
+    CATEGORY_TYPES = [
+        ("Food", "Food / Grains"),
+        ("Clothing", "Clothing / Dress"),
+        ("Other", "Other"),
+    ]
+
+    name = models.CharField(max_length=200)
+    description = models.TextField(null=True, blank=True)
+    category_type = models.CharField(
+        max_length=50, choices=CATEGORY_TYPES, null=True, blank=True
+    )
 
     class Meta:
         db_table = '"purchase_data"."category"'
+
+    def __str__(self):
+        return self.name
 
 
 class Product(models.Model):
