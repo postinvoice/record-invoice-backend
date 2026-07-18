@@ -39,8 +39,15 @@ class ExpenseView(APIView):
         expense = {}
 
         for item in items:
+            item_price = float(
+                item.get("price")
+                or item.get("row_total")
+                or item.get("total_amount")
+                or 0
+            )
             expense = {
                 **item,
+                "price": item_price,
                 "user": request.user.id,  # Dictionay ho, So, id is required
                 "date": date_,
                 "bs_date": bs_date,
@@ -48,7 +55,7 @@ class ExpenseView(APIView):
                 "items": item,
                 "remarks": remarks,
                 "shipping_charge": shipping_charge,
-                "total_amount": item["row_total"],
+                "total_amount": item_price,
             }
             serializer = ExpenseSerializer(data=expense)
             serializer.is_valid(raise_exception=True)
@@ -63,6 +70,13 @@ class ExpenseView(APIView):
         if pk is None:
             raise ValidationError("Expense Id is required")
         expense = Expense.objects.get(id=pk)
+        if "price" in request.data:
+            request.data["total_amount"] = request.data["price"]
+        elif "row_total" in request.data:
+            request.data["price"] = request.data["row_total"]
+            request.data["total_amount"] = request.data["row_total"]
+        elif "total_amount" in request.data:
+            request.data["price"] = request.data["total_amount"]
         serializer = ExpenseSerializer(expense, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()

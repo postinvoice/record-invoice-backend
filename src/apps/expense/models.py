@@ -55,3 +55,10 @@ class Expense(models.Model):
                 name="unique_expense_in_a_day",
             )
         ]
+
+    def save(self, *args, **kwargs):
+        if self.price is not None:
+            self.total_amount = self.price
+        elif self.total_amount is not None:
+            self.price = self.total_amount
+        super().save(*args, **kwargs)
