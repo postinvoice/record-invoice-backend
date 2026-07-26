@@ -90,7 +90,7 @@ class Supplier(models.Model):
     # )
     province = models.CharField(choices=PROVINCES, blank=True, max_length=100)
     postal_code = models.CharField(null=True, blank=True, max_length=100)
-    contact_number = models.CharField(max_length=255, blank=True, null=True)
+    contact_no = models.CharField(max_length=255, blank=True, null=True)
     email_address = models.CharField(
         null=True, blank=True, max_length=100
     )  # Fixed typo: "email_addrress" -> "email_address"
