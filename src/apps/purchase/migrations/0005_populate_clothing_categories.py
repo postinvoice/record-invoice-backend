@@ -5,6 +5,7 @@ from django.db import migrations
 CLOTHING_CATEGORIES = [
     # Length Categories
     {"name": "Maxi", "description": "Hits the floor.", "category_type": "Clothing"},
+    {"name": "Long", "description": "Long full-length dress or garment.", "category_type": "Clothing"},
     {"name": "Ankle-Length", "description": "Hits the ankles.", "category_type": "Clothing"},
     {"name": "Midi", "description": "Hits mid-calf.", "category_type": "Clothing"},
     {"name": "Tea-Length", "description": "Hits below the knee.", "category_type": "Clothing"},

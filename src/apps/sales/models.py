@@ -91,6 +91,7 @@ class Product(models.Model):
     name = models.CharField(max_length=255)
     brand = models.CharField(max_length=25, null=True, blank=True)
     size = models.CharField(max_length=10, null=True, blank=True)
+    color = models.CharField(max_length=100, null=True, blank=True)
     status = models.BooleanField(default=True)
     # Utility fields
     created_at = models.DateTimeField(auto_now_add=True)

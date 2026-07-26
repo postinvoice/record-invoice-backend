@@ -12,6 +12,7 @@ urlpatterns = [
     path("api/purchase/", include("apps.purchase.urls")),
     path("api/expense/", include("apps.expense.urls")),
     path("api/finance/", include("apps.finance.urls")),
+    path("api/orders/", include("apps.order_management.urls")),
 ] + static(settings.IMAGE_URL, document_root=settings.IMAGE_ROOT)
 
 # In production, you should not use the static() function to serve media files. Instead, you should use a web server such as Nginx or Apache to serve static and media files.

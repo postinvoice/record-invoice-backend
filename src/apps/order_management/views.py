@@ -1,0 +1,256 @@
+from django.db import IntegrityError
+from rest_framework import status
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework.exceptions import ValidationError, NotFound
+from rest_framework.permissions import IsAuthenticated
+
+from apps.order_management.models import Order, OrderItem
+from apps.order_management.serializers import (
+    OrderReadSerializer,
+    OrderWriteSerializer,
+    OrderStatusUpdateSerializer,
+    OrderItemReadSerializer,
+    OrderItemWriteSerializer,
+)
+from apps.sales.serializers import ProductSerializer
+from apps.sales.models import Product
+
+
+class OrderListCreateView(APIView):
+    """
+    GET  /api/orders/         — List all orders for the authenticated user.
+    POST /api/orders/         — Create a new order with nested items.
+
+    Supports query param filtering:
+        ?status=PENDING
+        ?client_phone=98XXXXXXXX
+        ?client_name=John
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = Order.objects.filter(user=request.user).prefetch_related(
+            "items__product"
+        )
+
+        # Optional filters
+        order_status = request.query_params.get("status")
+        client_phone = request.query_params.get("client_phone")
+        client_name = request.query_params.get("client_name")
+        payment_status = request.query_params.get("payment_status")
+
+        if order_status:
+            queryset = queryset.filter(order_status=order_status.upper())
+        if client_phone:
+            queryset = queryset.filter(client_phone__icontains=client_phone)
+        if client_name:
+            queryset = queryset.filter(client_name__icontains=client_name)
+        if payment_status:
+            queryset = queryset.filter(payment_status=payment_status.upper())
+
+        serializer = OrderReadSerializer(queryset, many=True)
+        return Response(
+            {"count": queryset.count(), "results": serializer.data},
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request):
+        serializer = OrderWriteSerializer(
+            data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        try:
+            order = serializer.save()
+        except IntegrityError as e:
+            raise ValidationError({"detail": str(e)})
+
+        read_serializer = OrderReadSerializer(order)
+        return Response(read_serializer.data, status=status.HTTP_201_CREATED)
+
+
+class OrderDetailView(APIView):
+    """
+    GET    /api/orders/<pk>/         — Retrieve a single order.
+    PUT    /api/orders/<pk>/         — Full update (replaces items).
+    PATCH  /api/orders/<pk>/         — Partial update (items replaced if provided).
+    DELETE /api/orders/<pk>/         — Delete an order (only PENDING / CANCELLED allowed).
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _get_order(self, pk, user):
+        try:
+            return Order.objects.prefetch_related("items__product").get(
+                pk=pk, user=user
+            )
+        except Order.DoesNotExist:
+            raise NotFound(f"Order with id={pk} not found.")
+
+    def get(self, request, pk):
+        order = self._get_order(pk, request.user)
+        serializer = OrderReadSerializer(order)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def put(self, request, pk):
+        order = self._get_order(pk, request.user)
+        serializer = OrderWriteSerializer(
+            order, data=request.data, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        updated_order = serializer.save()
+        return Response(
+            OrderReadSerializer(updated_order).data, status=status.HTTP_200_OK
+        )
+
+    def patch(self, request, pk):
+        order = self._get_order(pk, request.user)
+        serializer = OrderWriteSerializer(
+            order, data=request.data, partial=True, context={"request": request}
+        )
+        serializer.is_valid(raise_exception=True)
+        updated_order = serializer.save()
+        return Response(
+            OrderReadSerializer(updated_order).data, status=status.HTTP_200_OK
+        )
+
+    def delete(self, request, pk):
+        order = self._get_order(pk, request.user)
+        if order.order_status not in ("PENDING", "CANCELLED"):
+            raise ValidationError(
+                {
+                    "detail": f"Cannot delete an order with status '{order.order_status}'. "
+                    "Only PENDING or CANCELLED orders can be deleted."
+                }
+            )
+        order.delete()
+        return Response(
+            {"detail": "Order deleted successfully."}, status=status.HTTP_200_OK
+        )
+
+
+class OrderStatusUpdateView(APIView):
+    """
+    PATCH /api/orders/<pk>/status/   — Update only the order status & remarks.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, pk):
+        try:
+            order = Order.objects.get(pk=pk, user=request.user)
+        except Order.DoesNotExist:
+            raise NotFound(f"Order with id={pk} not found.")
+
+        serializer = OrderStatusUpdateSerializer(order, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(
+            {
+                "detail": "Order status updated.",
+                "order_number": order.order_number,
+                "order_status": order.order_status,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class OrderItemView(APIView):
+    """
+    GET    /api/orders/<order_pk>/items/              — List items of an order.
+    POST   /api/orders/<order_pk>/items/              — Add a new item to an existing order.
+    PATCH  /api/orders/<order_pk>/items/<item_pk>/    — Update a single order item.
+    DELETE /api/orders/<order_pk>/items/<item_pk>/    — Remove a single item.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _get_order(self, order_pk, user):
+        try:
+            return Order.objects.get(pk=order_pk, user=user)
+        except Order.DoesNotExist:
+            raise NotFound(f"Order with id={order_pk} not found.")
+
+    def _get_item(self, order, item_pk):
+        try:
+            return OrderItem.objects.get(pk=item_pk, order=order)
+        except OrderItem.DoesNotExist:
+            raise NotFound(f"Item with id={item_pk} not found in this order.")
+
+    def get(self, request, order_pk):
+        order = self._get_order(order_pk, request.user)
+        items = order.items.select_related("product").all()
+        serializer = OrderItemReadSerializer(items, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def post(self, request, order_pk):
+        order = self._get_order(order_pk, request.user)
+        serializer = OrderItemWriteSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        item = serializer.save(order=order)
+
+        # Recalculate order totals
+        order.calculate_totals()
+        order.save(update_fields=["sub_total", "total_amount", "due_amount"])
+
+        return Response(
+            OrderItemReadSerializer(item).data, status=status.HTTP_201_CREATED
+        )
+
+    def patch(self, request, order_pk, item_pk):
+        order = self._get_order(order_pk, request.user)
+        item = self._get_item(order, item_pk)
+        serializer = OrderItemWriteSerializer(item, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        updated_item = serializer.save()
+
+        order.calculate_totals()
+        order.save(update_fields=["sub_total", "total_amount", "due_amount"])
+
+        return Response(
+            OrderItemReadSerializer(updated_item).data, status=status.HTTP_200_OK
+        )
+
+    def delete(self, request, order_pk, item_pk):
+        order = self._get_order(order_pk, request.user)
+        item = self._get_item(order, item_pk)
+        item.delete()
+
+        # Ensure at least one item remains
+        if not order.items.exists():
+            raise ValidationError(
+                {"detail": "An order must have at least one item. Add another item before deleting this one."}
+            )
+
+        order.calculate_totals()
+        order.save(update_fields=["sub_total", "total_amount", "due_amount"])
+        return Response(
+            {"detail": "Item removed from order."}, status=status.HTTP_200_OK
+        )
+
+
+class ProductCatalogueView(APIView):
+    """
+    GET /api/orders/products/   — Read-only list of available products from the
+                                   sales product catalogue, so the frontend can
+                                   populate a product-selection dropdown.
+    Supports:
+        ?search=<name>
+        ?status=true|false
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        queryset = Product.objects.filter(user=request.user, status=True)
+
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(name__icontains=search)
+
+        serializer = ProductSerializer(queryset, many=True)
+        return Response(
+            {"count": queryset.count(), "results": serializer.data},
+            status=status.HTTP_200_OK,
+        )

@@ -52,6 +52,7 @@ class Product(models.Model):
     category = models.ForeignKey(
         Category, on_delete=models.DO_NOTHING, null=True, blank=True
     )
+    color = models.CharField(max_length=100, null=True, blank=True)
 
     def get_row_total(self):
         return self.quantity * self.rate
