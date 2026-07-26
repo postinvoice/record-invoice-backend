@@ -106,7 +106,7 @@ class Product(models.Model):
         ordering = ("-created_at",)
         constraints = [
             models.UniqueConstraint(
-                fields=["name", "user"], name="unique_product_per_user"
+                fields=["name", "user", "brand", "size", "color"], name="unique_product_per_user"
             )
         ]
 

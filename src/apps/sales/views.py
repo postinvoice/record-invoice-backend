@@ -446,12 +446,13 @@ class ClientView(APIView):
             instances = []
 
             try:
-                for item_data in serializer.validated_data:
-                    item_data["user"] = request.user
-                    instance = Client(**item_data)
-                    # Pass request instead of password
-                    instance.save(request=request)
-                    instances.append(instance)
+                with transaction.atomic():
+                    for item_data in serializer.validated_data:
+                        item_data["user"] = request.user
+                        instance = Client(**item_data)
+                        # Pass request instead of password
+                        instance.save(request=request)
+                        instances.append(instance)
 
                 return Response(
                     serializer.data,
@@ -599,8 +600,15 @@ class ProductView(APIView):
     def post(self, request):
         serializer = ProductSerializer(data=request.data, many=True)
         if serializer.is_valid():
-            serializer.save(user=request.user)
-            return Response(serializer.data, status=status.HTTP_201_CREATED)
+            try:
+                with transaction.atomic():
+                    serializer.save(user=request.user)
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except IntegrityError as e:
+                return Response(
+                    {"error": "IntegrityError", "detail": str(e)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
         return Response(
             serializer.errors,
             status=status.HTTP_400_BAD_REQUEST,

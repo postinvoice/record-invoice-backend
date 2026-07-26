@@ -60,6 +60,11 @@ class Product(models.Model):
     class Meta:
         db_table = '"purchase_data"."product"'
         verbose_name = "Purchase Products"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["name", "user", "category", "color"], name="unique_purchase_product_per_user"
+            )
+        ]
 
 
 class Supplier(models.Model):

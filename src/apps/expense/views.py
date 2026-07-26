@@ -37,32 +37,39 @@ class ExpenseView(APIView):
         shipping_charge = request.data["shipping_charge"]
 
         expense = {}
+        from django.db import transaction
 
-        for item in items:
-            item_price = float(
-                item.get("price")
-                or item.get("row_total")
-                or item.get("total_amount")
-                or 0
-            )
-            expense = {
-                **item,
-                "price": item_price,
-                "user": request.user.id,  # Dictionay ho, So, id is required
-                "date": date_,
-                "bs_date": bs_date,
-                "title": title,
-                "items": item,
-                "remarks": remarks,
-                "shipping_charge": shipping_charge,
-                "total_amount": item_price,
-            }
-            serializer = ExpenseSerializer(data=expense)
-            serializer.is_valid(raise_exception=True)
-            try:
-                serializer.save()
-            except IntegrityError as e:
-                raise ValidationError({"detail": f"{e}"})
+        try:
+            with transaction.atomic():
+                for item in items:
+                    item_price = float(
+                        item.get("price")
+                        or item.get("row_total")
+                        or item.get("total_amount")
+                        or 0
+                    )
+                    expense = {
+                        **item,
+                        "price": item_price,
+                        "user": request.user.id,  # Dictionay ho, So, id is required
+                        "date": date_,
+                        "bs_date": bs_date,
+                        "title": title,
+                        "items": item,
+                        "remarks": remarks,
+                        "shipping_charge": shipping_charge,
+                        "total_amount": item_price,
+                    }
+                    serializer = ExpenseSerializer(data=expense)
+                    serializer.is_valid(raise_exception=True)
+                    try:
+                        serializer.save()
+                    except IntegrityError as e:
+                        raise ValidationError({"detail": f"{e}"})
+        except ValidationError as e:
+            return Response({"error": "ValidationError", "detail": e.detail}, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError as e:
+            return Response({"error": "IntegrityError", "detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
         return Response("Expense Created", status=status.HTTP_201_CREATED)
 
