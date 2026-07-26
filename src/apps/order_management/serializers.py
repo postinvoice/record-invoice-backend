@@ -191,44 +191,50 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             )
 
     def create(self, validated_data):
-        items_data = validated_data.pop("items")
-        request = self.context.get("request")
+        from django.db import transaction
 
-        order = Order(**validated_data)
-        if request:
-            order.user = request.user
-        order.save()
+        with transaction.atomic():
+            items_data = validated_data.pop("items")
+            request = self.context.get("request")
 
-        self._create_items(order, items_data)
+            order = Order(**validated_data)
+            if request:
+                order.user = request.user
+            order.save()
 
-        # Recalculate totals after items are saved
-        order.calculate_totals()
-        order.save(update_fields=["sub_total", "total_amount", "due_amount"])
+            self._create_items(order, items_data)
 
-        if order.payment_status in ["PARTIALLY_PAID", "FULLY_PAID"]:
-            self._create_sales_invoice(order)
+            # Recalculate totals after items are saved
+            order.calculate_totals()
+            order.save(update_fields=["sub_total", "total_amount", "due_amount"])
 
-        return order
+            if order.payment_status in ["PARTIALLY_PAID", "FULLY_PAID"]:
+                self._create_sales_invoice(order)
+
+            return order
 
     def update(self, instance, validated_data):
-        items_data = validated_data.pop("items", None)
+        from django.db import transaction
 
-        for attr, value in validated_data.items():
-            setattr(instance, attr, value)
-        instance.save()
+        with transaction.atomic():
+            items_data = validated_data.pop("items", None)
 
-        if items_data is not None:
-            # Replace all items
-            instance.items.all().delete()
-            self._create_items(instance, items_data)
+            for attr, value in validated_data.items():
+                setattr(instance, attr, value)
+            instance.save()
 
-        instance.calculate_totals()
-        instance.save(update_fields=["sub_total", "total_amount", "due_amount"])
+            if items_data is not None:
+                # Replace all items
+                instance.items.all().delete()
+                self._create_items(instance, items_data)
 
-        if instance.payment_status in ["PARTIALLY_PAID", "FULLY_PAID"]:
-            self._create_sales_invoice(instance)
+            instance.calculate_totals()
+            instance.save(update_fields=["sub_total", "total_amount", "due_amount"])
 
-        return instance
+            if instance.payment_status in ["PARTIALLY_PAID", "FULLY_PAID"]:
+                self._create_sales_invoice(instance)
+
+            return instance
 
 
 class OrderReadSerializer(serializers.ModelSerializer):
