@@ -6,7 +6,7 @@ class OrderItemInline(admin.TabularInline):
     model = OrderItem
     extra = 1
     readonly_fields = ("row_total",)
-    fields = ("product", "product_name", "quantity", "unit_price", "discount", "row_total", "notes")
+    fields = ("product", "quantity", "unit_price", "discount", "row_total", "notes")
 
 
 @admin.register(Order)
@@ -37,6 +37,6 @@ class OrderAdmin(admin.ModelAdmin):
 
 @admin.register(OrderItem)
 class OrderItemAdmin(admin.ModelAdmin):
-    list_display = ("order", "product_name", "quantity", "unit_price", "row_total")
-    search_fields = ("product_name", "order__order_number")
+    list_display = ("order", "product", "quantity", "unit_price", "row_total")
+    search_fields = ("product__name", "order__order_number")
     readonly_fields = ("row_total", "created_at")

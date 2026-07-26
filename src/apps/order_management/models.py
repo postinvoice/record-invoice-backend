@@ -254,10 +254,6 @@ class OrderItem(models.Model):
         related_name="order_items",
         help_text="Product selected from the sales product catalogue.",
     )
-    product_name = models.CharField(
-        max_length=255,
-        help_text="Snapshot of product name at time of ordering.",
-    )
     quantity = models.PositiveIntegerField(default=1)
     unit_price = models.FloatField(
         help_text="Agreed selling price per unit.",
@@ -286,11 +282,8 @@ class OrderItem(models.Model):
         verbose_name_plural = "Order Items"
 
     def __str__(self):
-        return f"{self.product_name} × {self.quantity} (Order: {self.order.order_number})"
+        return f"{self.product.name} × {self.quantity} (Order: {self.order.order_number})"
 
     def save(self, *args, **kwargs):
-        # Snapshot product name so historical orders stay intact even if product name changes
-        if not self.product_name:
-            self.product_name = self.product.name
         self.row_total = (self.unit_price - self.discount) * self.quantity
         super().save(*args, **kwargs)

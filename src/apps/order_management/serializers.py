@@ -15,7 +15,6 @@ class OrderItemWriteSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "product",
-            "product_name",
             "quantity",
             "unit_price",
             "discount",
@@ -58,7 +57,6 @@ class OrderItemReadSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "product",
-            "product_name",
             "quantity",
             "unit_price",
             "discount",
@@ -137,9 +135,6 @@ class OrderWriteSerializer(serializers.ModelSerializer):
 
     def _create_items(self, order, items_data):
         for item_data in items_data:
-            # Snapshot product name if not provided
-            if not item_data.get("product_name"):
-                item_data["product_name"] = item_data["product"].name
             OrderItem.objects.create(order=order, **item_data)
 
     def _create_sales_invoice(self, order):
