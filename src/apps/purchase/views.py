@@ -254,18 +254,65 @@ class PurchaseView(APIView):
 
 
 class SupplierView(APIView):
-    def get(self, request):
+    def get(self, request, pk=None):
+        if pk:
+            try:
+                supplier = Supplier.objects.get(pk=pk, user=request.user)
+                serializer = SupplierSerializer(supplier)
+                return Response(serializer.data)
+            except Supplier.DoesNotExist:
+                return Response({"error": "Supplier not found"}, status=status.HTTP_404_NOT_FOUND)
+                
         queryset = Supplier.objects.filter(user=request.user)
         serializer = SupplierSerializer(queryset, many=True)
         return Response(serializer.data)
 
     def post(self, request):
-        suppliers = request.data["products"]
-        for suppier in suppliers:
-            serializer = SupplierSerializer(data=suppier)
+        suppliers = request.data.get("products", [])
+        if not isinstance(suppliers, list):
+            suppliers = [request.data]
+            
+        saved_suppliers = []
+        try:
+            with transaction.atomic():
+                for suppier in suppliers:
+                    serializer = SupplierSerializer(data=suppier)
+                    serializer.is_valid(raise_exception=True)
+                    instance = serializer.save(user=request.user)
+                    saved_suppliers.append(serializer.data)
+            return Response(saved_suppliers, status=status.HTTP_201_CREATED)
+        except ValidationError as e:
+            return Response({"error": "ValidationError", "detail": e.detail}, status=status.HTTP_400_BAD_REQUEST)
+        except IntegrityError as e:
+            return Response({"error": "IntegrityError", "detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+    def patch(self, request, pk=None):
+        if pk is None:
+            return Response({"error": "Supplier Id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            supplier = Supplier.objects.get(id=pk, user=request.user)
+            serializer = SupplierSerializer(supplier, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
-            serializer.save(user=request.user)
-        return Response(serializer.data)
+            serializer.save()
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except Supplier.DoesNotExist:
+            return Response({"error": "Supplier not found"}, status=status.HTTP_404_NOT_FOUND)
+        except ValidationError as e:
+            return Response({"error": "ValidationError", "detail": e.detail}, status=status.HTTP_400_BAD_REQUEST)
+
+    def delete(self, request, pk=None):
+        if pk is None:
+            return Response({"error": "Supplier Id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            supplier = Supplier.objects.get(id=pk, user=request.user)
+            supplier.delete()
+            return Response({"message": "Deleted successfully"}, status=status.HTTP_200_OK)
+        except Supplier.DoesNotExist:
+            return Response({"error": "Supplier not found"}, status=status.HTTP_404_NOT_FOUND)
+        except IntegrityError:
+            return Response({"error": "This supplier is linked with existing purchases"}, status=status.HTTP_400_BAD_REQUEST)
 
 
 class CategoryView(APIView):
