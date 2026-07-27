@@ -46,6 +46,16 @@ DELIVERY_TYPE_CHOICES = [
     ("PICKUP", "Customer Pickup"),
 ]
 
+PAYMENT_TERMS_CHOICES = [
+    ("7 Days", "7 Days"),
+    ("14 Days", "14 Days"),
+    ("30 Days", "30 Days"),
+    ("45 Days", "45 Days"),
+    ("60 Days", "60 Days"),
+    ("70 Days", "70 Days"),
+    ("90 Days", "90 Days"),
+]
+
 
 class Order(models.Model):
     """
@@ -181,11 +191,21 @@ class Order(models.Model):
         max_length=30,
         choices=PAYMENT_METHOD_CHOICES,
         default="CASH",
+        null=True,
+        blank=True,
     )
     payment_status = models.CharField(
         max_length=20,
         choices=PAYMENT_STATUS_CHOICES,
         default="UNPAID",
+    )
+    payment_terms = models.CharField(
+        max_length=50,
+        choices=PAYMENT_TERMS_CHOICES,
+        default="7 Days",
+        null=True,
+        blank=True,
+        help_text="Terms for invoice due date calculation.",
     )
 
     # ── Notes & References ───────────────────────────────────────────────

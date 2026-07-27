@@ -101,6 +101,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             "amount_paid",
             "payment_method",
             "payment_status",
+            "payment_terms",
             "remarks",
             "reference_number",
             "items",
@@ -141,34 +142,47 @@ class OrderWriteSerializer(serializers.ModelSerializer):
         from apps.sales.models import Invoice, InvoiceProduct, Payment, get_nepal_fiscal_year_from_ad
         from django.utils import timezone
         
-        # Prevent duplicate creation for the same order
-        if Invoice.objects.filter(remarks=f"Order Ref: {order.order_number}").exists():
-            return
-            
         now = timezone.now()
         fiscal_year = get_nepal_fiscal_year_from_ad(now)
-        
-        # Get next bill number for this user and fiscal year
-        last_invoice = Invoice.objects.filter(user=order.user, fiscal_year=fiscal_year).order_by('-bill_number').first()
-        bill_number = (last_invoice.bill_number + 1) if (last_invoice and last_invoice.bill_number) else 1
-
         due_amount = order.due_amount
         invoice_status = "PAID" if due_amount <= 0 else ("PARTIALLY_PAID" if order.amount_paid > 0 else "DUE")
-        
-        invoice = Invoice.objects.create(
-            user=order.user,
-            date=now,
-            bill_number=bill_number,
-            due_amount=due_amount,
-            remarks=f"Order Ref: {order.order_number}",
-            invoice_status=invoice_status,
-            client_type="retailer",
-            retailer_name=order.client_name,
-            email_address=order.client_email,
-            address_line_1=order.address_line_1,
-            total_amount=order.total_amount,
-            shipping_charge=order.shipping_charge,
-        )
+        payment_terms = order.payment_terms or "7 Days"
+        remarks_ref = f"Order Ref: {order.order_number}"
+
+        invoice = Invoice.objects.filter(remarks=remarks_ref).first()
+        if invoice:
+            invoice.due_amount = due_amount
+            invoice.invoice_status = invoice_status
+            invoice.payment_terms = payment_terms
+            invoice.retailer_name = order.client_name
+            invoice.email_address = order.client_email
+            invoice.address_line_1 = order.address_line_1
+            invoice.total_amount = order.total_amount
+            invoice.shipping_charge = order.shipping_charge
+            invoice.save()
+            
+            # Refresh products
+            invoice.products.all().delete()
+        else:
+            # Get next bill number for this user and fiscal year
+            last_invoice = Invoice.objects.filter(user=order.user, fiscal_year=fiscal_year).order_by('-bill_number').first()
+            bill_number = (last_invoice.bill_number + 1) if (last_invoice and last_invoice.bill_number) else 1
+
+            invoice = Invoice.objects.create(
+                user=order.user,
+                date=now,
+                bill_number=bill_number,
+                due_amount=due_amount,
+                remarks=remarks_ref,
+                invoice_status=invoice_status,
+                payment_terms=payment_terms,
+                client_type="retailer",
+                retailer_name=order.client_name,
+                email_address=order.client_email,
+                address_line_1=order.address_line_1,
+                total_amount=order.total_amount,
+                shipping_charge=order.shipping_charge,
+            )
         
         for item in order.items.all():
             InvoiceProduct.objects.create(
@@ -181,13 +195,15 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             )
             
         if order.amount_paid > 0:
-            Payment.objects.create(
+            Payment.objects.update_or_create(
                 invoice=invoice,
-                payment_type="invoice",
-                amount_paid=order.amount_paid,
-                payment_status="FULLY_PAID" if due_amount <= 0 else "PARTIALLY_PAID",
-                payment_method=order.payment_method,
-                remarks=f"Payment for Order {order.order_number}",
+                defaults={
+                    "payment_type": "invoice",
+                    "amount_paid": order.amount_paid,
+                    "payment_status": "FULLY_PAID" if due_amount <= 0 else "PARTIALLY_PAID",
+                    "payment_method": order.payment_method or "CASH",
+                    "remarks": f"Payment for Order {order.order_number}",
+                }
             )
 
     def create(self, validated_data):
@@ -208,8 +224,8 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             order.calculate_totals()
             order.save(update_fields=["sub_total", "total_amount", "due_amount"])
 
-            if order.payment_status in ["PARTIALLY_PAID", "FULLY_PAID"]:
-                self._create_sales_invoice(order)
+            # Create sales invoice for ALL payment statuses (UNPAID, PARTIALLY_PAID, FULLY_PAID)
+            self._create_sales_invoice(order)
 
             return order
 
@@ -231,8 +247,8 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             instance.calculate_totals()
             instance.save(update_fields=["sub_total", "total_amount", "due_amount"])
 
-            if instance.payment_status in ["PARTIALLY_PAID", "FULLY_PAID"]:
-                self._create_sales_invoice(instance)
+            # Sync sales invoice for ALL payment statuses (UNPAID, PARTIALLY_PAID, FULLY_PAID)
+            self._create_sales_invoice(instance)
 
             return instance
 
@@ -272,6 +288,7 @@ class OrderReadSerializer(serializers.ModelSerializer):
             "due_amount",
             "payment_method",
             "payment_status",
+            "payment_terms",
             "remarks",
             "reference_number",
             "items",
