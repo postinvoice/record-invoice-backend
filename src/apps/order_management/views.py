@@ -31,15 +31,17 @@ class OrderListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = Order.objects.filter(user=request.user).prefetch_related(
-            "items__product"
-        )
+        queryset = Order.objects.filter(user=request.user).select_related(
+            "client"
+        ).prefetch_related("items__product")
 
         # Optional filters
         order_status = request.query_params.get("status")
         client_phone = request.query_params.get("client_phone")
         client_name = request.query_params.get("client_name")
         payment_status = request.query_params.get("payment_status")
+        client_type = request.query_params.get("client_type")
+        client_id = request.query_params.get("client")
 
         if order_status:
             queryset = queryset.filter(order_status=order_status.upper())
@@ -49,6 +51,10 @@ class OrderListCreateView(APIView):
             queryset = queryset.filter(client_name__icontains=client_name)
         if payment_status:
             queryset = queryset.filter(payment_status=payment_status.upper())
+        if client_type:
+            queryset = queryset.filter(client_type=client_type.lower())
+        if client_id:
+            queryset = queryset.filter(client_id=client_id)
 
         serializer = OrderReadSerializer(queryset, many=True)
         return Response(
@@ -82,9 +88,9 @@ class OrderDetailView(APIView):
 
     def _get_order(self, pk, user):
         try:
-            return Order.objects.prefetch_related("items__product").get(
-                pk=pk, user=user
-            )
+            return Order.objects.select_related("client").prefetch_related(
+                "items__product"
+            ).get(pk=pk, user=user)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={pk} not found.")
 

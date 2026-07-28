@@ -13,6 +13,8 @@ class OrderItemInline(admin.TabularInline):
 class OrderAdmin(admin.ModelAdmin):
     list_display = (
         "order_number",
+        "client_type",
+        "client",
         "client_name",
         "client_phone",
         "order_status",
@@ -20,8 +22,8 @@ class OrderAdmin(admin.ModelAdmin):
         "total_amount",
         "created_at",
     )
-    list_filter = ("order_status", "payment_status", "priority", "delivery_type")
-    search_fields = ("order_number", "client_name", "client_phone", "client_email")
+    list_filter = ("client_type", "order_status", "payment_status", "priority", "delivery_type")
+    search_fields = ("order_number", "client_name", "client_phone", "client_email", "client__client_name")
     readonly_fields = (
         "order_number",
         "unique_id",
