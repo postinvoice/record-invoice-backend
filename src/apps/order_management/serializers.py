@@ -1,7 +1,8 @@
 from rest_framework import serializers
 
 from apps.order_management.models import Order, OrderItem
-from apps.sales.serializers import ProductSerializer
+from apps.sales.models import Client
+from apps.sales.serializers import ProductSerializer, ClientSerializer
 
 
 # ── Order Item serializers ─────────────────────────────────────────────────────
@@ -73,14 +74,20 @@ class OrderWriteSerializer(serializers.ModelSerializer):
     """
     Handles Order creation and updates.
     Accepts a nested list of items for bulk create / replace.
+    Supports corporate clients (via client FK) and retailer clients.
     """
 
     items = OrderItemWriteSerializer(many=True, required=True)
+    client = serializers.PrimaryKeyRelatedField(
+        queryset=Client.objects.all(), required=False, allow_null=True
+    )
 
     class Meta:
         model = Order
         fields = [
             "id",
+            "client_type",
+            "client",
             "client_name",
             "client_phone",
             "client_email",
@@ -122,6 +129,8 @@ class OrderWriteSerializer(serializers.ModelSerializer):
         return value
 
     def validate_client_phone(self, value):
+        if not value:
+            return value
         # Basic Nepal phone validation (10 digits starting with 97/98 or 6-digit landlines)
         digits = value.replace(" ", "").replace("-", "")
         if not digits.isdigit():
@@ -134,39 +143,124 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             )
         return value
 
+    def validate(self, attrs):
+        client_type = attrs.get(
+            "client_type", getattr(self.instance, "client_type", "corporate")
+        )
+        client = attrs.get("client", getattr(self.instance, "client", None))
+        client_name = attrs.get(
+            "client_name", getattr(self.instance, "client_name", None)
+        )
+        client_phone = attrs.get(
+            "client_phone", getattr(self.instance, "client_phone", None)
+        )
+        request = self.context.get("request")
+
+        if client_type == "corporate":
+            if not client:
+                raise serializers.ValidationError(
+                    {
+                        "client": "Client foreign key is required when client_type is 'corporate'."
+                    }
+                )
+            if request and client.user != request.user:
+                raise serializers.ValidationError(
+                    {
+                        "client": "Selected client does not belong to the authenticated user."
+                    }
+                )
+
+            # Populate client details from the linked Client instance if not explicitly provided
+            if not client_name:
+                attrs["client_name"] = client.client_name
+            if not client_phone and client.contact_no:
+                attrs["client_phone"] = client.contact_no
+            if not attrs.get("client_email") and client.email_address:
+                attrs["client_email"] = client.email_address
+            if not attrs.get("client_pan") and client.pan_number:
+                attrs["client_pan"] = client.pan_number
+            if not attrs.get("address_line_1") and client.address_line_1:
+                attrs["address_line_1"] = client.address_line_1
+            if not attrs.get("province") and client.province:
+                attrs["province"] = client.province
+            if not attrs.get("postal_code") and client.postal_code:
+                attrs["postal_code"] = client.postal_code
+
+        elif client_type == "retailer":
+            attrs["client"] = None
+            if not client_name:
+                raise serializers.ValidationError(
+                    {
+                        "client_name": "Client name is required when client_type is 'retailer'."
+                    }
+                )
+            if not client_phone:
+                raise serializers.ValidationError(
+                    {
+                        "client_phone": "Client phone is required when client_type is 'retailer'."
+                    }
+                )
+
+        return attrs
+
     def _create_items(self, order, items_data):
         for item_data in items_data:
             OrderItem.objects.create(order=order, **item_data)
 
     def _create_sales_invoice(self, order):
-        from apps.sales.models import Invoice, InvoiceProduct, Payment, get_nepal_fiscal_year_from_ad
+        from apps.sales.models import (
+            Invoice,
+            InvoiceProduct,
+            Payment,
+            get_nepal_fiscal_year_from_ad,
+        )
         from django.utils import timezone
-        
+
         now = timezone.now()
         fiscal_year = get_nepal_fiscal_year_from_ad(now)
         due_amount = order.due_amount
-        invoice_status = "PAID" if due_amount <= 0 else ("PARTIALLY_PAID" if order.amount_paid > 0 else "DUE")
+        invoice_status = (
+            "PAID"
+            if due_amount <= 0
+            else ("PARTIALLY_PAID" if order.amount_paid > 0 else "DUE")
+        )
         payment_terms = order.payment_terms or "7 Days"
         remarks_ref = f"Order Ref: {order.order_number}"
+
+        retailer_display_name = (
+            order.client_name
+            if order.client_type == "retailer"
+            else (order.client.client_name if order.client else order.client_name)
+        )
 
         invoice = Invoice.objects.filter(remarks=remarks_ref).first()
         if invoice:
             invoice.due_amount = due_amount
             invoice.invoice_status = invoice_status
             invoice.payment_terms = payment_terms
-            invoice.retailer_name = order.client_name
+            invoice.client_type = order.client_type
+            invoice.client = order.client
+            invoice.retailer_name = retailer_display_name
             invoice.email_address = order.client_email
             invoice.address_line_1 = order.address_line_1
             invoice.total_amount = order.total_amount
             invoice.shipping_charge = order.shipping_charge
             invoice.save()
-            
+
             # Refresh products
             invoice.products.all().delete()
         else:
             # Get next bill number for this user and fiscal year
-            last_invoice = Invoice.objects.filter(user=order.user, fiscal_year=fiscal_year).order_by('-bill_number').first()
-            bill_number = (last_invoice.bill_number + 1) if (last_invoice and last_invoice.bill_number) else 1
+            last_invoice = (
+                Invoice.objects.filter(user=order.user, fiscal_year=fiscal_year)
+                .order_by("-bill_number")
+                .first()
+            )
+            bill_number = (
+                (last_invoice.bill_number + 1)
+                if (last_invoice and last_invoice.bill_number)
+                else 1
+            )
 
             invoice = Invoice.objects.create(
                 user=order.user,
@@ -176,14 +270,15 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 remarks=remarks_ref,
                 invoice_status=invoice_status,
                 payment_terms=payment_terms,
-                client_type="retailer",
-                retailer_name=order.client_name,
+                client_type=order.client_type,
+                client=order.client,
+                retailer_name=retailer_display_name,
                 email_address=order.client_email,
                 address_line_1=order.address_line_1,
                 total_amount=order.total_amount,
                 shipping_charge=order.shipping_charge,
             )
-        
+
         for item in order.items.all():
             InvoiceProduct.objects.create(
                 user=order.user,
@@ -191,19 +286,21 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 quantity=item.quantity,
                 invoice=invoice,
                 rate=item.unit_price,
-                row_total=item.row_total
+                row_total=item.row_total,
             )
-            
+
         if order.amount_paid > 0:
             Payment.objects.update_or_create(
                 invoice=invoice,
                 defaults={
                     "payment_type": "invoice",
                     "amount_paid": order.amount_paid,
-                    "payment_status": "FULLY_PAID" if due_amount <= 0 else "PARTIALLY_PAID",
+                    "payment_status": (
+                        "FULLY_PAID" if due_amount <= 0 else "PARTIALLY_PAID"
+                    ),
                     "payment_method": order.payment_method or "CASH",
                     "remarks": f"Payment for Order {order.order_number}",
-                }
+                },
             )
 
     def create(self, validated_data):
@@ -254,10 +351,11 @@ class OrderWriteSerializer(serializers.ModelSerializer):
 
 
 class OrderReadSerializer(serializers.ModelSerializer):
-    """Used for reading / listing orders — includes nested items and computed fields."""
+    """Used for reading / listing orders — includes nested items, client details and computed fields."""
 
     items = OrderItemReadSerializer(many=True, read_only=True)
     created_by = serializers.SerializerMethodField()
+    client_details = ClientSerializer(source="client", read_only=True)
 
     class Meta:
         model = Order
@@ -265,6 +363,9 @@ class OrderReadSerializer(serializers.ModelSerializer):
             "id",
             "order_number",
             "created_by",
+            "client_type",
+            "client",
+            "client_details",
             "client_name",
             "client_phone",
             "client_email",
