@@ -3,8 +3,13 @@ from django.conf import settings
 from django.utils import timezone
 from uuid import uuid4
 
-from apps.sales.models import Product
+from apps.sales.models import Product, Client
 
+
+CLIENT_TYPE_CHOICES = [
+    ("corporate", "Corporate"),
+    ("retailer", "Retailer"),
+]
 
 ORDER_STATUS_CHOICES = [
     ("PENDING", "Pending"),
@@ -60,9 +65,9 @@ PAYMENT_TERMS_CHOICES = [
 class Order(models.Model):
     """
     Master order record initiated by a staff/admin for a client.
-    Captures client contact details inline (no FK to Client) so that
-    walk-in or phone orders can be created quickly without pre-registering
-    the client.  Products are stored in the related OrderItem model.
+    Supports both Corporate clients (linked via Client foreign key)
+    and Retailer clients (store inline details or walk-in/phone orders).
+    Products are stored in the related OrderItem model.
     """
 
     user = models.ForeignKey(
@@ -84,12 +89,30 @@ class Order(models.Model):
     unique_id = models.CharField(max_length=100, null=True, blank=True, editable=False)
 
     # ── Client / Customer Information ───────────────────────────────────
+    client_type = models.CharField(
+        max_length=50,
+        choices=CLIENT_TYPE_CHOICES,
+        default="corporate",
+        help_text="Type of client: corporate (selects Client FK) or retailer.",
+    )
+    client = models.ForeignKey(
+        Client,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="orders",
+        help_text="Foreign key to Client model if client_type is corporate.",
+    )
     client_name = models.CharField(
         max_length=255,
-        help_text="Full name of the client / customer.",
+        null=True,
+        blank=True,
+        help_text="Full name of the client / customer or retailer.",
     )
     client_phone = models.CharField(
         max_length=20,
+        null=True,
+        blank=True,
         help_text="Primary contact phone number (e.g. 98XXXXXXXX).",
     )
     client_email = models.EmailField(
