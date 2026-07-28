@@ -92,6 +92,12 @@ class Product(models.Model):
     brand = models.CharField(max_length=25, null=True, blank=True)
     size = models.CharField(max_length=10, null=True, blank=True)
     color = models.CharField(max_length=100, null=True, blank=True)
+    rate = models.FloatField(
+        default=0.0,
+        null=True,
+        blank=True,
+        help_text="Default selling price / rate per unit.",
+    )
     status = models.BooleanField(default=True)
     # Utility fields
     created_at = models.DateTimeField(auto_now_add=True)
