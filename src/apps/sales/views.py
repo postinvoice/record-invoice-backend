@@ -1184,6 +1184,34 @@ class InvoiceAPIView(APIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
+    def delete(self, request, pk=None):
+        if pk is None:
+            raise ValidationError("Invoice ID is required")
+
+        if not request.user.is_authenticated:
+            return Response(
+                {"detail": "Authentication credentials were not provided."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        try:
+            invoice = Invoice.objects.get(id=pk, user=request.user)
+            invoice.delete()
+            return Response("Deleted", status=status.HTTP_200_OK)
+        
+        except Invoice.DoesNotExist:
+            return Response(
+                {"error": "Invoice not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to delete invoice: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
 
 class QuotationApiView(APIView):
     def post(self, request, format=None):

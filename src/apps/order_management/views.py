@@ -130,6 +130,9 @@ class OrderDetailView(APIView):
                     "Only PENDING or CANCELLED orders can be deleted."
                 }
             )
+        if order.invoice:
+            order.invoice.delete()
+
         order.delete()
         return Response(
             {"detail": "Order deleted successfully."}, status=status.HTTP_200_OK
