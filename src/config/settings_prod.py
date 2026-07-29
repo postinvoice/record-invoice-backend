@@ -1,11 +1,9 @@
 import os
 from celery.schedules import crontab
-
 from .settings import *
 
-
 DEBUG = os.environ.get("DEBUG", "0") == "1"
-print("DEBUG: ", os.environ.get("DEBUG"))
+
 ALLOWED_HOSTS = [
     "recordinvoice.com",
     "www.recordinvoice.com",
@@ -115,10 +113,10 @@ CELERY_BEAT_SCHEDULE = {
     # #     "schedule": crontab(minute="*"),
     # # },
     # # Execute daily at midnight.
-    # "invoice-due-status-mid-night": {
-    #     "task": "invoice-due-status",
-    #     "schedule": crontab(minute=0, hour=1),
-    # },
+    "invoice-due-status-mid-night": {
+        "task": "invoice-due-status",
+        "schedule": crontab(minute=5, hour=1),
+    },
     # # Execute daily at 8 Am.
     # "invoice-due-status-morning": {
     #     "task": "invoice-due-status",

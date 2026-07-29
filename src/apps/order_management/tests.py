@@ -58,7 +58,7 @@ class OrderManagementClientTests(TestCase):
 
         # Verify sales invoice sync
         order = Order.objects.get(pk=response.data["id"])
-        invoice = Invoice.objects.filter(remarks=f"Order Ref: {order.order_number}").first()
+        invoice = order.invoice
         self.assertIsNotNone(invoice)
         self.assertEqual(invoice.client_type, "corporate")
         self.assertEqual(invoice.client, self.corporate_client)
@@ -85,7 +85,7 @@ class OrderManagementClientTests(TestCase):
         self.assertEqual(response.data["client_name"], "John Retailer")
 
         order = Order.objects.get(pk=response.data["id"])
-        invoice = Invoice.objects.filter(remarks=f"Order Ref: {order.order_number}").first()
+        invoice = order.invoice
         self.assertIsNotNone(invoice)
         self.assertEqual(invoice.client_type, "retailer")
         self.assertIsNone(invoice.client)

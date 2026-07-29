@@ -225,7 +225,6 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             else ("PARTIALLY_PAID" if order.amount_paid > 0 else "DUE")
         )
         payment_terms = order.payment_terms or "7 Days"
-        remarks_ref = f"Order Ref: {order.order_number}"
 
         retailer_display_name = (
             order.client_name
@@ -233,7 +232,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             else (order.client.client_name if order.client else order.client_name)
         )
 
-        invoice = Invoice.objects.filter(remarks=remarks_ref).first()
+        invoice = order.invoice
         if invoice:
             invoice.due_amount = due_amount
             invoice.invoice_status = invoice_status
@@ -245,6 +244,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             invoice.address_line_1 = order.address_line_1
             invoice.total_amount = order.total_amount
             invoice.shipping_charge = order.shipping_charge
+            invoice.remarks = order.remarks
             invoice.save()
 
             # Refresh products
@@ -267,7 +267,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 date=now,
                 bill_number=bill_number,
                 due_amount=due_amount,
-                remarks=remarks_ref,
+                remarks=order.remarks,
                 invoice_status=invoice_status,
                 payment_terms=payment_terms,
                 client_type=order.client_type,
@@ -278,6 +278,10 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 total_amount=order.total_amount,
                 shipping_charge=order.shipping_charge,
             )
+
+        if order.invoice_id != invoice.id:
+            order.invoice = invoice
+            order.save(update_fields=["invoice"])
 
         for item in order.items.all():
             InvoiceProduct.objects.create(
@@ -362,6 +366,7 @@ class OrderReadSerializer(serializers.ModelSerializer):
         fields = [
             "id",
             "order_number",
+            "invoice",
             "created_by",
             "client_type",
             "client",

@@ -65,11 +65,11 @@ EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT"), 30)
 # SECURITY WARNING: don't run with debug turned on in production!
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL")
-CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND")
-CELERY_ACCEPT_CONTENT = [os.environ.get("CELERY_ACCEPT_CONTENT")]
-CELERY_TASK_SERIALIZER = os.environ.get("CELERY_TASK_SERIALIZER")
-CELERY_RESULT_SERIALIZER = os.environ.get("CELERY_RESULT_SERIALIZER")
-CELERY_TIMEZONE = os.environ.get("CELERY_TIMEZONE")
+CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
+CELERY_ACCEPT_CONTENT = [os.environ.get("CELERY_ACCEPT_CONTENT","application/json")]
+CELERY_TASK_SERIALIZER = os.environ.get("CELERY_TASK_SERIALIZER","json")
+CELERY_RESULT_SERIALIZER = os.environ.get("CELERY_RESULT_SERIALIZER","json")
+CELERY_TIMEZONE = os.environ.get("CELERY_TIMEZONE","Asia/Kathmandu")
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 
 
@@ -81,6 +81,7 @@ DJANGO_APPS = [
     "django.contrib.messages",
     "django.contrib.staticfiles",
 ]
+
 THIRD_PARTY_APPS = ["rest_framework", "corsheaders", "django_celery_beat"]
 
 DJANGO_SETTINGS_MODULE = os.environ.get("DJANGO_SETTINGS_MODULE")
