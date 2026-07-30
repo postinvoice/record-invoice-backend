@@ -196,49 +196,14 @@ class Order(models.Model):
         default=0.0,
         help_text="Total discount applied at order level.",
     )
-    shipping_charge = models.FloatField(
-        default=0.0,
-        help_text="Delivery / shipping fee.",
-    )
-    tax_amount = models.FloatField(
-        default=0.0,
-        help_text="Tax (VAT / GST) applied on the order.",
-    )
+    # shipping_charge = models.FloatField(
+    #     default=0.0,
+    #     help_text="Delivery / shipping fee.",
+    # )
     total_amount = models.FloatField(
         default=0.0,
         help_text="Final payable amount = sub_total - discount + shipping + tax.",
     )
-    amount_paid = models.FloatField(
-        default=0.0,
-        help_text="Amount already collected / paid.",
-    )
-    due_amount = models.FloatField(
-        default=0.0,
-        help_text="Remaining amount to be collected.",
-    )
-
-    # ── Payment ─────────────────────────────────────────────────────────
-    payment_method = models.CharField(
-        max_length=30,
-        choices=PAYMENT_METHOD_CHOICES,
-        default="CASH",
-        null=True,
-        blank=True,
-    )
-    payment_status = models.CharField(
-        max_length=20,
-        choices=PAYMENT_STATUS_CHOICES,
-        default="UNPAID",
-    )
-    payment_terms = models.CharField(
-        max_length=50,
-        choices=PAYMENT_TERMS_CHOICES,
-        default="7 Days",
-        null=True,
-        blank=True,
-        help_text="Terms for invoice due date calculation.",
-    )
-
     # ── Notes & References ───────────────────────────────────────────────
     remarks = models.TextField(
         null=True,
@@ -271,13 +236,10 @@ class Order(models.Model):
         return f"ORD-{uid.upper()}"
 
     def calculate_totals(self):
-        """Recalculate sub_total, total_amount and due_amount from related items."""
+        """Recalculate sub_total and total_amount from related items."""
         items_total = sum(item.row_total for item in self.items.all())
         self.sub_total = items_total
-        self.total_amount = (
-            items_total - self.discount_amount + self.shipping_charge + self.tax_amount
-        )
-        self.due_amount = max(self.total_amount - self.amount_paid, 0)
+        self.total_amount = items_total - self.discount_amount + self.shipping_charge
 
     def save(self, *args, **kwargs):
         if not self.order_number:

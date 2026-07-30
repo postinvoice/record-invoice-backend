@@ -323,7 +323,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
 
             # Recalculate totals after items are saved
             order.calculate_totals()
-            order.save(update_fields=["sub_total", "total_amount", "due_amount"])
+            order.save(update_fields=["sub_total", "total_amount"])
 
             # Do not create sales invoice automatically when order is created
             # self._create_sales_invoice(order)
@@ -346,7 +346,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 self._create_items(instance, items_data)
 
             instance.calculate_totals()
-            instance.save(update_fields=["sub_total", "total_amount", "due_amount"])
+            instance.save(update_fields=["sub_total", "total_amount"])
 
             # Only sync sales invoice if an invoice already exists for this order
             if instance.invoice_id:

@@ -18,18 +18,16 @@ class OrderAdmin(admin.ModelAdmin):
         "client_name",
         "client_phone",
         "order_status",
-        "payment_status",
         "total_amount",
         "created_at",
     )
-    list_filter = ("client_type", "order_status", "payment_status", "priority", "delivery_type")
+    list_filter = ("client_type", "order_status", "priority", "delivery_type")
     search_fields = ("order_number", "client_name", "client_phone", "client_email", "client__client_name")
     readonly_fields = (
         "order_number",
         "unique_id",
         "sub_total",
         "total_amount",
-        "due_amount",
         "created_at",
         "updated_at",
     )
