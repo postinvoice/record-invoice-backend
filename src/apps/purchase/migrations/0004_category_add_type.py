@@ -1,14 +1,6 @@
-# Migration - no-op for category_type
+# Migration - adds category_type field to purchase Category
 
-from django.db import migrations
-
-
-def assign_category_types(apps, schema_editor):
-    pass
-
-
-def reverse_assign_category_types(apps, schema_editor):
-    pass
+from django.db import migrations, models
 
 
 class Migration(migrations.Migration):
@@ -18,8 +10,18 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunPython(
-            assign_category_types,
-            reverse_code=reverse_assign_category_types,
+        migrations.AddField(
+            model_name="category",
+            name="category_type",
+            field=models.CharField(
+                blank=True,
+                choices=[
+                    ("Food", "Food / Grains"),
+                    ("Clothing", "Clothing / Dress"),
+                    ("Other", "Other"),
+                ],
+                max_length=50,
+                null=True,
+            ),
         ),
     ]
