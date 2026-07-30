@@ -93,6 +93,22 @@ class Supplier(models.Model):
         null=True,
         blank=True,
     )
+    TERMS = [
+        ("7 Days", "7 Days"),
+        ("14 Days", "14 Days"),
+        ("30 Days", "30 Days"),
+        ("45 Days", "45 Days"),
+        ("60 Days", "60 Days"),
+        ("70 Days", "70 Days"),
+        ("90 Days", "90 Days"),
+    ]
+    payment_terms = models.CharField(
+        max_length=50,
+        choices=TERMS,
+        default="7 Days",
+        null=True,
+        blank=True,
+    )
     # Utility Fields
     remarks = models.CharField(max_length=255, null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)

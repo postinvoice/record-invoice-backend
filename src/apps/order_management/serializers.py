@@ -325,8 +325,8 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             order.calculate_totals()
             order.save(update_fields=["sub_total", "total_amount", "due_amount"])
 
-            # Create sales invoice for ALL payment statuses (UNPAID, PARTIALLY_PAID, FULLY_PAID)
-            self._create_sales_invoice(order)
+            # Do not create sales invoice automatically when order is created
+            # self._create_sales_invoice(order)
 
             return order
 
@@ -348,8 +348,9 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             instance.calculate_totals()
             instance.save(update_fields=["sub_total", "total_amount", "due_amount"])
 
-            # Sync sales invoice for ALL payment statuses (UNPAID, PARTIALLY_PAID, FULLY_PAID)
-            self._create_sales_invoice(instance)
+            # Only sync sales invoice if an invoice already exists for this order
+            if instance.invoice_id:
+                self._create_sales_invoice(instance)
 
             return instance
 

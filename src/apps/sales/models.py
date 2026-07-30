@@ -172,6 +172,22 @@ class Client(models.Model):
         null=True,
         blank=True,
     )
+    PAYMENT_TERMS_CHOICES = [
+        ("7 Days", "7 Days"),
+        ("14 Days", "14 Days"),
+        ("30 Days", "30 Days"),
+        ("45 Days", "45 Days"),
+        ("60 Days", "60 Days"),
+        ("70 Days", "70 Days"),
+        ("90 Days", "90 Days"),
+    ]
+    payment_terms = models.CharField(
+        max_length=50,
+        choices=PAYMENT_TERMS_CHOICES,
+        default="7 Days",
+        null=True,
+        blank=True,
+    )
     # Utility Fields
     unique_id = models.CharField(null=True, blank=True, max_length=200)
     remarks = models.CharField(max_length=255, null=True, blank=True)
