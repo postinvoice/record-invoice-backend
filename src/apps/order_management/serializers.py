@@ -276,7 +276,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 email_address=order.client_email,
                 address_line_1=order.address_line_1,
                 total_amount=order.total_amount,
-                shipping_charge=order.shipping_charge,
+                shipping_charge=getattr(order, "shipping_charge", 0.0),
             )
 
         if order.invoice_id != invoice.id:
@@ -293,16 +293,15 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 row_total=item.row_total,
             )
 
-        if order.amount_paid > 0:
+        amount_paid = getattr(order, "amount_paid", 0.0)
+        if amount_paid > 0:
             Payment.objects.update_or_create(
                 invoice=invoice,
                 defaults={
                     "payment_type": "invoice",
-                    "amount_paid": order.amount_paid,
-                    "payment_status": (
-                        "FULLY_PAID" if due_amount <= 0 else "PARTIALLY_PAID"
-                    ),
-                    "payment_method": order.payment_method or "CASH",
+                    "amount_paid": amount_paid,
+                    "payment_status": "FULLY_PAID",
+                    "payment_method": getattr(order, "payment_method", None) or "CASH",
                     "remarks": f"Payment for Order {order.order_number}",
                 },
             )

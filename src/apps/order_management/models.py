@@ -239,7 +239,7 @@ class Order(models.Model):
         """Recalculate sub_total and total_amount from related items."""
         items_total = sum(item.row_total for item in self.items.all())
         self.sub_total = items_total
-        self.total_amount = items_total - self.discount_amount + self.shipping_charge
+        self.total_amount = items_total - self.discount_amount
 
     def save(self, *args, **kwargs):
         if not self.order_number:
