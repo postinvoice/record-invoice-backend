@@ -41,9 +41,8 @@ class ProductView(APIView):
 
     def get(self, request, pk=None):
         if pk is None:
-            product = Product.objects.filter(user=request.user)
-            print(product.__dict__, "product is here")
-            serializer = ProductSerialier(product, many=True)
+            products = Product.objects.filter(user=request.user)
+            serializer = ProductSerialier(products, many=True)
             return Response(
                 serializer.data,
                 status=status.HTTP_200_OK,
@@ -51,56 +50,107 @@ class ProductView(APIView):
         else:
             try:
                 product = Product.objects.get(user=request.user, id=pk)
-                serializer = ProductSerialier(product, many=True)
+                serializer = ProductSerialier(product)
                 return Response(
                     serializer.data,
                     status=status.HTTP_200_OK,
                 )
-            except Exception:
+            except Product.DoesNotExist:
                 return Response(
-                    "Product Not Found",
-                    status=status.HTTP_400_BAD_REQUEST,
+                    {"error": "Product Not Found"},
+                    status=status.HTTP_404_NOT_FOUND,
                 )
 
     def post(self, request):
-        # with transaction.atomic():
-        serializer = ProductSerialier(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        print(request.data["products"], "<<<<<<<<<")
-        saved_purchases = []
-        for purchase_data in request.data["products"]:
-            category = purchase_data.get("category", None)
-            if category is None:
-                return ValidationError("Category is Required")
-            category_instance = Category.objects.get(id=category)
-            name = purchase_data.get("product", None)
-            # brand = purchase_data.get("brand", None)
-            # size = purchase_data.get("size", None)
-            if name is None:
-                raise ValidationError("Product is required")
+        products_data = request.data.get("products", None)
+        if products_data is None:
+            products_data = [request.data]
+
+        saved_products = []
+        for p_data in products_data:
+            category_id = p_data.get("category", None)
+            if isinstance(category_id, dict):
+                category_id = category_id.get("id")
+            if not category_id:
+                raise ValidationError("Category is required")
+
+            name = p_data.get("product") or p_data.get("name")
+            if not name:
+                raise ValidationError("Product name is required")
+
+            color = p_data.get("color", "")
             try:
-                product = Product(
-                    category=category_instance,
-                    name=name,
+                category_instance = Category.objects.get(id=category_id)
+                product, created = Product.objects.get_or_create(
                     user=request.user,
+                    name=name,
+                    category=category_instance,
+                    defaults={"color": color},
                 )
-                product.save()
-                saved_purchases.append(product)
+                if not created and color:
+                    product.color = color
+                    product.save()
+                saved_products.append(product)
+            except Category.DoesNotExist:
+                raise ValidationError(f"Category with id {category_id} does not exist")
             except IntegrityError:
                 continue
-        serializer = ProductSerialier(saved_purchases, many=True)
 
+        serializer = ProductSerialier(saved_products, many=True)
         return Response(
             serializer.data,
             status=status.HTTP_201_CREATED,
         )
 
-    def patch(self, request, pk):
+    def patch(self, request, pk=None):
         if pk is None:
-            raise ValidationError("Id is required")
+            return Response({"error": "Product Id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        product = Product.objects.get(id=pk)
-        # serializer = ProductSerialier()
+        try:
+            product = Product.objects.get(id=pk, user=request.user)
+        except Product.DoesNotExist:
+            return Response({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        data = request.data.copy()
+        name = data.get("name") or data.get("product")
+        if name:
+            product.name = name
+        if "color" in data:
+            product.color = data.get("color")
+        if "category" in data:
+            cat_id = data.get("category")
+            if isinstance(cat_id, dict):
+                cat_id = cat_id.get("id")
+            if cat_id:
+                try:
+                    category_instance = Category.objects.get(id=cat_id)
+                    product.category = category_instance
+                except Category.DoesNotExist:
+                    return Response({"error": f"Category {cat_id} not found"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            product.save()
+        except IntegrityError:
+            return Response({"error": "A product with these details already exists"}, status=status.HTTP_400_BAD_REQUEST)
+
+        serializer = ProductSerialier(product)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk=None):
+        if pk is None:
+            return Response({"error": "Product Id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            product = Product.objects.get(id=pk, user=request.user)
+            product.delete()
+            return Response({"message": "Product deleted successfully"}, status=status.HTTP_200_OK)
+        except Product.DoesNotExist:
+            return Response({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
+        except IntegrityError:
+            return Response(
+                {"error": "This product cannot be deleted as it is linked with existing purchase orders"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
 
 class PurchaseView(APIView):

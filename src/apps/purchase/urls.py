@@ -3,8 +3,8 @@ from apps.purchase.views import ProductView, CategoryView, PurchaseView, Supplie
 
 urlpatterns = [
     path("product/", ProductView.as_view()),
+    path("product/<int:pk>/", ProductView.as_view()),
     path("categories", CategoryView.as_view()),
-    # path('product/<int:pk>', ProductView.as_view()),
     path("purchase/", PurchaseView.as_view()),
     path("supplier/", SupplierView.as_view()),
     path("supplier/<int:pk>/", SupplierView.as_view()),

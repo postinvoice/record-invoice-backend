@@ -1,85 +1,32 @@
-# Data migration - populates purchase Category table with predefined categories
+# Data migration - populates purchase Category table with 5 predefined categories
 
 from django.db import migrations
 
-
 PURCHASE_CATEGORIES = [
-    # Grains & Agricultural Products
     {
-        "name": "Wheat",
-        "description": "Wheat and wheat-based raw materials",
+        "id": 1,
+        "name": "Apparel & Clothing",
+        "description": "Apparel, dress and clothing products",
     },
     {
-        "name": "Maize",
-        "description": "Maize (corn) and maize-based raw materials",
+        "id": 2,
+        "name": "Food & Beverages",
+        "description": "Food items, grains and beverages",
     },
     {
-        "name": "Rice",
-        "description": "Rice and rice-based raw materials",
+        "id": 3,
+        "name": "Electronics & Tech",
+        "description": "Electronics, gadgets and tech products",
     },
     {
-        "name": "Barley",
-        "description": "Barley grains and related products",
+        "id": 4,
+        "name": "Furniture & Home",
+        "description": "Furniture and home improvement items",
     },
     {
-        "name": "Pulses & Lentils",
-        "description": "Dal, lentils, beans and legumes",
-    },
-    {
-        "name": "Other Grains",
-        "description": "Other agricultural grain products",
-    },
-
-    # Clothing & Dress
-    {
-        "name": "Top",
-        "description": "Tops, blouses, T-shirts and upper-body garments",
-    },
-    {
-        "name": "One Piece",
-        "description": "One-piece dresses and jumpsuits",
-    },
-    {
-        "name": "Shirt",
-        "description": "Formal and casual shirts for men and women",
-    },
-    {
-        "name": "Pants & Trousers",
-        "description": "Pants, trousers, jeans and lower-body garments",
-    },
-    {
-        "name": "Saree",
-        "description": "Sarees and traditional draped clothing",
-    },
-    {
-        "name": "Kurta & Salwar",
-        "description": "Kurta, salwar kameez and ethnic wear",
-    },
-    {
-        "name": "Jacket & Coat",
-        "description": "Jackets, coats and outerwear",
-    },
-    {
-        "name": "Skirt",
-        "description": "Skirts of all styles and lengths",
-    },
-    {
-        "name": "Undergarments",
-        "description": "Innerwear and undergarments",
-    },
-    {
-        "name": "Accessories",
-        "description": "Belts, scarves, hats, socks and clothing accessories",
-    },
-    {
-        "name": "Other Clothing",
-        "description": "Other miscellaneous clothing and dress items",
-    },
-
-    # General
-    {
-        "name": "Other",
-        "description": "Miscellaneous items not covered by other categories",
+        "id": 5,
+        "name": "Health & Personal Care",
+        "description": "Health, wellness and personal care items",
     },
 ]
 
@@ -88,17 +35,20 @@ def populate_categories(apps, schema_editor):
     Category = apps.get_model("purchase", "Category")
     db_alias = schema_editor.connection.alias
     for cat in PURCHASE_CATEGORIES:
-        Category.objects.using(db_alias).get_or_create(
-            name=cat["name"],
-            defaults={"description": cat["description"]},
+        Category.objects.using(db_alias).update_or_create(
+            id=cat["id"],
+            defaults={
+                "name": cat["name"],
+                "description": cat["description"],
+            },
         )
 
 
 def reverse_populate_categories(apps, schema_editor):
     Category = apps.get_model("purchase", "Category")
     db_alias = schema_editor.connection.alias
-    names = [cat["name"] for cat in PURCHASE_CATEGORIES]
-    Category.objects.using(db_alias).filter(name__in=names).delete()
+    ids = [cat["id"] for cat in PURCHASE_CATEGORIES]
+    Category.objects.using(db_alias).filter(id__in=ids).delete()
 
 
 class Migration(migrations.Migration):
