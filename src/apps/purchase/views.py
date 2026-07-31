@@ -154,9 +154,10 @@ class ProductView(APIView):
 
 
 class PurchaseView(APIView):
+
     def get(self, request, pk=None):
         if pk is None:
-            purchase = PurchaseOrder.objects.filter(user=request.user)
+            purchase = PurchaseOrder.objects.filter(user=request.user).order_by("-created_at")
             serializer = PurchaseOrderForPOResponseSerializer(purchase, many=True)
             return Response(
                 serializer.data,
@@ -165,28 +166,28 @@ class PurchaseView(APIView):
         else:
             try:
                 purchase = PurchaseOrder.objects.get(user=request.user, id=pk)
-                serializer = PurchaseOrderForPOResponseSerializer(purchase, many=True)
+                serializer = PurchaseOrderForPOResponseSerializer(purchase)
                 return Response(
                     serializer.data,
                     status=status.HTTP_200_OK,
                 )
-            except Exception:
+            except PurchaseOrder.DoesNotExist:
                 return Response(
                     {
                         "error": True,
                         "data": "Purchase Not Found",
-                        "status": status.HTTP_404_NOT_FOUND,
                     },
-                    status=status.HTTP_400_BAD_REQUEST,
+                    status=status.HTTP_404_NOT_FOUND,
                 )
 
     def post(self, request, format=None):
-        if PurchaseOrder.objects.filter(
-            purchase_order_number=int(request.data["purchase_order_number"]),
+        po_num = request.data.get("purchase_order_number")
+        if po_num and PurchaseOrder.objects.filter(
+            purchase_order_number=int(po_num),
             user=request.user,
         ).exists():
             raise ValidationError(
-                f"PO {request.data['purchase_order_number']}  already exists"
+                f"PO {po_num} already exists"
             )
 
         if "products" not in request.data or not isinstance(
@@ -212,12 +213,12 @@ class PurchaseView(APIView):
 
         try:
             with transaction.atomic():
-                # VERIFY TOTAL COST AND RAISE IF ANY ERROR
                 request_data = request.data.copy()
-                if "date" in request_data:
+                if "date" in request_data and request_data["date"]:
                     today_str = request_data.get("date")
-                    now = datetime.now().time().strftime("%H:%M:%S")
-                    request_data["date"] = f"{today_str}T{now}"
+                    if "T" not in str(today_str):
+                        now = datetime.now().time().strftime("%H:%M:%S")
+                        request_data["date"] = f"{today_str}T{now}"
                 serializer = PurchaseOrderSerializer(data=request_data)
                 try:
                     serializer.is_valid(raise_exception=True)
@@ -233,7 +234,7 @@ class PurchaseView(APIView):
                     product_serializer.is_valid(raise_exception=True)
                     product_serializer.save(user=request.user)
 
-                if request.data["payment_status"] == "PAID":
+                if request.data.get("payment_status") == "PAID":
                     payment = Payment(
                         purchase=purchase,
                         amount_paid=float(request.data["total_amount"]),
@@ -243,15 +244,12 @@ class PurchaseView(APIView):
                         remarks=request.data.get("remarks", None),
                         payment_type="purchase",
                     )
-                    # if float(request.data["total_amount"]) == float(
-                    #     request.data["amount_paid"]
-                    # ):
                     purchase.purchase_status = "PAID"
                     payment.save()
 
-                if request.data["payment_status"] == "PARTIALLY_PAID":
-                    amount_paid = float(request.data["partial_amount"])
-                    total_amount = float(request.data["total_amount"])
+                elif request.data.get("payment_status") == "PARTIALLY_PAID":
+                    amount_paid = float(request.data.get("partial_amount", 0))
+                    total_amount = float(request.data.get("total_amount", 0))
                     due_amount = float(total_amount) - float(amount_paid)
                     purchase.due_amount = due_amount
                     if due_amount == 0:
@@ -273,16 +271,15 @@ class PurchaseView(APIView):
                     )
                     payment.save()
 
-                    total_amount = request.data["total_amount"]
-
-                elif request.data["payment_status"] == "DUE":
-                    purchase.due_amount = request.data["total_amount"]
+                elif request.data.get("payment_status") == "DUE":
+                    purchase.due_amount = float(request.data.get("total_amount", 0))
                     purchase.purchase_status = "DUE"
 
                 purchase.save()
 
+                res_serializer = PurchaseOrderForPOResponseSerializer(purchase)
                 return Response(
-                    serializer.data,
+                    res_serializer.data,
                     status=status.HTTP_201_CREATED,
                 )
 
@@ -297,10 +294,118 @@ class PurchaseView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except Exception as e:
+            import traceback
+            traceback.print_exc()
             return Response(
                 {"error": "Unexpected error", "detail": str(e)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+    def patch(self, request, pk=None):
+        if pk is None:
+            pk = request.data.get("id") or request.data.get("pk")
+        if not pk:
+            return Response({"error": "Purchase ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            purchase = PurchaseOrder.objects.get(id=pk, user=request.user)
+        except PurchaseOrder.DoesNotExist:
+            return Response({"error": "Purchase Not Found"}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            with transaction.atomic():
+                request_data = request.data.copy()
+                if "date" in request_data and request_data["date"]:
+                    today_str = request_data.get("date")
+                    if "T" not in str(today_str):
+                        now = datetime.now().time().strftime("%H:%M:%S")
+                        request_data["date"] = f"{today_str}T{now}"
+
+                serializer = PurchaseOrderSerializer(purchase, data=request_data, partial=True)
+                serializer.is_valid(raise_exception=True)
+                purchase = serializer.save(user=request.user)
+
+                if "products" in request.data and isinstance(request.data["products"], list):
+                    PurchaseOrderProduct.objects.filter(purchase=purchase).delete()
+                    for product_data in request.data["products"]:
+                        product_data["purchase"] = purchase.id
+                        product_serializer = PurchaseOrderProductSerializer(data=product_data)
+                        product_serializer.is_valid(raise_exception=True)
+                        product_serializer.save(user=request.user)
+
+                payment_status_val = request.data.get("payment_status")
+                if payment_status_val:
+                    if payment_status_val == "PAID":
+                        purchase.purchase_status = "PAID"
+                        purchase.due_amount = 0.0
+                        Payment.objects.filter(purchase=purchase).delete()
+                        Payment.objects.create(
+                            purchase=purchase,
+                            amount_paid=float(request_data.get("total_amount", purchase.total_amount or 0.0)),
+                            payment_date=request_data.get("date", purchase.date),
+                            payment_status="PAID",
+                            payment_method=request_data.get("payment_method", None),
+                            remarks=request_data.get("remarks", None),
+                            payment_type="purchase",
+                        )
+                    elif payment_status_val == "PARTIALLY_PAID":
+                        amount_paid = float(request_data.get("partial_amount", 0.0))
+                        total_amount = float(request.data.get("total_amount", purchase.total_amount or 0.0))
+                        due_amount = max(0.0, total_amount - amount_paid)
+                        purchase.due_amount = due_amount
+                        purchase.purchase_status = "PAID" if due_amount == 0 else "DUE"
+                        Payment.objects.filter(purchase=purchase).delete()
+                        Payment.objects.create(
+                            purchase=purchase,
+                            amount_paid=amount_paid,
+                            payment_status="PARTIALLY_PAID" if due_amount > 0 else "PAID",
+                            payment_date=request.data.get("date", purchase.date),
+                            payment_method=request.data.get("payment_method", None),
+                            remarks=request.data.get("remarks", None),
+                            payment_type="purchase",
+                        )
+                    elif payment_status_val == "DUE":
+                        purchase.due_amount = float(request.data.get("total_amount", purchase.total_amount or 0.0))
+                        purchase.purchase_status = "DUE"
+
+                purchase.save()
+
+                res_serializer = PurchaseOrderForPOResponseSerializer(purchase)
+                return Response(res_serializer.data, status=status.HTTP_200_OK)
+
+        except IntegrityError as e:
+            return Response(
+                {"error": "IntegrityError", "detail": str(e)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except ValidationError as e:
+            return Response(
+                {"error": "ValidationError", "detail": e.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error", "detail": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def put(self, request, pk=None):
+        return self.patch(request, pk=pk)
+
+    def delete(self, request, pk=None):
+        if pk is None:
+            pk = request.data.get("id") or request.data.get("pk")
+        if not pk:
+            return Response({"error": "Purchase ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            purchase = PurchaseOrder.objects.get(id=pk, user=request.user)
+            purchase.delete()
+            return Response({"message": "Purchase deleted successfully"}, status=status.HTTP_200_OK)
+        except PurchaseOrder.DoesNotExist:
+            return Response({"error": "Purchase not found"}, status=status.HTTP_404_NOT_FOUND)
 
 
 class SupplierView(APIView):
