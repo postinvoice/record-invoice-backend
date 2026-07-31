@@ -199,15 +199,9 @@ class Order(models.Model):
         default=0.0,
         help_text="Total discount applied at order level.",
     )
-    shipping_charge = models.FloatField(
-        default=0.0,
-        null=True,
-        blank=True,
-        help_text="Delivery / shipping fee.",
-    )
     total_amount = models.FloatField(
         default=0.0,
-        help_text="Final payable amount = sub_total - discount + shipping + tax.",
+        help_text="Final payable amount = sub_total - discount_amount.",
     )
     # ── Notes & References ───────────────────────────────────────────────
     remarks = models.TextField(
@@ -244,9 +238,8 @@ class Order(models.Model):
         """Recalculate sub_total and total_amount from related items."""
         items_total = sum(item.row_total for item in self.items.all())
         self.sub_total = items_total
-        shipping = self.shipping_charge or 0.0
         discount = self.discount_amount or 0.0
-        self.total_amount = max(0.0, items_total - discount + shipping)
+        self.total_amount = max(0.0, items_total - discount)
 
     def save(self, *args, **kwargs):
         if not self.order_number:
