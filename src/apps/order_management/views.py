@@ -31,36 +31,44 @@ class OrderListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = Order.objects.filter(user=request.user).select_related(
-            "client"
-        ).prefetch_related("items__product")
+        try:
+            queryset = Order.objects.filter(user=request.user).select_related(
+                "client"
+            ).prefetch_related("items__product")
 
-        # Optional filters
-        order_status = request.query_params.get("status")
-        client_phone = request.query_params.get("client_phone")
-        client_name = request.query_params.get("client_name")
-        payment_status = request.query_params.get("payment_status")
-        client_type = request.query_params.get("client_type")
-        client_id = request.query_params.get("client")
+            # Optional filters
+            order_status = request.query_params.get("status")
+            client_phone = request.query_params.get("client_phone")
+            client_name = request.query_params.get("client_name")
+            payment_status = request.query_params.get("payment_status")
+            client_type = request.query_params.get("client_type")
+            client_id = request.query_params.get("client")
 
-        if order_status:
-            queryset = queryset.filter(order_status=order_status.upper())
-        if client_phone:
-            queryset = queryset.filter(client_phone__icontains=client_phone)
-        if client_name:
-            queryset = queryset.filter(client_name__icontains=client_name)
-        if payment_status:
-            queryset = queryset.filter(payment_status=payment_status.upper())
-        if client_type:
-            queryset = queryset.filter(client_type=client_type.lower())
-        if client_id:
-            queryset = queryset.filter(client_id=client_id)
+            if order_status and order_status.strip():
+                queryset = queryset.filter(order_status=order_status.strip().upper())
+            if client_phone and client_phone.strip():
+                queryset = queryset.filter(client_phone__icontains=client_phone.strip())
+            if client_name and client_name.strip():
+                queryset = queryset.filter(client_name__icontains=client_name.strip())
+            if payment_status and payment_status.strip():
+                queryset = queryset.filter(payment_status=payment_status.strip().upper())
+            if client_type and client_type.strip():
+                queryset = queryset.filter(client_type=client_type.strip().lower())
+            if client_id and str(client_id).isdigit():
+                queryset = queryset.filter(client_id=int(client_id))
 
-        serializer = OrderReadSerializer(queryset, many=True)
-        return Response(
-            {"count": queryset.count(), "results": serializer.data},
-            status=status.HTTP_200_OK,
-        )
+            serializer = OrderReadSerializer(queryset, many=True)
+            return Response(
+                {"count": queryset.count(), "results": serializer.data},
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error", "detail": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
     def post(self, request):
         serializer = OrderWriteSerializer(
@@ -71,9 +79,17 @@ class OrderListCreateView(APIView):
             order = serializer.save()
         except IntegrityError as e:
             raise ValidationError({"detail": str(e)})
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": "Failed to create order", "detail": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
         read_serializer = OrderReadSerializer(order)
         return Response(read_serializer.data, status=status.HTTP_201_CREATED)
+
 
 
 class OrderDetailView(APIView):

@@ -138,6 +138,9 @@ class Order(models.Model):
     # ── Delivery / Shipping Address ─────────────────────────────────────
     address_line_1 = models.CharField(
         max_length=255,
+        null=True,
+        blank=True,
+        default="",
         help_text="Street / locality / tole.",
     )
     address_line_2 = models.CharField(
