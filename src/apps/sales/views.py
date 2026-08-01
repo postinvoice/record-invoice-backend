@@ -905,6 +905,40 @@ class InvoiceAPIView(APIView):
                     print(">>>>>>>>>>>>>>>>>>>>", e)
 
                 try:
+                    # For corporate: pull contact/address from linked Client; for retail: from invoice fields
+                    _client = client_instance if invoice.client_type == "corporate" else None
+                    _contact_no = (
+                        getattr(_client, "contact_no", None)
+                        if _client
+                        else getattr(invoice, "contact_no", None)
+                    )
+                    _pan_number = (
+                        getattr(_client, "pan_number", None)
+                        if _client
+                        else getattr(invoice, "pan_number", None)
+                    )
+                    _vat_number = (
+                        getattr(_client, "vat_number", None)
+                        if _client
+                        else getattr(invoice, "vat_number", None)
+                    )
+                    _address_line_1 = (
+                        getattr(_client, "address_line_1", None)
+                        if _client
+                        else getattr(invoice, "address_line_1", None)
+                    )
+                    _email_address = (
+                        getattr(_client, "email_address", None)
+                        if _client
+                        else getattr(invoice, "email_address", None)
+                    )
+                    # payment_method from the latest payment record
+                    _payment_method = None
+                    _latest_payment = Payment.objects.filter(invoice_id=invoice.id).order_by("-id").first()
+                    if _latest_payment:
+                        _pm = _latest_payment.payment_method
+                        _payment_method = _pm.value if hasattr(_pm, "value") else str(_pm) if _pm else None
+
                     data.append(
                         {
                             "id": invoice.id,
@@ -915,9 +949,6 @@ class InvoiceAPIView(APIView):
                             "remarks": invoice.remarks,
                             "payment_terms": invoice.payment_terms,
                             "invoice_status": invoice.invoice_status,
-                            # "payment_status": (payment_data or {}).get(
-                            #     "payment_status"
-                            # ),
                             "payment": PaymentSerializer(
                                 Payment.objects.filter(invoice_id=invoice.id), many=True
                             ).data,
@@ -929,6 +960,13 @@ class InvoiceAPIView(APIView):
                             if invoice.client_type == "corporate"
                             else None,
                             "retailer_name": getattr(invoice, "retailer_name", None),
+                            # Contact / address fields (from client for corporate, from invoice for retail)
+                            "address_line_1": _address_line_1,
+                            "email_address": _email_address,
+                            "contact_no": _contact_no,
+                            "pan_number": _pan_number,
+                            "vat_number": _vat_number,
+                            "payment_method": _payment_method,
                             "bs_date": invoice.bs_date,
                             "total_quantity": totals_inv_qty.get(invoice.id, 0),
                             "total_amount": total_inv_amount.get(invoice.id, 0),
@@ -1852,9 +1890,7 @@ class MonthlySalesDuesOverDues(APIView):
         return result
 
     def get(self, request):
-        print("get request")
         fiscal_year = request.query_params.get("fiscal_year", self.get_fiscal_year())
-        print("fiscal year", fiscal_year)
         client_id = request.query_params.get("client", None)
         if client_id:
             result = self.monthly_sales_dues_overdues_client_wise(
