@@ -51,6 +51,11 @@ DELIVERY_TYPE_CHOICES = [
     ("PICKUP", "Customer Pickup"),
 ]
 
+DELIVERED_BY_CHOICES = [
+    ("SELF", "Delivered by Self / User"),
+    ("OTHER", "Delivered by Delivery Company / Other"),
+]
+
 PAYMENT_TERMS_CHOICES = [
     ("7 Days", "7 Days"),
     ("14 Days", "14 Days"),
@@ -199,9 +204,19 @@ class Order(models.Model):
         default=0.0,
         help_text="Total discount applied at order level.",
     )
+    shipping_charge = models.FloatField(
+        default=0.0,
+        help_text="Delivery / shipping fee.",
+    )
+    delivered_by = models.CharField(
+        max_length=20,
+        choices=DELIVERED_BY_CHOICES,
+        default="SELF",
+        help_text="Who handles delivery: SELF (user collects fee) or OTHER (delivery company collects fee).",
+    )
     total_amount = models.FloatField(
         default=0.0,
-        help_text="Final payable amount = sub_total - discount_amount.",
+        help_text="Final payable amount to business = sub_total - discount_amount (+ shipping_charge if SELF).",
     )
     # ── Notes & References ───────────────────────────────────────────────
     remarks = models.TextField(
@@ -239,7 +254,11 @@ class Order(models.Model):
         items_total = sum(item.row_total for item in self.items.all())
         self.sub_total = items_total
         discount = self.discount_amount or 0.0
-        self.total_amount = max(0.0, items_total - discount)
+        shipping = self.shipping_charge or 0.0
+        if self.delivered_by == "SELF":
+            self.total_amount = max(0.0, items_total - discount + shipping)
+        else:
+            self.total_amount = max(0.0, items_total - discount)
 
     def save(self, *args, **kwargs):
         if not self.order_number:
