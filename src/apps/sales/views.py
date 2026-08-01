@@ -932,9 +932,8 @@ class InvoiceAPIView(APIView):
                             "bs_date": invoice.bs_date,
                             "total_quantity": totals_inv_qty.get(invoice.id, 0),
                             "total_amount": total_inv_amount.get(invoice.id, 0),
-                            # "employee": EmployeeSerializer(invoice.employee).data[
-                            #     "full_name"
-                            # ],
+                            "shipping_charge": getattr(invoice, "shipping_charge", 0.0) or 0.0,
+                            "delivered_by": getattr(invoice, "delivered_by", "SELF") or "SELF",
                             "products": invoice_product_serializer.data,
                         }
                     )

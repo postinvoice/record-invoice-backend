@@ -238,7 +238,8 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             invoice.email_address = order.client_email
             invoice.address_line_1 = order.address_line_1
             invoice.total_amount = order.total_amount
-            invoice.shipping_charge = order.shipping_charge
+            invoice.shipping_charge = getattr(order, "shipping_charge", 0.0)
+            invoice.delivered_by = getattr(order, "delivered_by", "SELF")
             invoice.remarks = order.remarks
             invoice.save()
 
@@ -272,6 +273,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 address_line_1=order.address_line_1,
                 total_amount=order.total_amount,
                 shipping_charge=getattr(order, "shipping_charge", 0.0),
+                delivered_by=getattr(order, "delivered_by", "SELF"),
             )
 
         if order.invoice_id != invoice.id:

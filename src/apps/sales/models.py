@@ -389,6 +389,13 @@ class Invoice(models.Model):
     address_line_1 = models.CharField(max_length=255, null=True, blank=True)
     total_amount = models.FloatField(null=False, blank=False)
     shipping_charge = models.FloatField(null=True, blank=True)
+    delivered_by = models.CharField(
+        max_length=20,
+        choices=[("SELF", "Delivered by Self / User"), ("OTHER", "Delivered by Delivery Company / Other")],
+        default="SELF",
+        null=True,
+        blank=True,
+    )
     created_at = models.DateField(auto_now_add=True, blank=True, null=True)
     updated_at = models.DateField(auto_now=True, blank=True, null=True)
 
