@@ -325,10 +325,19 @@ class PurchaseView(APIView):
                 serializer.is_valid(raise_exception=True)
                 purchase = serializer.save(user=request.user)
 
-                if "products" in request.data and isinstance(request.data["products"], list):
+                products_data = request.data.get("products") or request.data.get("items")
+                if products_data and isinstance(products_data, list):
                     PurchaseOrderProduct.objects.filter(purchase=purchase).delete()
-                    for product_data in request.data["products"]:
+                    for p_data in products_data:
+                        if not isinstance(p_data, dict):
+                            continue
+                        product_data = dict(p_data)
                         product_data["purchase"] = purchase.id
+                        if "row_total" not in product_data:
+                            qty = float(product_data.get("quantity") or 0.0)
+                            rate = float(product_data.get("rate") or 0.0)
+                            product_data["row_total"] = qty * rate
+                        
                         product_serializer = PurchaseOrderProductSerializer(data=product_data)
                         product_serializer.is_valid(raise_exception=True)
                         product_serializer.save(user=request.user)
