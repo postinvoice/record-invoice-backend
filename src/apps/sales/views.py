@@ -823,10 +823,14 @@ class InvoiceAPIView(APIView):
             raise
 
     def get(self, request, pk=None):
-        from_date = request.query_params.get("from_date").replace("/", "-")
-        to_date = request.query_params.get("to_date").replace("/", "-")
+        from_date = request.query_params.get("from_date")
+        if from_date:
+            from_date = from_date.replace("/", "-")
+        to_date = request.query_params.get("to_date")
+        if to_date:
+            to_date = to_date.replace("/", "-")
         if from_date and to_date is None:
-            raise ValidationError({"'detail": "From date and To date is required"})
+            raise ValidationError({"detail": "From date and To date is required"})
         if pk is not None:
             invoice = Invoice.objects.get(
                 bill_number=pk, date__gte=from_date, date__lte=to_date
@@ -848,12 +852,14 @@ class InvoiceAPIView(APIView):
                 "products": invoice_product_serializer.data,
             }
         else:
-            to_date_obj = datetime.strptime(to_date, "%Y-%m-%d").date()
-
-            invoices = Invoice.objects.filter(
-                user=request.user,
-                date__range=[from_date, to_date_obj + timedelta(days=1)],
-            )
+            if from_date and to_date:
+                to_date_obj = datetime.strptime(to_date, "%Y-%m-%d").date()
+                invoices = Invoice.objects.filter(
+                    user=request.user,
+                    date__range=[from_date, to_date_obj + timedelta(days=1)],
+                )
+            else:
+                invoices = Invoice.objects.filter(user=request.user)
             data = []
 
             totals_inv_qty = {
@@ -980,6 +986,43 @@ class InvoiceAPIView(APIView):
 
                     traceback.print_exc()
                     return Response({"detail": f"{e}"})
+
+        if isinstance(data, list):
+            total_sales = sum(float(item.get("total_amount") or 0) for item in data)
+            total_due = sum(float(item.get("due_amount") or 0) for item in data)
+            total_received = sum(float(item.get("amount_paid") or 0) for item in data)
+            total_paid = total_received
+            total_delivery_self = sum(
+                float(item.get("shipping_charge") or 0)
+                for item in data
+                if item.get("delivered_by") != "OTHER"
+            )
+            total_delivery_other = sum(
+                float(item.get("shipping_charge") or 0)
+                for item in data
+                if item.get("delivered_by") == "OTHER"
+            )
+
+            summary = {
+                "total_invoices": len(data),
+                "total_sales": total_sales,
+                "total_due": total_due,
+                "total_paid": total_paid,
+                "total_received": total_received,
+                "total_delivery_self": total_delivery_self,
+                "total_delivery_other": total_delivery_other,
+            }
+
+            return Response({
+                "data": data,
+                "summary": summary,
+                "total_sales": total_sales,
+                "total_due": total_due,
+                "total_paid": total_paid,
+                "total_received": total_received,
+                "total_delivery_self": total_delivery_self,
+                "total_delivery_other": total_delivery_other,
+            })
 
         return Response(data)
 
