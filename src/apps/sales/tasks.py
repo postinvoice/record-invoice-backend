@@ -14,15 +14,15 @@ logger = logging.getLogger("apps.sales.over_due_invoices")
 def invoice_due_status():
     logger.info("Cron task for overdue tasks started")
     Invoice.objects.filter(
-        Q(invoice_status="DUE") | Q(invoice_status="OVERDUE"), due_date__lt=date.today()
+        invoice_status="DUE", due_date__lt=date.today()
     ).update(invoice_status="OVERDUE")
 
     # all = Invoice.objects.all()
     # self.bs_date = datetime_nepali.date.from_datetime_date(self.date)
 
-    updates = []
-    for expense in Expense.objects.all():
-        expense.bs_date = str(nepali_date.from_datetime_date(expense.date.date()))
-        updates.append(expense)
+    # updates = []
+    # for expense in Expense.objects.all():
+    #     expense.bs_date = str(nepali_date.from_datetime_date(expense.date.date()))
+    #     updates.append(expense)
 
-    Expense.objects.bulk_update(updates, ["bs_date"])
+    # Expense.objects.bulk_update(updates, ["bs_date"])

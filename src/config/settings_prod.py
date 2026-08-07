@@ -112,10 +112,10 @@ CELERY_BEAT_SCHEDULE = {
     # #     "task": "vegitable-daily-price",
     # #     "schedule": crontab(minute="*"),
     # # },
-    # # Execute daily at midnight.
-    "invoice-due-status-mid-night": {
+    # # Execute every 5 minutes.
+    "payment-status": {
         "task": "invoice-due-status",
-        "schedule": crontab(minute=5, hour=1),
+        "schedule": crontab(minute=*, hour=1),
     },
     # # Execute daily at 8 Am.
     # "invoice-due-status-morning": {
