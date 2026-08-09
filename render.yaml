@@ -1,0 +1,35 @@
+services:
+  # 1. Django Web API
+  - type: web
+    name: record-invoice-backend
+    env: docker
+    dockerfilePath: src/docker/prod/Dockerfile
+    dockerContext: src
+    plan: starter
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings_prod
+
+  # 2. Celery Worker (Processes asynchronous tasks)
+  - type: worker
+    name: record-invoice-celery-worker
+    env: docker
+    dockerfilePath: src/docker/prod/Dockerfile
+    dockerContext: src
+    dockerCommand: celery -A config worker --loglevel=info
+    plan: starter
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings_prod
+
+  # 3. Celery Beat (Schedules periodic cron tasks)
+  - type: worker
+    name: record-invoice-celery-beat
+    env: docker
+    dockerfilePath: src/docker/prod/Dockerfile
+    dockerContext: src
+    dockerCommand: celery -A config beat --loglevel=info
+    plan: starter
+    envVars:
+      - key: DJANGO_SETTINGS_MODULE
+        value: config.settings_prod
