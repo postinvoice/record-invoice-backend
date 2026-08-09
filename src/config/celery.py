@@ -4,7 +4,7 @@ from celery import Celery
 from config.load_setting_module import DJANGO_SETTINGS_MODULE
 
 # Set the default Django settings module for the 'celery' program.
-os.environ["DJANGO_SETTINGS_MODULE"] = DJANGO_SETTINGS_MODULE
+os.environ.setdefault("DJANGO_SETTINGS_MODULE", DJANGO_SETTINGS_MODULE)
 
 print(DJANGO_SETTINGS_MODULE, "HERE I AM")
 

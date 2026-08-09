@@ -65,11 +65,11 @@ EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT"), 30)
 # SECURITY WARNING: don't run with debug turned on in production!
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL")
-CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND", CELERY_BROKER_URL)
-CELERY_ACCEPT_CONTENT = [os.environ.get("CELERY_ACCEPT_CONTENT","application/json")]
-CELERY_TASK_SERIALIZER = os.environ.get("CELERY_TASK_SERIALIZER","json")
-CELERY_RESULT_SERIALIZER = os.environ.get("CELERY_RESULT_SERIALIZER","json")
-CELERY_TIMEZONE = os.environ.get("CELERY_TIMEZONE","Asia/Kathmandu")
+CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND") or CELERY_BROKER_URL
+CELERY_ACCEPT_CONTENT = ["json", "application/json"]
+CELERY_TASK_SERIALIZER = os.environ.get("CELERY_TASK_SERIALIZER") or "json"
+CELERY_RESULT_SERIALIZER = os.environ.get("CELERY_RESULT_SERIALIZER") or "json"
+CELERY_TIMEZONE = os.environ.get("CELERY_TIMEZONE") or "Asia/Kathmandu"
 CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 
 
@@ -186,13 +186,6 @@ WSGI_APPLICATION = "config.wsgi.application"
 
 AUTH_USER_MODEL = "account.User"
 
-CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL")
-CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND")
-CELERY_ACCEPT_CONTENT = ["json"]
-CELERY_TASK_SERIALIZER = os.environ.get("CELERY_TASK_SERIALIZER")
-CELERY_RESULT_SERIALIZER = os.environ.get("CELERY_RESULT_SERIALIZER")
-CELERY_TIMEZONE = os.environ.get("CELERY_TIMEZONE")
-CELERY_BROKER_CONNECTION_RETRY_ON_STARTUP = True
 
 
 TEMPLATED_EMAIL_BACKEND = "templated_email.backends.vanilla_django.TemplateBackend"
