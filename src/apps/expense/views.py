@@ -21,7 +21,7 @@ class CategoryView(APIView):
 
 class ExpenseView(APIView):
     def get(self, request):
-        queryset = Expense.objects.filter(user=request.user)
+        queryset = Expense.objects.filter(user=request.user).order_by("-date")
         serializer = ExpenseSerializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
