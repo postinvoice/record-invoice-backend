@@ -38,6 +38,7 @@ from apps.sales.models import (
     CreditNoteProduct,
     YtoClaim,
     Support,
+    get_nepal_fiscal_year,
 )
 from apps.sales.serializers import (
     SupportSerializer,
@@ -1877,9 +1878,11 @@ class ClientSupprtAPIView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-def get_top_clients(user_id):
+def get_top_clients(user_id, fiscal_year=None):
+    if not fiscal_year:
+        fiscal_year = get_nepal_fiscal_year()
     with connection.cursor() as cursor:
-        cursor.execute("SELECT * FROM sales_data.top_clients(%s)", [user_id])
+        cursor.execute("SELECT * FROM sales_data.top_clients(%s, %s)", [user_id, fiscal_year])
         columns = [col[0] for col in cursor.description]
         result = [dict(zip(columns, row)) for row in cursor.fetchall()]
     return result
@@ -1887,7 +1890,8 @@ def get_top_clients(user_id):
 
 class TopClientsApiView(APIView):
     def get(self, request):
-        clients = get_top_clients(request.user.id)
+        fiscal_year = request.query_params.get("fiscal_year")
+        clients = get_top_clients(request.user.id, fiscal_year)
         return Response(clients, status=status.HTTP_200_OK)
 
 
