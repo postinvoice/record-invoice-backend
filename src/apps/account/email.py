@@ -28,6 +28,7 @@ def send_otp(email, user):
 
 
 def forgot_password_send_otp(email, username):
+    import urllib.parse
     try:
         print("email", email)
         print("username", username)
@@ -38,10 +39,27 @@ def forgot_password_send_otp(email, username):
         otp = otp.otp
         user.otp = otp
         user.save()
-        # if os.environ.get("DEBUG"):
-        #     return otp
-        subject = "Sita Sweet Home Production"
-        message = f"Your otp is {otp}. Do not share this otp with anyone. \n Kinds regards\n Sita Sweet Home Production.\n"
+
+        frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:9200")
+        params = urllib.parse.urlencode({
+            "otp": otp,
+            "email": email,
+            "username": username,
+        })
+        reset_link = f"{frontend_url}/#/auth/forgot-password?{params}"
+
+        subject = "Record Invoice – Password Reset"
+        message = (
+            f"Hello {username},\n\n"
+            f"We received a request to reset your password.\n\n"
+            f"Your OTP is: {otp}\n\n"
+            f"Or click the link below to reset your password directly "
+            f"(the OTP will be filled in automatically):\n"
+            f"{reset_link}\n\n"
+            f"This OTP expires in 5 minutes. Do not share it with anyone.\n\n"
+            f"Kind regards,\n"
+            f"Record Invoice\n"
+        )
         send_mail(subject, message, settings.EMAIL_HOST_USER, [email])
     except User.DoesNotExist as e:
         raise ValidationError(f"{e}")
