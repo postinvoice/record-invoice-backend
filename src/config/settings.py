@@ -62,6 +62,8 @@ EMAIL_USE_TLS = os.environ.get("EMAIL_USE_TLS") == "True"
 EMAIL_USE_SSL = os.environ.get("EMAIL_USE_SSL") == "True"
 EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT"), 30)
 
+FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:9200")
+
 # SECURITY WARNING: don't run with debug turned on in production!
 
 CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL")
