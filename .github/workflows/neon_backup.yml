@@ -1,0 +1,57 @@
+name: Neon Database Backup
+
+on:
+  schedule:
+    - cron: '0 0 * * *' # Runs daily at midnight UTC (05:45 AM Nepal time)
+  workflow_dispatch: # Allows manual trigger from GitHub Actions UI
+
+jobs:
+  backup:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Install PostgreSQL Client
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y postgresql-client
+
+      - name: Install AWS CLI
+        run: |
+          curl "https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip" -o "awscliv2.zip"
+          unzip -q awscliv2.zip
+          sudo ./aws/install --update
+
+      - name: Dump Neon Database
+        env:
+          PGPASSWORD: npg_bqaFzPpkJK83
+        run: |
+          TIMESTAMP=$(date +%Y%m%d_%H%M%S)
+          FILENAME="neondb_backup_${TIMESTAMP}.dump"
+
+          pg_dump \
+            --host=ep-aged-smoke-ankycb75-pooler.c-6.us-east-1.aws.neon.tech \
+            --port=5433 \
+            --username=neondb_owner \
+            --dbname=neondb \
+            --format=custom \
+            --no-password \
+            --file="${FILENAME}"
+
+          echo "FILENAME=${FILENAME}" >> $GITHUB_ENV
+          echo "✅ Dump complete: ${FILENAME}"
+
+      - name: Upload Backup to S3
+        env:
+          AWS_ACCESS_KEY_ID: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: ${{ secrets.AWS_REGION }}
+        run: |
+          aws s3 cp "${{ env.FILENAME }}" \
+            "s3://${{ secrets.AWS_S3_BUCKET }}/neon_backups/${{ env.FILENAME }}" \
+            --storage-class STANDARD_IA
+
+          echo "✅ Uploaded to s3://${{ secrets.AWS_S3_BUCKET }}/neon_backups/${{ env.FILENAME }}"
+
+      - name: Cleanup Local Dump File
+        if: always()
+        run: rm -f "${{ env.FILENAME }}"
