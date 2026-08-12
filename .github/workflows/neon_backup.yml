@@ -2,7 +2,7 @@ name: Neon Database Backup
 
 on:
   schedule:
-    - cron: '0 0 * * *' # Runs daily at midnight UTC (05:45 AM Nepal time)
+    - cron: "0 0 * * *" # Runs daily at midnight UTC (05:45 AM Nepal time)
   workflow_dispatch: # Allows manual trigger from GitHub Actions UI
 
 jobs:

@@ -21,7 +21,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from apps.account.email import send_otp, forgot_password_send_otp
-from apps.account.models import User, OTP, UserToken, BlacklistedToken
+from apps.account.models import User, OTP, UserToken, BlacklistedToken, Draft
 from apps.account.renderers import UserRenderer
 from apps.account.serializers import (
     UserRegistationSerializer,
@@ -29,6 +29,7 @@ from apps.account.serializers import (
     UserProfileViewSerializer,
     UserChangePasswordViewSerializer,
     SendResetPasswordEmailViewSerializer,
+    DraftSerializer,
 )
 
 # from apps.account.models import UserEncryptionKey
@@ -803,3 +804,55 @@ def reset_profile(request):
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
+
+
+class DraftView(APIView):
+    """CRUD endpoints for form drafts (invoice, order, expense, purchase).
+
+    GET    /api/account/drafts/                    - list all drafts for the current user
+    GET    /api/account/drafts/?form_type=invoice  - get a specific draft
+    POST   /api/account/drafts/                    - create or update (upsert) a draft
+    DELETE /api/account/drafts/?form_type=invoice  - discard a specific draft
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        form_type = request.query_params.get('form_type')
+        qs = Draft.objects.filter(user=request.user)
+        if form_type:
+            qs = qs.filter(form_type=form_type)
+        serializer = DraftSerializer(qs, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        form_type = request.data.get('form_type')
+        form_data = request.data.get('form_data')
+
+        if not form_type:
+            return Response(
+                {'detail': 'form_type is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if form_data is None:
+            return Response(
+                {'detail': 'form_data is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        draft, _ = Draft.objects.update_or_create(
+            user=request.user,
+            form_type=form_type,
+            defaults={'form_data': form_data},
+        )
+        return Response(DraftSerializer(draft).data, status=status.HTTP_200_OK)
+
+    def delete(self, request):
+        form_type = request.query_params.get('form_type')
+        if not form_type:
+            return Response(
+                {'detail': 'form_type query param is required.'},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        Draft.objects.filter(user=request.user, form_type=form_type).delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)

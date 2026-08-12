@@ -22,7 +22,7 @@ The password2 field in your UserRegistationSerializer should be a serializers.Ch
 """
 
 from rest_framework import serializers
-from .models import User
+from .models import User, Draft
 
 
 class UserRegistationSerializer(serializers.ModelSerializer):
@@ -371,3 +371,10 @@ class OTPVerificationSerializer(serializers.Serializer):
     username = serializers.CharField()
     password = serializers.CharField()
     screen_size = serializers.CharField(required=False, allow_blank=True)
+
+
+class DraftSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Draft
+        fields = ['id', 'form_type', 'form_data', 'updated_at', 'created_at']
+        read_only_fields = ['id', 'updated_at', 'created_at']

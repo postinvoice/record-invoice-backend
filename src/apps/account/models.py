@@ -187,3 +187,29 @@ class BlacklistedToken(models.Model):
 
     class Meta:
         db_table = '"account_data"."blacklisted_token"'
+
+
+class Draft(models.Model):
+    FORM_TYPE_CHOICES = [
+        ('invoice', 'Invoice'),
+        ('order', 'Order'),
+        ('expense', 'Expense'),
+        ('purchase', 'Purchase'),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name='drafts',
+    )
+    form_type = models.CharField(max_length=20, choices=FORM_TYPE_CHOICES)
+    form_data = models.JSONField()
+    updated_at = models.DateTimeField(auto_now=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"account_data"."draft"'
+        unique_together = [('user', 'form_type')]
+
+    def __str__(self):
+        return f"Draft({self.form_type}) - {self.user}"

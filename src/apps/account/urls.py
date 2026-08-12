@@ -14,6 +14,7 @@ from apps.account.views import (
     CustomRefreshTokenView,
     reset_profile,
     CheckPasswordView,
+    DraftView,
 )
 # from .views import UserProfileView
 
@@ -34,4 +35,5 @@ urlpatterns = [
     path("sendresetpasswordemail/", SendResetPasswordEmailView.as_view()),
     path("resetpassword/<uid>/<token>/", UserPasswordResetView.as_view()),
     path("reset-profile/", reset_profile),
+    path("drafts/", DraftView.as_view(), name="drafts"),
 ]
