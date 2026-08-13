@@ -860,62 +860,78 @@ class DraftView(APIView):
 
 class GrowthMetricsAPIView(APIView):
     """
-    GET /api/account/growth-metrics/
-    Calculates percentage growth/change comparing current period (last 30 days)
-    vs previous period (30 to 60 days ago) for Sales, Expense, and Purchase.
+    GET /api/account/growth-metrics/?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD
+    Calculates percentage growth/change comparing current period vs equal length preceding period.
     """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from datetime import date, timedelta
+        from datetime import date, datetime, timedelta
         from django.db.models import Sum
         from apps.sales.models import Invoice
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
+        import datetime_nepali
 
-        try:
-            months = int(request.query_params.get("months", 1))
-            if months < 1:
-                months = 1
-            if months > 12:
-                months = 12
-        except (ValueError, TypeError):
-            months = 1
+        from_date_str = request.query_params.get("from_date")
+        to_date_str = request.query_params.get("to_date")
 
-        today = date.today()
-        current_start = today - timedelta(days=months * 30)
-        previous_start = today - timedelta(days=months * 60)
+        today_ad = date.today()
+        today_bs = datetime_nepali.date.today()
+
+        current_start = None
+        if from_date_str:
+            try:
+                current_start = datetime.strptime(from_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                current_start = None
+
+        if not current_start:
+            fy_year = today_bs.year if today_bs.month >= 4 else today_bs.year - 1
+            shrawan_1_bs = datetime_nepali.date(fy_year, 4, 1)
+            current_start = shrawan_1_bs.to_datetime_date()
+
+        current_end = None
+        if to_date_str:
+            try:
+                current_end = datetime.strptime(to_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                current_end = today_ad
+        else:
+            current_end = today_ad
+
+        period_days = max(1, (current_end - current_start).days)
+        previous_start = current_start - timedelta(days=period_days)
+        previous_end = current_start - timedelta(days=1)
 
         # Sales (Invoice)
-        sales_curr = Invoice.objects.filter(
-            user=request.user, date__date__gte=current_start, date__date__lte=today
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        sales_curr = float(Invoice.objects.filter(
+            user=request.user, date__date__gte=current_start, date__date__lte=current_end
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
-        sales_prev = Invoice.objects.filter(
-            user=request.user, date__date__gte=previous_start, date__date__lt=current_start
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        sales_prev = float(Invoice.objects.filter(
+            user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         # Purchase (PurchaseOrder)
-        purchase_curr = PurchaseOrder.objects.filter(
-            user=request.user, date__date__gte=current_start, date__date__lte=today
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        purchase_curr = float(PurchaseOrder.objects.filter(
+            user=request.user, date__date__gte=current_start, date__date__lte=current_end
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
-        purchase_prev = PurchaseOrder.objects.filter(
-            user=request.user, date__date__gte=previous_start, date__date__lt=current_start
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        purchase_prev = float(PurchaseOrder.objects.filter(
+            user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         # Expense (Expense)
-        expense_curr = Expense.objects.filter(
-            user=request.user, date__date__gte=current_start, date__date__lte=today
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        expense_curr = float(Expense.objects.filter(
+            user=request.user, date__date__gte=current_start, date__date__lte=current_end
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
-        expense_prev = Expense.objects.filter(
-            user=request.user, date__date__gte=previous_start, date__date__lt=current_start
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        expense_prev = float(Expense.objects.filter(
+            user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
-        def calc_growth(curr, prev):
-            curr_val = float(curr)
-            prev_val = float(prev)
+        def calc_growth(curr_val, prev_val):
             if prev_val == 0:
                 pct = 100.0 if curr_val > 0 else 0.0
             else:
@@ -946,70 +962,90 @@ class GrowthMetricsAPIView(APIView):
 
 class NetSummaryAPIView(APIView):
     """
-    GET /api/account/net-summary/?months=1
-    Calculates (sales - purchase - expense) for specified number of months (default 1).
+    GET /api/account/net-summary/?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD
+    Calculates (sales - purchase - expense) for the specified date range.
+    Defaults to current Nepali Fiscal Year start date if from_date is not specified.
     """
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from datetime import date, timedelta
+        from datetime import date, datetime, timedelta
         from django.db.models import Sum
         from apps.sales.models import Invoice
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
+        import datetime_nepali
 
-        try:
-            months = int(request.query_params.get("months", 1))
-            if months < 1:
-                months = 1
-            if months > 12:
-                months = 12
-        except (ValueError, TypeError):
-            months = 1
+        from_date_str = request.query_params.get("from_date")
+        to_date_str = request.query_params.get("to_date")
 
-        today = date.today()
-        start_date = today - timedelta(days=months * 30)
+        today_ad = date.today()
+        today_bs = datetime_nepali.date.today()
+
+        start_date = None
+        if from_date_str:
+            try:
+                start_date = datetime.strptime(from_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                start_date = None
+
+        if not start_date:
+            fy_year = today_bs.year if today_bs.month >= 4 else today_bs.year - 1
+            shrawan_1_bs = datetime_nepali.date(fy_year, 4, 1)
+            start_date = shrawan_1_bs.to_datetime_date()
+
+        end_date = None
+        if to_date_str:
+            try:
+                end_date = datetime.strptime(to_date_str, "%Y-%m-%d").date()
+            except ValueError:
+                end_date = today_ad
+        else:
+            end_date = today_ad
 
         sales_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=start_date
+                user=request.user, date__date__gte=start_date, date__date__lte=end_date
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         purchase_total = float(
             PurchaseOrder.objects.filter(
-                user=request.user, date__date__gte=start_date
+                user=request.user, date__date__gte=start_date, date__date__lte=end_date
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         expense_total = float(
             Expense.objects.filter(
-                user=request.user, date__date__gte=start_date
+                user=request.user, date__date__gte=start_date, date__date__lte=end_date
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         receipts_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=start_date, is_paid=True
+                user=request.user, date__date__gte=start_date, date__date__lte=end_date, is_paid=True
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         dues_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=start_date, is_paid=False, due_date__gte=today
+                user=request.user, date__date__gte=start_date, date__date__lte=end_date, is_paid=False, due_date__gte=today_ad
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         overdues_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=start_date, is_paid=False, due_date__lt=today
+                user=request.user, date__date__gte=start_date, date__date__lte=end_date, is_paid=False, due_date__lt=today_ad
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
-        prev_start = start_date - timedelta(days=months * 30)
+        period_days = max(1, (end_date - start_date).days)
+        prev_start = start_date - timedelta(days=period_days)
+        prev_end = start_date - timedelta(days=1)
+
         prev_sales_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=prev_start, date__date__lt=start_date
+                user=request.user, date__date__gte=prev_start, date__date__lte=prev_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
@@ -1027,7 +1063,8 @@ class NetSummaryAPIView(APIView):
 
         return Response(
             {
-                "months": months,
+                "from_date": str(start_date),
+                "to_date": str(end_date),
                 "sales_total": round(sales_total, 2),
                 "receipts_total": round(receipts_total, 2),
                 "dues_total": round(dues_total, 2),
