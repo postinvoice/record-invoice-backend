@@ -15,6 +15,8 @@ from apps.account.views import (
     reset_profile,
     CheckPasswordView,
     DraftView,
+    GrowthMetricsAPIView,
+    NetSummaryAPIView,
 )
 # from .views import UserProfileView
 
@@ -36,4 +38,6 @@ urlpatterns = [
     path("resetpassword/<uid>/<token>/", UserPasswordResetView.as_view()),
     path("reset-profile/", reset_profile),
     path("drafts/", DraftView.as_view(), name="drafts"),
+    path("growth-metrics/", GrowthMetricsAPIView.as_view(), name="growth-metrics"),
+    path("net-summary/", NetSummaryAPIView.as_view(), name="net-summary"),
 ]

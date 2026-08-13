@@ -856,3 +856,159 @@ class DraftView(APIView):
             )
         Draft.objects.filter(user=request.user, form_type=form_type).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class GrowthMetricsAPIView(APIView):
+    """
+    GET /api/account/growth-metrics/
+    Calculates percentage growth/change comparing current period (last 30 days)
+    vs previous period (30 to 60 days ago) for Sales, Expense, and Purchase.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from datetime import date, timedelta
+        from django.db.models import Sum
+        from apps.sales.models import Invoice
+        from apps.purchase.models import PurchaseOrder
+        from apps.expense.models import Expense
+
+        today = date.today()
+        current_start = today - timedelta(days=30)
+        previous_start = today - timedelta(days=60)
+
+        # Sales (Invoice)
+        sales_curr = Invoice.objects.filter(
+            user=request.user, date__date__gte=current_start, date__date__lte=today
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+
+        sales_prev = Invoice.objects.filter(
+            user=request.user, date__date__gte=previous_start, date__date__lt=current_start
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+
+        # Purchase (PurchaseOrder)
+        purchase_curr = PurchaseOrder.objects.filter(
+            user=request.user, date__date__gte=current_start, date__date__lte=today
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+
+        purchase_prev = PurchaseOrder.objects.filter(
+            user=request.user, date__date__gte=previous_start, date__date__lt=current_start
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+
+        # Expense (Expense)
+        expense_curr = Expense.objects.filter(
+            user=request.user, date__date__gte=current_start, date__date__lte=today
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+
+        expense_prev = Expense.objects.filter(
+            user=request.user, date__date__gte=previous_start, date__date__lt=current_start
+        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+
+        def calc_growth(curr, prev):
+            curr_val = float(curr)
+            prev_val = float(prev)
+            if prev_val == 0:
+                pct = 100.0 if curr_val > 0 else 0.0
+            else:
+                pct = round(((curr_val - prev_val) / prev_val) * 100, 1)
+
+            if pct > 0:
+                trend = "increase"
+            elif pct < 0:
+                trend = "decrease"
+            else:
+                trend = "flat"
+            return {
+                "current": curr_val,
+                "previous": prev_val,
+                "percentage_change": pct,
+                "trend": trend,
+            }
+
+        return Response(
+            {
+                "sales": calc_growth(sales_curr, sales_prev),
+                "purchase": calc_growth(purchase_curr, purchase_prev),
+                "expense": calc_growth(expense_curr, expense_prev),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class NetSummaryAPIView(APIView):
+    """
+    GET /api/account/net-summary/?months=1
+    Calculates (sales - purchase - expense) for specified number of months (default 1).
+    """
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from datetime import date, timedelta
+        from django.db.models import Sum
+        from apps.sales.models import Invoice
+        from apps.purchase.models import PurchaseOrder
+        from apps.expense.models import Expense
+
+        try:
+            months = int(request.query_params.get("months", 1))
+            if months < 1:
+                months = 1
+            if months > 12:
+                months = 12
+        except (ValueError, TypeError):
+            months = 1
+
+        today = date.today()
+        start_date = today - timedelta(days=months * 30)
+
+        sales_total = float(
+            Invoice.objects.filter(
+                user=request.user, date__date__gte=start_date
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        )
+
+        purchase_total = float(
+            PurchaseOrder.objects.filter(
+                user=request.user, date__date__gte=start_date
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        )
+
+        expense_total = float(
+            Expense.objects.filter(
+                user=request.user, date__date__gte=start_date
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        )
+
+        prev_start = start_date - timedelta(days=months * 30)
+        prev_sales_total = float(
+            Invoice.objects.filter(
+                user=request.user, date__date__gte=prev_start, date__date__lt=start_date
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        )
+
+        if prev_sales_total > 0:
+            sales_percentage = round(((sales_total - prev_sales_total) / prev_sales_total) * 100, 1)
+        elif sales_total > 0:
+            sales_percentage = 100.0
+        else:
+            sales_percentage = 0.0
+
+        net_earnings = sales_total - purchase_total - expense_total
+        net_percentage = round((net_earnings / sales_total * 100), 1) if sales_total > 0 else 0.0
+        purchase_percentage = round((purchase_total / sales_total * 100), 1) if sales_total > 0 else 0.0
+        expense_percentage = round((expense_total / sales_total * 100), 1) if sales_total > 0 else 0.0
+
+        return Response(
+            {
+                "months": months,
+                "sales_total": round(sales_total, 2),
+                "purchase_total": round(purchase_total, 2),
+                "expense_total": round(expense_total, 2),
+                "net_earnings": round(net_earnings, 2),
+                "sales_percentage": sales_percentage,
+                "net_percentage": net_percentage,
+                "purchase_percentage": purchase_percentage,
+                "expense_percentage": expense_percentage,
+            },
+            status=status.HTTP_200_OK,
+        )
