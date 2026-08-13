@@ -43,7 +43,7 @@ class Expense(models.Model):
     description = models.TextField(null=True, blank=True)
     shipping_charge = models.TextField(null=True, blank=True)
     total_amount = models.FloatField()
-    bs_date = models.CharField(null=True, blank=True)
+    bs_date = models.CharField(max_length=50, null=True, blank=True)
     # null=True → allows the database column to store NULL (important for existing rows).
     # blank=True → allows Django forms and admin to leave this field empty (form-level validation).
 

@@ -56,7 +56,17 @@ def default_category(apps, schema_editor):
             "description": "Material handling costs",
             "expense_type": "Business",
         },
+        {
+            "name": "Paper Products & Filing",
+            "description": "Paper products, files, folders, notebooks, and filing supplies",
+            "expense_type": "Business",
+        },
         # Personal (General)
+        {
+            "name": "Food & Beverages",
+            "description": "Food, drinks, dining, and beverage expenses",
+            "expense_type": "Personal",
+        },
         {
             "name": "Groceries",
             "description": "Daily food and essentials",

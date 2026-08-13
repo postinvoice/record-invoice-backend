@@ -15,7 +15,9 @@ EXPENSE_CATEGORY_TYPE_MAP = {
     "Software": "Business",
     "Manufacturing": "Business",
     "Load/Unload": "Business",
+    "Paper Products & Filing": "Business",
     # Personal
+    "Food & Beverages": "Personal",
     "Groceries": "Personal",
     "Dining Out": "Personal",
     "Health & Medical": "Personal",
