@@ -873,9 +873,18 @@ class GrowthMetricsAPIView(APIView):
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
 
+        try:
+            months = int(request.query_params.get("months", 1))
+            if months < 1:
+                months = 1
+            if months > 12:
+                months = 12
+        except (ValueError, TypeError):
+            months = 1
+
         today = date.today()
-        current_start = today - timedelta(days=30)
-        previous_start = today - timedelta(days=60)
+        current_start = today - timedelta(days=months * 30)
+        previous_start = today - timedelta(days=months * 60)
 
         # Sales (Invoice)
         sales_curr = Invoice.objects.filter(
@@ -979,6 +988,24 @@ class NetSummaryAPIView(APIView):
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
+        receipts_total = float(
+            Invoice.objects.filter(
+                user=request.user, date__date__gte=start_date, is_paid=True
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        )
+
+        dues_total = float(
+            Invoice.objects.filter(
+                user=request.user, date__date__gte=start_date, is_paid=False, due_date__gte=today
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        )
+
+        overdues_total = float(
+            Invoice.objects.filter(
+                user=request.user, date__date__gte=start_date, is_paid=False, due_date__lt=today
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        )
+
         prev_start = start_date - timedelta(days=months * 30)
         prev_sales_total = float(
             Invoice.objects.filter(
@@ -1002,6 +1029,9 @@ class NetSummaryAPIView(APIView):
             {
                 "months": months,
                 "sales_total": round(sales_total, 2),
+                "receipts_total": round(receipts_total, 2),
+                "dues_total": round(dues_total, 2),
+                "overdues_total": round(overdues_total, 2),
                 "purchase_total": round(purchase_total, 2),
                 "expense_total": round(expense_total, 2),
                 "net_earnings": round(net_earnings, 2),

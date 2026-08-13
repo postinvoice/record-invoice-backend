@@ -5,7 +5,7 @@ from django.db import migrations
 NEW_CATEGORIES = [
     {
         "name": "Food & Beverages",
-        "description": "Food, drinks, dining, and beverage expenses",
+        "description": "Food, drinks, and beverage expenses",
         "category_type": "Personal",
     },
     {
