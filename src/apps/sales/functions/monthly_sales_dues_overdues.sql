@@ -25,7 +25,7 @@ SELECT
 
     COALESCE(SUM(
         CASE 
-            WHEN i.due_date < CURRENT_DATE THEN i.due_amount
+            WHEN i.invoice_status = 'OVERDUE' THEN i.due_amount
             ELSE 0
         END
     ), 0)::numeric AS total_overdues,
