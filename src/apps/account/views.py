@@ -969,9 +969,9 @@ class NetSummaryAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from datetime import date, datetime, timedelta
+        from datetime import date, datetime, timedelta, time
         from django.db.models import Sum
-        from apps.sales.models import Invoice
+        from apps.sales.models import Invoice, Payment
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
         import datetime_nepali
@@ -1003,49 +1003,54 @@ class NetSummaryAPIView(APIView):
         else:
             end_date = today_ad
 
+        start_datetime = datetime.combine(start_date, time.min)
+        end_datetime = datetime.combine(end_date, time.max)
+
         sales_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=start_date, date__date__lte=end_date
+                user=request.user, date__gte=start_datetime, date__lte=end_datetime
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         purchase_total = float(
             PurchaseOrder.objects.filter(
-                user=request.user, date__date__gte=start_date, date__date__lte=end_date
+                user=request.user, date__gte=start_datetime, date__lte=end_datetime
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         expense_total = float(
             Expense.objects.filter(
-                user=request.user, date__date__gte=start_date, date__date__lte=end_date
+                user=request.user, date__gte=start_datetime, date__lte=end_datetime
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         receipts_total = float(
-            Invoice.objects.filter(
-                user=request.user, date__date__gte=start_date, date__date__lte=end_date, is_paid=True
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+            Payment.objects.filter(
+                invoice__user=request.user, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime
+            ).aggregate(Sum("amount_paid"))["amount_paid__sum"] or 0
         )
 
         dues_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=start_date, date__date__lte=end_date, is_paid=False, due_date__gte=today_ad
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+                user=request.user, date__gte=start_datetime, date__lte=end_datetime, invoice_status__in=["DUE", "PARTIALLY_PAID"]
+            ).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
         )
 
         overdues_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=start_date, date__date__lte=end_date, is_paid=False, due_date__lt=today_ad
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+                user=request.user, date__gte=start_datetime, date__lte=end_datetime, invoice_status="OVERDUE"
+            ).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
         )
 
         period_days = max(1, (end_date - start_date).days)
         prev_start = start_date - timedelta(days=period_days)
         prev_end = start_date - timedelta(days=1)
+        prev_start_dt = datetime.combine(prev_start, time.min)
+        prev_end_dt = datetime.combine(prev_end, time.max)
 
         prev_sales_total = float(
             Invoice.objects.filter(
-                user=request.user, date__date__gte=prev_start, date__date__lte=prev_end
+                user=request.user, date__gte=prev_start_dt, date__lte=prev_end_dt
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
@@ -1079,3 +1084,4 @@ class NetSummaryAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
