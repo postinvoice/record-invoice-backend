@@ -11,11 +11,14 @@ logger = logging.getLogger("apps.sales.over_due_invoices")
 
 
 @shared_task(name="invoice-due-status")
-def invoice_due_status():
-    logger.info("Cron task for overdue tasks started")
-    Invoice.objects.filter(
+def invoice_due_status(user_id=None):
+    logger.info(f"Cron task for overdue tasks started (user_id={user_id})")
+    qs = Invoice.objects.filter(
         invoice_status="DUE", due_date__lt=date.today()
-    ).update(invoice_status="OVERDUE")
+    )
+    if user_id:
+        qs = qs.filter(user_id=user_id)
+    qs.update(invoice_status="OVERDUE")
 
     # all = Invoice.objects.all()
     # self.bs_date = datetime_nepali.date.from_datetime_date(self.date)

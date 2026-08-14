@@ -232,7 +232,19 @@ class UserProfileView(APIView):
     renderer_classes = [UserRenderer]
 
     def get(self, request, format=None):
-        serializer = UserProfileViewSerializer(request.user)
+        user = request.user
+        if user and user.is_authenticated:
+            try:
+                from apps.sales.tasks import invoice_due_status
+                try:
+                    invoice_due_status.delay(user_id=user.id)
+                except Exception:
+                    import threading
+                    threading.Thread(target=invoice_due_status, args=(user.id,), daemon=True).start()
+            except Exception as e:
+                logger.error(f"Error triggering invoice_due_status in whoami: {e}")
+
+        serializer = UserProfileViewSerializer(user)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
@@ -1061,10 +1073,10 @@ class NetSummaryAPIView(APIView):
         else:
             sales_percentage = 0.0
 
-        net_earnings = sales_total - purchase_total - expense_total
-        net_percentage = round((net_earnings / sales_total * 100), 1) if sales_total > 0 else 0.0
-        purchase_percentage = round((purchase_total / sales_total * 100), 1) if sales_total > 0 else 0.0
-        expense_percentage = round((expense_total / sales_total * 100), 1) if sales_total > 0 else 0.0
+        net_earnings = receipts_total - purchase_total - expense_total
+        net_percentage = round((net_earnings / receipts_total * 100), 1) if receipts_total > 0 else 0.0
+        purchase_percentage = round((purchase_total / receipts_total * 100), 1) if receipts_total > 0 else 0.0
+        expense_percentage = round((expense_total / receipts_total * 100), 1) if receipts_total > 0 else 0.0
 
         return Response(
             {
