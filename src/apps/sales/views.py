@@ -64,6 +64,8 @@ def n_days_ago(n):
 class salesCount(ReadOnlyModelViewSet):
     def list(self, request):
         client = request.query_params.get("client", None)
+        from_date = request.query_params.get("from_date", None)
+        to_date = request.query_params.get("to_date", None)
 
         def get_sales_data(filter_kwargs):
             qs = Invoice.objects.filter(Q(**filter_kwargs) & Q(user=request.user))
@@ -358,6 +360,38 @@ class salesCount(ReadOnlyModelViewSet):
                 ),
             },
         ]
+        
+        if from_date and to_date:
+            data.append({
+                "timeframe": "Selected Range",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gte": from_date,
+                            "date__date__lte": to_date,
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__date__gte": from_date,
+                            "payment_date__date__lte": to_date,
+                            "invoice__fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gte": from_date,
+                            "date__date__lte": to_date,
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
+            })
 
         return Response(data)
 

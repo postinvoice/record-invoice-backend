@@ -1074,9 +1074,9 @@ class NetSummaryAPIView(APIView):
             sales_percentage = 0.0
 
         net_earnings = receipts_total - purchase_total - expense_total
-        net_percentage = round((net_earnings / receipts_total * 100), 1) if receipts_total > 0 else 0.0
-        purchase_percentage = round((purchase_total / receipts_total * 100), 1) if receipts_total > 0 else 0.0
-        expense_percentage = round((expense_total / receipts_total * 100), 1) if receipts_total > 0 else 0.0
+        net_percentage = round((net_earnings / sales_total * 100), 1) if sales_total > 0 else 0.0
+        purchase_percentage = round((purchase_total / sales_total * 100), 1) if sales_total > 0 else 0.0
+        expense_percentage = round((expense_total / sales_total * 100), 1) if sales_total > 0 else 0.0
 
         return Response(
             {
