@@ -112,12 +112,6 @@ class ExpenseView(APIView):
     def delete(self, request, pk):
         if pk is None:
             raise ValidationError("Expense Id is required")
-        password = request.query_params.get("password")
-
-        if not password:
-            raise ValidationError("Password is required")
-        if not request.user.check_password(password):
-            raise ValidationError("Wrong Password")
 
         expense = Expense.objects.get(id=pk)
         expense.delete()
