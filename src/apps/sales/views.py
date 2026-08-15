@@ -970,12 +970,31 @@ class InvoiceAPIView(APIView):
         to_date = request.query_params.get("to_date")
         if to_date:
             to_date = to_date.replace("/", "-")
+            
+        start_datetime = None
+        end_datetime = None
+        if from_date and to_date:
+            try:
+                import nepali_datetime
+                from datetime import datetime, time
+                start_bs = nepali_datetime.datetime.strptime(from_date, "%Y-%m-%d").date()
+                end_bs = nepali_datetime.datetime.strptime(to_date, "%Y-%m-%d").date()
+                start_datetime = datetime.combine(start_bs.to_datetime_date(), time.min)
+                end_datetime = datetime.combine(end_bs.to_datetime_date(), time.max)
+            except Exception:
+                from datetime import datetime, time
+                start_datetime = datetime.strptime(from_date, "%Y-%m-%d")
+                end_datetime = datetime.combine(datetime.strptime(to_date, "%Y-%m-%d").date(), time.max)
+
         if from_date and to_date is None:
             raise ValidationError({"detail": "From date and To date is required"})
+            
         if pk is not None:
-            invoice = Invoice.objects.get(
-                bill_number=pk, date__gte=from_date, date__lte=to_date
-            )
+            filters = {"bill_number": pk}
+            if start_datetime and end_datetime:
+                filters["date__gte"] = start_datetime
+                filters["date__lte"] = end_datetime
+            invoice = Invoice.objects.get(**filters)
             invoice_serializer = InvoiceSerializer(invoice)
             invoice_product = self.get_invoice_product(invoice_serializer.data["id"])
             invoice_product_serializer = InvoiceProductSerializer(
@@ -993,11 +1012,11 @@ class InvoiceAPIView(APIView):
                 "products": invoice_product_serializer.data,
             }
         else:
-            if from_date and to_date:
-                to_date_obj = datetime.strptime(to_date, "%Y-%m-%d").date()
+            if start_datetime and end_datetime:
                 invoices = Invoice.objects.filter(
                     user=request.user,
-                    date__range=[from_date, to_date_obj + timedelta(days=1)],
+                    date__gte=start_datetime,
+                    date__lte=end_datetime,
                 )
             else:
                 invoices = Invoice.objects.filter(user=request.user)

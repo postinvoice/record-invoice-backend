@@ -57,8 +57,13 @@ class OrderListCreateView(APIView):
             if client_id and str(client_id).isdigit():
                 queryset = queryset.filter(client_id=int(client_id))
 
-            from_date = request.query_params.get("from_date")
-            to_date = request.query_params.get("to_date")
+            from_date_str = request.query_params.get("from_date")
+            to_date_str = request.query_params.get("to_date")
+            
+            from apps.utils import parse_date_range_bs_to_ad
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+            from_date = from_datetime.date() if from_datetime else None
+            to_date = to_datetime.date() if to_datetime else None
             
             if from_date:
                 queryset = queryset.filter(created_at__date__gte=from_date)

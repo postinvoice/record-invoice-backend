@@ -22,11 +22,14 @@ class CategoryView(APIView):
 class ExpenseView(APIView):
     def get(self, request):
         from datetime import datetime, timedelta
+        from apps.utils import parse_date_range_bs_to_ad
         
         queryset = Expense.objects.filter(user=request.user)
         
-        from_date = request.query_params.get("from_date")
-        to_date = request.query_params.get("to_date")
+        from_date_str = request.query_params.get("from_date")
+        to_date_str = request.query_params.get("to_date")
+        
+        from_date, to_date = parse_date_range_bs_to_ad(from_date_str, to_date_str)
         
         if from_date:
             queryset = queryset.filter(date__gte=from_date)
