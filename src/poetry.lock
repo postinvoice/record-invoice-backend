@@ -506,17 +506,6 @@ typing-extensions = {version = ">=4.13.2", markers = "python_full_version < \"3.
 ssh = ["bcrypt (>=3.1.5)"]
 
 [[package]]
-name = "datetime-nepali"
-version = "1.0.0.5"
-description = "Datetime module that operates on top of Bikram Sambat Date & Nepal Time."
-optional = false
-python-versions = ">=3.5"
-groups = ["main"]
-files = [
-    {file = "datetime_nepali-1.0.0.5.tar.gz", hash = "sha256:06d286d989f35e8329cce75188eacf67d379548324273b5cb9265b347a0a8dcc"},
-]
-
-[[package]]
 name = "django"
 version = "5.2"
 description = "A high-level Python web framework that encourages rapid development and clean, pragmatic design."
@@ -787,6 +776,18 @@ sqlalchemy = ["sqlalchemy (>=1.4.48,<2.1)"]
 sqs = ["boto3 (>=1.26.143)", "pycurl (>=7.43.0.5) ; sys_platform != \"win32\" and platform_python_implementation == \"CPython\"", "urllib3 (>=1.26.16)"]
 yaml = ["PyYAML (>=3.10)"]
 zookeeper = ["kazoo (>=2.8.0)"]
+
+[[package]]
+name = "nepali-datetime"
+version = "1.0.8.5"
+description = "Datetime module that operates on top of Bikram Sambat Date & Nepal Time."
+optional = false
+python-versions = ">=3.5"
+groups = ["main"]
+files = [
+    {file = "nepali_datetime-1.0.8.5-py3-none-any.whl", hash = "sha256:adec683e06333482d31543d0d2bdf195cef12505615eaf747bcae0b82e5f6ad2"},
+    {file = "nepali_datetime-1.0.8.5.tar.gz", hash = "sha256:745093e929cfe164e1062058221e9a9eac25d89083b1b43b3bb2aa8e854f2884"},
+]
 
 [[package]]
 name = "oauthlib"
@@ -1222,4 +1223,4 @@ files = [
 [metadata]
 lock-version = "2.1"
 python-versions = ">=3.10,<4.0"
-content-hash = "fe41180b4543f66164a6a6d6fe56128dc192596542fe1910dbcb30cde3eb36d8"
+content-hash = "71a62286660b1908cebd269e463fcdf3cda97ac6b11ab6866b13000e9423a971"
