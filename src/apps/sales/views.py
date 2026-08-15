@@ -149,12 +149,42 @@ class salesCount(ReadOnlyModelViewSet):
             end_bs = nepali_datetime.date(next_year, next_month, 1) - timedelta(days=1)
             return start_bs.to_datetime_date(), end_bs.to_datetime_date()
 
+        def get_nepali_fiscal_year_bounds():
+            import nepali_datetime
+            from datetime import date
+            today_bs = nepali_datetime.date.today()
+            fy_year = today_bs.year if today_bs.month >= 4 else today_bs.year - 1
+            return nepali_datetime.date(fy_year, 4, 1).to_datetime_date(), date.today()
+
+        def get_expense_data(filter_kwargs):
+            filter_kwargs_copy = filter_kwargs.copy()
+            filter_kwargs_copy.pop("client__id", None)
+            if "fiscal_year" in filter_kwargs_copy:
+                filter_kwargs_copy.pop("fiscal_year")
+                if not any(k.startswith("date") for k in filter_kwargs_copy):
+                    fy_start, fy_end = get_nepali_fiscal_year_bounds()
+                    filter_kwargs_copy["date__date__gte"] = fy_start
+                    filter_kwargs_copy["date__date__lte"] = fy_end
+            qs = Expense.objects.filter(Q(**filter_kwargs_copy) & Q(user=request.user))
+            return {
+                "expenses": qs.aggregate(Sum("total_amount"))["total_amount__sum"],
+                "expenses_count": qs.count(),
+            }
+
         start_of_month, end_of_month = get_nepali_this_month_bounds()
 
         data = [
             {
                 "timeframe": "Today",
                 **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date": date.today(),
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
+                **get_expense_data(
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date": date.today(),
@@ -189,6 +219,14 @@ class salesCount(ReadOnlyModelViewSet):
                         }
                     )
                 ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(7),
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
                 **get_receipts_data(
                     client_date_and_fiscal_year_filter(
                         {
@@ -216,6 +254,14 @@ class salesCount(ReadOnlyModelViewSet):
                         }
                     )
                 ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(14),
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
                 **get_receipts_data(
                     client_date_and_fiscal_year_filter(
                         {
@@ -236,6 +282,15 @@ class salesCount(ReadOnlyModelViewSet):
             {
                 "timeframe": "This Month",
                 **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gte": start_of_month,
+                            "date__date__lte": end_of_month,
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
+                **get_expense_data(
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gte": start_of_month,
@@ -273,6 +328,14 @@ class salesCount(ReadOnlyModelViewSet):
                         }
                     )
                 ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(90),
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
                 **get_receipts_data(
                     client_date_and_fiscal_year_filter(
                         {
@@ -293,6 +356,14 @@ class salesCount(ReadOnlyModelViewSet):
             {
                 "timeframe": "6 Months",
                 **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(180),
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
+                **get_expense_data(
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(180),
@@ -327,6 +398,14 @@ class salesCount(ReadOnlyModelViewSet):
                         }
                     )
                 ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(365),
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
                 **get_receipts_data(
                     client_date_and_fiscal_year_filter(
                         {
@@ -347,6 +426,11 @@ class salesCount(ReadOnlyModelViewSet):
             {
                 "timeframe": "Fiscal Year",
                 **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {"fiscal_year": get_nepal_fiscal_year()}
+                    )
+                ),
+                **get_expense_data(
                     client_date_and_fiscal_year_filter(
                         {"fiscal_year": get_nepal_fiscal_year()}
                     )
@@ -378,6 +462,15 @@ class salesCount(ReadOnlyModelViewSet):
             data.append({
                 "timeframe": "Selected Range",
                 **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gte": from_date,
+                            "date__date__lte": to_date,
+                            "fiscal_year": get_nepal_fiscal_year(),
+                        }
+                    )
+                ),
+                **get_expense_data(
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gte": from_date,
