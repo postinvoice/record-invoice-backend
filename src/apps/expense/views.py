@@ -9,7 +9,7 @@ from apps.expense.serializers import (
     CategorySerializer,
 )
 from datetime import datetime
-from datetime_nepali import date as nepali_date
+from nepali_datetime import date as nepali_date
 
 
 class CategoryView(APIView):
@@ -21,7 +21,23 @@ class CategoryView(APIView):
 
 class ExpenseView(APIView):
     def get(self, request):
-        queryset = Expense.objects.filter(user=request.user).order_by("-date")
+        from datetime import datetime, timedelta
+        
+        queryset = Expense.objects.filter(user=request.user)
+        
+        from_date = request.query_params.get("from_date")
+        to_date = request.query_params.get("to_date")
+        
+        if from_date:
+            queryset = queryset.filter(date__gte=from_date)
+        else:
+            thirty_days_ago = datetime.now() - timedelta(days=30)
+            queryset = queryset.filter(date__gte=thirty_days_ago)
+            
+        if to_date:
+            queryset = queryset.filter(date__lte=to_date)
+            
+        queryset = queryset.order_by("-date")
         serializer = ExpenseSerializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 

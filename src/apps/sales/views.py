@@ -54,7 +54,7 @@ from apps.sales.serializers import (
 )
 
 from datetime import date, timedelta, datetime
-import datetime_nepali
+import nepali_datetime
 
 
 def n_days_ago(n):
@@ -121,7 +121,7 @@ class salesCount(ReadOnlyModelViewSet):
             }
 
         def get_nepal_fiscal_year():
-            today = datetime_nepali.date.today()
+            today = nepali_datetime.date.today()
             year = today.year
             if today.month < 4:
                 return f"{year - 1}/{str(year)[-2:]}"
@@ -206,7 +206,7 @@ class salesCount(ReadOnlyModelViewSet):
                         }
                     )
                 ),
-                "receipts": get_receipts_data(
+                **get_receipts_data(
                     client_date_and_fiscal_year_filter(
                         {
                             "payment_date__date__gt": n_days_ago(14),
@@ -1433,7 +1433,7 @@ class QuotationApiView(APIView):
 class InvoicePaymentAPIView(APIView):
     @staticmethod
     def get_nepal_fiscal_year_from_ad(ad_date):
-        bs_date = datetime_nepali.date.from_datetime_date(ad_date.date())
+        bs_date = nepali_datetime.date.from_datetime_date(ad_date.date())
         year = bs_date.year
         month = bs_date.month
 
@@ -1931,7 +1931,7 @@ class TopClientsApiView(APIView):
 
 class MonthlySalesDuesOverDues(APIView):
     def get_fiscal_year(self):
-        today = datetime_nepali.date.today()
+        today = nepali_datetime.date.today()
         year = today.year
         if today.month < 4:
             return f"{year - 1}/{str(year)[-2:]}"

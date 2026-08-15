@@ -61,4 +61,23 @@ class Expense(models.Model):
             self.total_amount = self.price
         elif self.total_amount is not None:
             self.price = self.total_amount
+            
+        import nepali_datetime
+        if self.date:
+            date_val = self.date
+            if isinstance(date_val, str):
+                from django.utils.dateparse import parse_datetime, parse_date
+                parsed = parse_datetime(date_val) or parse_date(date_val)
+                if parsed:
+                    date_val = parsed
+                    self.date = date_val
+            
+            try:
+                if hasattr(date_val, 'date'):
+                    self.bs_date = nepali_datetime.date.from_datetime_date(date_val.date())
+                else:
+                    self.bs_date = nepali_datetime.date.from_datetime_date(date_val)
+            except Exception:
+                pass
+            
         super().save(*args, **kwargs)

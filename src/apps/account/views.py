@@ -883,13 +883,13 @@ class GrowthMetricsAPIView(APIView):
         from apps.sales.models import Invoice
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
-        import datetime_nepali
+        import nepali_datetime
 
         from_date_str = request.query_params.get("from_date")
         to_date_str = request.query_params.get("to_date")
 
         today_ad = date.today()
-        today_bs = datetime_nepali.date.today()
+        today_bs = nepali_datetime.date.today()
 
         current_start = None
         if from_date_str:
@@ -900,7 +900,7 @@ class GrowthMetricsAPIView(APIView):
 
         if not current_start:
             fy_year = today_bs.year if today_bs.month >= 4 else today_bs.year - 1
-            shrawan_1_bs = datetime_nepali.date(fy_year, 4, 1)
+            shrawan_1_bs = nepali_datetime.date(fy_year, 4, 1)
             current_start = shrawan_1_bs.to_datetime_date()
 
         current_end = None
@@ -986,13 +986,13 @@ class NetSummaryAPIView(APIView):
         from apps.sales.models import Invoice, Payment
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
-        import datetime_nepali
+        import nepali_datetime
 
         from_date_str = request.query_params.get("from_date")
         to_date_str = request.query_params.get("to_date")
 
         today_ad = date.today()
-        today_bs = datetime_nepali.date.today()
+        today_bs = nepali_datetime.date.today()
 
         start_date = None
         if from_date_str:
@@ -1003,7 +1003,7 @@ class NetSummaryAPIView(APIView):
 
         if not start_date:
             fy_year = today_bs.year if today_bs.month >= 4 else today_bs.year - 1
-            shrawan_1_bs = datetime_nepali.date(fy_year, 4, 1)
+            shrawan_1_bs = nepali_datetime.date(fy_year, 4, 1)
             start_date = shrawan_1_bs.to_datetime_date()
 
         end_date = None

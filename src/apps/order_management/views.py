@@ -57,6 +57,19 @@ class OrderListCreateView(APIView):
             if client_id and str(client_id).isdigit():
                 queryset = queryset.filter(client_id=int(client_id))
 
+            from_date = request.query_params.get("from_date")
+            to_date = request.query_params.get("to_date")
+            
+            if from_date:
+                queryset = queryset.filter(created_at__date__gte=from_date)
+            else:
+                from datetime import datetime, timedelta
+                thirty_days_ago = (datetime.now() - timedelta(days=30)).date()
+                queryset = queryset.filter(created_at__date__gte=thirty_days_ago)
+                
+            if to_date:
+                queryset = queryset.filter(created_at__date__lte=to_date)
+
             serializer = OrderReadSerializer(queryset, many=True)
             return Response(
                 {"count": queryset.count(), "results": serializer.data},

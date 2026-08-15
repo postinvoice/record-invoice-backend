@@ -3,7 +3,7 @@ from django.db import models
 # Create your models here.
 from django.conf import settings
 from django.utils import timezone
-import datetime_nepali
+import nepali_datetime
 from django.db import models
 from django.conf import settings
 from datetime import date, timedelta
@@ -12,7 +12,7 @@ from apps.sales.port_id.models import UniqueUserId
 
 
 def get_fiscal_year():
-    today = datetime_nepali.date.today()
+    today = nepali_datetime.date.today()
     year = today.year
     if today.month < 4:  # Before Shrawan
         return f"{year - 1}/{str(year)[-2:]}"

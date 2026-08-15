@@ -28,7 +28,7 @@ from apps.purchase.serializers import (
 
 
 def get_fiscal_year():
-    today = datetime_nepali.date.today()
+    today = nepali_datetime.date.today()
     year = today.year
     if today.month < 4:  # Before Shrawan
         return f"{year - 1}/{str(year)[-2:]}"
@@ -157,7 +157,21 @@ class PurchaseView(APIView):
 
     def get(self, request, pk=None):
         if pk is None:
-            purchase = PurchaseOrder.objects.filter(user=request.user).order_by("-created_at")
+            queryset = PurchaseOrder.objects.filter(user=request.user)
+            from_date = request.query_params.get("from_date")
+            to_date = request.query_params.get("to_date")
+            
+            if from_date:
+                queryset = queryset.filter(created_at__date__gte=from_date)
+            else:
+                from datetime import datetime, timedelta
+                thirty_days_ago = (datetime.now() - timedelta(days=30)).date()
+                queryset = queryset.filter(created_at__date__gte=thirty_days_ago)
+                
+            if to_date:
+                queryset = queryset.filter(created_at__date__lte=to_date)
+                
+            purchase = queryset.order_by("-created_at")
             serializer = PurchaseOrderForPOResponseSerializer(purchase, many=True)
             return Response(
                 serializer.data,

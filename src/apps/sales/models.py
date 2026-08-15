@@ -10,7 +10,7 @@ from django.urls import reverse
 from django.conf import settings
 from django.utils import timezone
 from uuid import uuid4
-import datetime_nepali
+import nepali_datetime
 import datetime
 from datetime import date
 
@@ -52,7 +52,7 @@ PAYMENT_TYPE_CHOICES = [
 
 
 def get_nepal_fiscal_year_from_ad(ad_date):
-    bs_date = datetime_nepali.date.from_datetime_date(ad_date.date())
+    bs_date = nepali_datetime.date.from_datetime_date(ad_date.date())
 
     year = bs_date.year
     month = bs_date.month
@@ -64,7 +64,7 @@ def get_nepal_fiscal_year_from_ad(ad_date):
 
 
 def get_nepal_fiscal_year():
-    today = datetime_nepali.date.today()
+    today = nepali_datetime.date.today()
     year = today.year
     if today.month < 4:  # Before Shrawan
         return f"{year - 1}/{str(year)[-2:]}"
@@ -404,7 +404,23 @@ class Invoice(models.Model):
         return self.payment.aggregate(total=Sum("amount_paid"))["total"] or 0
 
     def save(self, *args, **kwargs):
-        self.bs_date = datetime_nepali.date.from_datetime_date(self.date.date())
+        import nepali_datetime
+        if self.date:
+            date_val = self.date
+            if isinstance(date_val, str):
+                from django.utils.dateparse import parse_datetime, parse_date
+                parsed = parse_datetime(date_val) or parse_date(date_val)
+                if parsed:
+                    date_val = parsed
+                    self.date = date_val
+            try:
+                if hasattr(date_val, 'date'):
+                    self.bs_date = nepali_datetime.date.from_datetime_date(date_val.date())
+                else:
+                    self.bs_date = nepali_datetime.date.from_datetime_date(date_val)
+            except Exception:
+                pass
+
         if not self.fiscal_year:
             self.fiscal_year = get_nepal_fiscal_year_from_ad(self.date)
         if self.payment_terms:

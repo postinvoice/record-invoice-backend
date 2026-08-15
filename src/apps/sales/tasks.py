@@ -4,7 +4,7 @@ from apps.expense.models import Expense
 from django.db.models import Sum, Q, F
 from datetime import date
 import logging
-from datetime_nepali import date as nepali_date
+from nepali_datetime import date as nepali_date
 
 
 logger = logging.getLogger("apps.sales.over_due_invoices")
@@ -21,7 +21,7 @@ def invoice_due_status(user_id=None):
     qs.update(invoice_status="OVERDUE")
 
     # all = Invoice.objects.all()
-    # self.bs_date = datetime_nepali.date.from_datetime_date(self.date)
+    # self.bs_date = nepali_datetime.date.from_datetime_date(self.date)
 
     # updates = []
     # for expense in Expense.objects.all():

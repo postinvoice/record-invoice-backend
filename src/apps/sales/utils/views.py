@@ -1,12 +1,12 @@
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
-import datetime_nepali
+import nepali_datetime
 
 
 @api_view(["GET"])
 def get_nepal_fiscal_year_api(request):
     fiscal_year = request.query_params.get("fiscal_year")
-    today = datetime_nepali.date.today()
+    today = nepali_datetime.date.today()
     year = today.year
     month = today.month
     day = today.day
