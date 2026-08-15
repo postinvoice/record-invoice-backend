@@ -974,17 +974,8 @@ class InvoiceAPIView(APIView):
         start_datetime = None
         end_datetime = None
         if from_date and to_date:
-            try:
-                import nepali_datetime
-                from datetime import datetime, time
-                start_bs = nepali_datetime.datetime.strptime(from_date, "%Y-%m-%d").date()
-                end_bs = nepali_datetime.datetime.strptime(to_date, "%Y-%m-%d").date()
-                start_datetime = datetime.combine(start_bs.to_datetime_date(), time.min)
-                end_datetime = datetime.combine(end_bs.to_datetime_date(), time.max)
-            except Exception:
-                from datetime import datetime, time
-                start_datetime = datetime.strptime(from_date, "%Y-%m-%d")
-                end_datetime = datetime.combine(datetime.strptime(to_date, "%Y-%m-%d").date(), time.max)
+            from apps.utils import parse_date_range_bs_to_ad
+            start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date, to_date)
 
         if from_date and to_date is None:
             raise ValidationError({"detail": "From date and To date is required"})
