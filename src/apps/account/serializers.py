@@ -265,7 +265,7 @@ from django.db import transaction
 class UserProfileViewSerializer(serializers.ModelSerializer):
     class Meta:
         model = User
-        fields = ["id", "email", "organization_name", "business_category", "email"]
+        fields = ["id", "username", "name", "email", "organization_name", "business_category", "address"]
 
 
 class UserChangePasswordViewSerializer(serializers.Serializer):
