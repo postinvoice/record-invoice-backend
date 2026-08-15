@@ -133,6 +133,24 @@ class salesCount(ReadOnlyModelViewSet):
                 filter_kwargs["client__id"] = client
             return filter_kwargs
 
+        def get_nepali_this_month_bounds():
+            import nepali_datetime
+            from datetime import timedelta
+            today_bs = nepali_datetime.date.today()
+            start_bs = nepali_datetime.date(today_bs.year, today_bs.month, 1)
+            
+            if today_bs.month == 12:
+                next_month = 1
+                next_year = today_bs.year + 1
+            else:
+                next_month = today_bs.month + 1
+                next_year = today_bs.year
+                
+            end_bs = nepali_datetime.date(next_year, next_month, 1) - timedelta(days=1)
+            return start_bs.to_datetime_date(), end_bs.to_datetime_date()
+
+        start_of_month, end_of_month = get_nepali_this_month_bounds()
+
         data = [
             {
                 "timeframe": "Today",
@@ -152,14 +170,6 @@ class salesCount(ReadOnlyModelViewSet):
                         }
                     )
                 ),
-                # **get_purchase_data(
-                #     client_date_and_fiscal_year_filter(
-                #         {
-                #             "payment_date__date": date.today(),
-                #             "purchase__fiscal_year": get_nepal_fiscal_year(),
-                #         }
-                #     )
-                # ),
                 **get_sales_dues_data(
                     client_date_and_fiscal_year_filter(
                         {
@@ -224,11 +234,12 @@ class salesCount(ReadOnlyModelViewSet):
                 ),
             },
             {
-                "timeframe": "1 Month",
+                "timeframe": "This Month",
                 **get_sales_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "date__date__gt": n_days_ago(30),
+                            "date__date__gte": start_of_month,
+                            "date__date__lte": end_of_month,
                             "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
@@ -236,7 +247,8 @@ class salesCount(ReadOnlyModelViewSet):
                 **get_receipts_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "payment_date__date__gt": n_days_ago(30),
+                            "payment_date__date__gte": start_of_month,
+                            "payment_date__date__lte": end_of_month,
                             "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
@@ -244,7 +256,8 @@ class salesCount(ReadOnlyModelViewSet):
                 **get_sales_dues_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "date__date__gt": n_days_ago(30),
+                            "date__date__gte": start_of_month,
+                            "date__date__lte": end_of_month,
                             "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )

@@ -1017,11 +1017,14 @@ class NetSummaryAPIView(APIView):
 
         start_datetime = datetime.combine(start_date, time.min)
         end_datetime = datetime.combine(end_date, time.max)
+        client_id = request.query_params.get("client")
+        
+        invoice_filter = Q(user=request.user, date__gte=start_datetime, date__lte=end_datetime)
+        if client_id:
+            invoice_filter &= Q(client_id=client_id)
 
         sales_total = float(
-            Invoice.objects.filter(
-                user=request.user, date__gte=start_datetime, date__lte=end_datetime
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+            Invoice.objects.filter(invoice_filter).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         purchase_total = float(
@@ -1036,22 +1039,20 @@ class NetSummaryAPIView(APIView):
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
+        receipt_filter = Q(invoice__user=request.user, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
+        if client_id:
+            receipt_filter &= Q(invoice__client_id=client_id)
+            
         receipts_total = float(
-            Payment.objects.filter(
-                invoice__user=request.user, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime
-            ).aggregate(Sum("amount_paid"))["amount_paid__sum"] or 0
+            Payment.objects.filter(receipt_filter).aggregate(Sum("amount_paid"))["amount_paid__sum"] or 0
         )
 
         dues_total = float(
-            Invoice.objects.filter(
-                user=request.user, date__gte=start_datetime, date__lte=end_datetime, invoice_status__in=["DUE", "PARTIALLY_PAID"]
-            ).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
+            Invoice.objects.filter(invoice_filter & Q(invoice_status__in=["DUE", "PARTIALLY_PAID"])).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
         )
 
         overdues_total = float(
-            Invoice.objects.filter(
-                user=request.user, date__gte=start_datetime, date__lte=end_datetime, invoice_status="OVERDUE"
-            ).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
+            Invoice.objects.filter(invoice_filter & Q(invoice_status="OVERDUE")).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
         )
 
         period_days = max(1, (end_date - start_date).days)
