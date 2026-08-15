@@ -1003,6 +1003,7 @@ class InvoiceAPIView(APIView):
                 "products": invoice_product_serializer.data,
             }
         else:
+            client_id = request.query_params.get("client")
             if start_datetime and end_datetime:
                 invoices = Invoice.objects.filter(
                     user=request.user,
@@ -1011,6 +1012,10 @@ class InvoiceAPIView(APIView):
                 )
             else:
                 invoices = Invoice.objects.filter(user=request.user)
+                
+            if client_id:
+                invoices = invoices.filter(client_id=client_id)
+                
             data = []
 
             totals_inv_qty = {
