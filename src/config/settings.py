@@ -30,10 +30,10 @@ ENV_ROOT = Path(__file__).resolve().parent
 # Support both locations:
 # - project root (next to manage.py): BASE_DIR/.env  (recommended for container deploys)
 # - config folder: config/.env (current local setup)
-if settings.DEBUG:
-    load_dotenv(os.path.join(ENV_ROOT, ".env"), override=True)
-else:
-    load_dotenv(os.path.join(BASE_DIR, ".env"), override=True)
+env_path = os.path.join(ENV_ROOT, ".env")
+if not os.path.exists(env_path):
+    env_path = os.path.join(BASE_DIR, ".env")
+load_dotenv(env_path, override=True)
 
 print("TEST from env:", os.environ.get("TEST"))
 

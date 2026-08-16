@@ -998,7 +998,7 @@ class NetSummaryAPIView(APIView):
 
     def get(self, request):
         from datetime import date, datetime, timedelta, time
-        from django.db.models import Sum
+        from django.db.models import Sum, Q
         from apps.sales.models import Invoice, Payment
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
