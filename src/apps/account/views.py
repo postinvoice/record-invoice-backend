@@ -233,17 +233,6 @@ class UserProfileView(APIView):
 
     def get(self, request, format=None):
         user = request.user
-        if user and user.is_authenticated:
-            try:
-                from apps.sales.tasks import invoice_due_status
-                try:
-                    invoice_due_status.delay(user_id=user.id)
-                except Exception:
-                    import threading
-                    threading.Thread(target=invoice_due_status, args=(user.id,), daemon=True).start()
-            except Exception as e:
-                logger.error(f"Error triggering invoice_due_status in whoami: {e}")
-
         serializer = UserProfileViewSerializer(user)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -257,6 +246,22 @@ class UserProfileView(APIView):
             serializer.save()
             return Response(serializer.data, status=status.HTTP_200_OK)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+class TriggerInvoiceDueStatusView(APIView):
+    def post(self, request, format=None):
+        user = request.user
+        if user and user.is_authenticated:
+            try:
+                from apps.sales.tasks import invoice_due_status
+                try:
+                    invoice_due_status.delay(user_id=user.id)
+                except Exception:
+                    import threading
+                    threading.Thread(target=invoice_due_status, args=(user.id,), daemon=True).start()
+            except Exception as e:
+                logger.error(f"Error triggering invoice_due_status in API: {e}")
+        return Response({"status": "triggered"}, status=status.HTTP_200_OK)
 
 
 class UserLogoutView(APIView):
