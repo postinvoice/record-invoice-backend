@@ -62,7 +62,11 @@ def n_days_ago(n):
 
 
 class salesCount(ReadOnlyModelViewSet):
+
     def list(self, request):
+        if not request.user or not request.user.is_authenticated:
+            return Response({"detail": "Authentication credentials were not provided."}, status=401)
+
         client = request.query_params.get("client", None)
         from_date = request.query_params.get("from_date", None)
         to_date = request.query_params.get("to_date", None)
@@ -1011,7 +1015,14 @@ class InvoiceAPIView(APIView):
                     date__lte=end_datetime,
                 )
             else:
+                fiscal_year = request.query_params.get("fiscal_year")
                 invoices = Invoice.objects.filter(user=request.user)
+                if fiscal_year:
+                    if fiscal_year.lower() != "all":
+                        invoices = invoices.filter(fiscal_year=fiscal_year)
+                else:
+                    from apps.sales.models import get_nepal_fiscal_year
+                    invoices = invoices.filter(fiscal_year=get_nepal_fiscal_year())
                 
             if client_id:
                 invoices = invoices.filter(client_id=client_id)
