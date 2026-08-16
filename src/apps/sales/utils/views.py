@@ -16,5 +16,12 @@ def get_nepal_fiscal_year_api(request):
             fiscal_year = f"{year - 1}/{str(year)[-2:]}"
         else:
             fiscal_year = f"{year}/{str(year + 1)[-2:]}"
+    
+    fy_start_year = int(fiscal_year.split("/")[0])
+    fy_start = nepali_datetime.date(fy_start_year, 4, 1).to_datetime_date()
 
-    return Response({"fiscal_year": fiscal_year, "date": f"{year}-{month}-{day}"})
+    return Response({
+        "fiscal_year": fiscal_year, 
+        "date": f"{year}-{month}-{day}",
+        "start_date_ad": fy_start.isoformat()
+    })
