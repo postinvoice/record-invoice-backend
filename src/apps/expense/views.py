@@ -34,7 +34,8 @@ class ExpenseView(APIView):
         if from_date:
             queryset = queryset.filter(date__gte=from_date)
         else:
-            thirty_days_ago = datetime.now() - timedelta(days=30)
+            from django.utils import timezone
+            thirty_days_ago = timezone.now() - timedelta(days=30)
             queryset = queryset.filter(date__gte=thirty_days_ago)
             
         if to_date:
@@ -45,10 +46,13 @@ class ExpenseView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request):
+        from django.utils import timezone
         today_str = request.data["date"]
-        now = datetime.now().time().strftime("%H:%M:%S")
-        date_ = f"{today_str}T{now}"
+        current_time = timezone.localtime(timezone.now())
         date_obj = datetime.strptime(today_str, "%Y-%m-%d")
+        dt_naive = datetime.combine(date_obj.date(), current_time.time())
+        dt_aware = timezone.make_aware(dt_naive, timezone=current_time.tzinfo)
+        date_ = dt_aware.isoformat()
         bs_date = str(nepali_date.from_datetime_date(date_obj.date()))
         title = request.data["title"]
         items = request.data["items"]

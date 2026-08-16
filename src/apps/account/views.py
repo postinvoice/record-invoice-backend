@@ -1031,8 +1031,9 @@ class NetSummaryAPIView(APIView):
         else:
             end_date = today_ad
 
-        start_datetime = datetime.combine(start_date, time.min)
-        end_datetime = datetime.combine(end_date, time.max)
+        from django.utils import timezone
+        start_datetime = timezone.make_aware(datetime.combine(start_date, time.min))
+        end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))
         client_id = request.query_params.get("client")
         
         invoice_filter = Q(user=request.user, date__gte=start_datetime, date__lte=end_datetime)
@@ -1074,8 +1075,8 @@ class NetSummaryAPIView(APIView):
         period_days = max(1, (end_date - start_date).days)
         prev_start = start_date - timedelta(days=period_days)
         prev_end = start_date - timedelta(days=1)
-        prev_start_dt = datetime.combine(prev_start, time.min)
-        prev_end_dt = datetime.combine(prev_end, time.max)
+        prev_start_dt = timezone.make_aware(datetime.combine(prev_start, time.min))
+        prev_end_dt = timezone.make_aware(datetime.combine(prev_end, time.max))
 
         prev_sales_total = float(
             Invoice.objects.filter(
