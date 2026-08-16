@@ -1013,10 +1013,10 @@ class InvoiceAPIView(APIView):
                     user=request.user,
                     date__gte=start_datetime,
                     date__lte=end_datetime,
-                )
+                ).select_related("client", "employee")
             else:
                 fiscal_year = request.query_params.get("fiscal_year")
-                invoices = Invoice.objects.filter(user=request.user)
+                invoices = Invoice.objects.filter(user=request.user).select_related("client", "employee")
                 if fiscal_year:
                     if fiscal_year.lower() != "all":
                         invoices = invoices.filter(fiscal_year=fiscal_year)
@@ -1029,56 +1029,51 @@ class InvoiceAPIView(APIView):
                 
             data = []
 
+            # Bulk fetch products and payments
+            invoice_ids = [inv.id for inv in invoices]
+            
+            all_products = InvoiceProduct.objects.filter(
+                invoice_id__in=invoice_ids
+            ).select_related("product")
+            
+            products_by_invoice = {}
+            for prod in all_products:
+                products_by_invoice.setdefault(prod.invoice_id, []).append(prod)
+
+            all_payments = Payment.objects.filter(
+                invoice_id__in=invoice_ids
+            ).order_by("payment_date", "id")
+            
+            payments_by_invoice = {}
+            for pay in all_payments:
+                payments_by_invoice.setdefault(pay.invoice_id, []).append(pay)
+
             totals_inv_qty = {
                 item["invoice_id"]: item["total"]
                 for item in InvoiceProduct.objects.filter(invoice__user=request.user)
                 .values("invoice_id")
                 .annotate(total=Sum("quantity"))
             }
-            total_inv_amount = {
-                item["invoice_id"]: item["total"]
-                for item in InvoiceProduct.objects.filter(invoice__user=request.user)
-                .values("invoice_id")
-                .annotate(total=Sum("row_total"))
-            }
 
             for invoice in invoices:
-                invoice_serializer = InvoiceSerializer(invoice)
-                invoice_products = self.get_invoice_product(invoice)
+                invoice_products = products_by_invoice.get(invoice.id, [])
                 invoice_product_serializer = InvoiceProductGetSerializer(
                     invoice_products, many=True
                 )
-                payment_date = Payment.objects.filter(invoice__id=invoice.id).order_by(
-                    "payment_date"
-                )
-                first = payment_date.first()
-                payment_date = first.payment_date if first else None
-                # actual_key = self.get_session_encryption_key(request)
+                
+                invoice_payments = payments_by_invoice.get(invoice.id, [])
+                payment_date = invoice_payments[0].payment_date if invoice_payments else None
                 client_type = invoice.client_type
 
                 if client_type == "corporate":
-                    if settings.ENABLE_ENCRYPTION:
-                        pass
-                        # client_instance = Client.objects.get(
-                        #     id=invoice.client_id, user=request.user
-                        # )
-                        # client_data = decrypt_client_data(client_instance, actual_key)
-
                     client_instance = invoice.client
                     client_serializer = ClientSerializer(client_instance)
-                    payment_status = None
                 try:
-                    payment = (
-                        Payment.objects.filter(invoice_id=invoice.id)
-                        .order_by("-id")
-                        .first()
-                    )
-
+                    payment = invoice_payments[-1] if invoice_payments else None
                 except Exception as e:
                     print(">>>>>>>>>>>>>>>>>>>>", e)
 
                 try:
-                    # For corporate: pull contact/address from linked Client; for retail: from invoice fields
                     _client = client_instance if invoice.client_type == "corporate" else None
                     _contact_no = (
                         getattr(_client, "contact_no", None)
@@ -1105,9 +1100,8 @@ class InvoiceAPIView(APIView):
                         if _client
                         else getattr(invoice, "email_address", None)
                     )
-                    # payment_method from the latest payment record
+                    _latest_payment = payment
                     _payment_method = None
-                    _latest_payment = Payment.objects.filter(invoice_id=invoice.id).order_by("-id").first()
                     if _latest_payment:
                         _pm = _latest_payment.payment_method
                         _payment_method = _pm.value if hasattr(_pm, "value") else str(_pm) if _pm else None
@@ -1123,17 +1117,16 @@ class InvoiceAPIView(APIView):
                             "payment_terms": invoice.payment_terms,
                             "invoice_status": invoice.invoice_status,
                             "payment": PaymentSerializer(
-                                Payment.objects.filter(invoice_id=invoice.id), many=True
+                                invoice_payments, many=True
                             ).data,
                             "payment_date": payment_date,
-                            "amount_paid": invoice.total_paid_amount,
+                            "amount_paid": sum(float(pay.amount_paid) for pay in invoice_payments),
                             "bill_number": invoice.bill_number,
                             "client_type": invoice.client_type,
                             "client": client_serializer.data
                             if invoice.client_type == "corporate"
                             else None,
                             "retailer_name": getattr(invoice, "retailer_name", None),
-                            # Contact / address fields (from client for corporate, from invoice for retail)
                             "address_line_1": _address_line_1,
                             "email_address": _email_address,
                             "contact_no": _contact_no,
