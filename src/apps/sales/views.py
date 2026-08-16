@@ -1003,7 +1003,7 @@ class InvoiceAPIView(APIView):
                 "payment_status": invoice.payment_status,
                 "bill_number": invoice.bill_number,
                 "client": ClientSerializer(invoice.client).data["client_name"],
-                "employee": EmployeeSerializer(invoice.employee).data["full_name"],
+                "employee": None,
                 "products": invoice_product_serializer.data,
             }
         else:
@@ -1013,10 +1013,10 @@ class InvoiceAPIView(APIView):
                     user=request.user,
                     date__gte=start_datetime,
                     date__lte=end_datetime,
-                ).select_related("client", "employee")
+                ).select_related("client")
             else:
                 fiscal_year = request.query_params.get("fiscal_year")
-                invoices = Invoice.objects.filter(user=request.user).select_related("client", "employee")
+                invoices = Invoice.objects.filter(user=request.user).select_related("client")
                 if fiscal_year:
                     if fiscal_year.lower() != "all":
                         invoices = invoices.filter(fiscal_year=fiscal_year)
