@@ -184,7 +184,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date": date.today(),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -192,7 +191,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date": date.today(),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -200,7 +198,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "payment_date__date": date.today(),
-                            "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -208,7 +205,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date": date.today(),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -219,7 +215,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(7),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -227,7 +222,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(7),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -235,7 +229,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "payment_date__date__gt": n_days_ago(7),
-                            "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -243,7 +236,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(7),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -254,7 +246,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(14),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -262,7 +253,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(14),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -270,7 +260,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "payment_date__date__gt": n_days_ago(14),
-                            "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -278,7 +267,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(14),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -289,7 +277,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(30),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -297,7 +284,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(30),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -305,7 +291,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "payment_date__date__gt": n_days_ago(30),
-                            "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -313,7 +298,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(30),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -324,7 +308,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(90),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -332,7 +315,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(90),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -340,7 +322,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "payment_date__date__gt": n_days_ago(90),
-                            "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -348,7 +329,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(90),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -359,7 +339,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(180),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -367,7 +346,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(180),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -375,7 +353,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "payment_date__date__gt": n_days_ago(180),
-                            "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -383,7 +360,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(180),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -394,7 +370,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(365),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -402,7 +377,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(365),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -410,7 +384,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "payment_date__date__gt": n_days_ago(365),
-                            "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),
@@ -418,7 +391,6 @@ class salesCount(ReadOnlyModelViewSet):
                     client_date_and_fiscal_year_filter(
                         {
                             "date__date__gt": n_days_ago(365),
-                            "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
                 ),

@@ -20,8 +20,16 @@ def get_nepal_fiscal_year_api(request):
     fy_start_year = int(fiscal_year.split("/")[0])
     fy_start = nepali_datetime.date(fy_start_year, 4, 1).to_datetime_date()
 
+    # Calculate previous fiscal year
+    prev_start_year = fy_start_year - 1
+    prev_end_year_short = str(fy_start_year)[-2:]
+    previous_fiscal_year = f"{prev_start_year}/{prev_end_year_short}"
+    prev_fy_start = nepali_datetime.date(prev_start_year, 4, 1).to_datetime_date()
+
     return Response({
         "fiscal_year": fiscal_year, 
         "date": f"{year}-{month}-{day}",
-        "start_date_ad": fy_start.isoformat()
+        "start_date_ad": fy_start.isoformat(),
+        "previous_fiscal_year": previous_fiscal_year,
+        "previous_start_date_ad": prev_fy_start.isoformat()
     })
