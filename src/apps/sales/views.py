@@ -284,12 +284,11 @@ class salesCount(ReadOnlyModelViewSet):
                 ),
             },
             {
-                "timeframe": "This Month",
+                "timeframe": "Last 30 Days",
                 **get_sales_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "date__date__gte": start_of_month,
-                            "date__date__lte": end_of_month,
+                            "date__date__gt": n_days_ago(30),
                             "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
@@ -297,8 +296,7 @@ class salesCount(ReadOnlyModelViewSet):
                 **get_expense_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "date__date__gte": start_of_month,
-                            "date__date__lte": end_of_month,
+                            "date__date__gt": n_days_ago(30),
                             "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
@@ -306,8 +304,7 @@ class salesCount(ReadOnlyModelViewSet):
                 **get_receipts_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "payment_date__date__gte": start_of_month,
-                            "payment_date__date__lte": end_of_month,
+                            "payment_date__date__gt": n_days_ago(30),
                             "invoice__fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
@@ -315,8 +312,7 @@ class salesCount(ReadOnlyModelViewSet):
                 **get_sales_dues_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "date__date__gte": start_of_month,
-                            "date__date__lte": end_of_month,
+                            "date__date__gt": n_days_ago(30),
                             "fiscal_year": get_nepal_fiscal_year(),
                         }
                     )
@@ -463,41 +459,50 @@ class salesCount(ReadOnlyModelViewSet):
         ]
         
         if from_date and to_date:
+            from_date_cleaned = from_date.replace("/", "-")
+            to_date_cleaned = to_date.replace("/", "-")
+            from apps.utils import parse_date_range_bs_to_ad
+            start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date_cleaned, to_date_cleaned)
+            
             data.append({
                 "timeframe": "Selected Range",
                 **get_sales_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "date__date__gte": from_date,
-                            "date__date__lte": to_date,
-                            "fiscal_year": get_nepal_fiscal_year(),
+                            "date__gte": start_datetime,
+                            "date__lte": end_datetime,
                         }
                     )
                 ),
                 **get_expense_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "date__date__gte": from_date,
-                            "date__date__lte": to_date,
-                            "fiscal_year": get_nepal_fiscal_year(),
+                            "date__gte": start_datetime,
+                            "date__lte": end_datetime,
                         }
                     )
                 ),
                 **get_receipts_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "payment_date__date__gte": from_date,
-                            "payment_date__date__lte": to_date,
-                            "invoice__fiscal_year": get_nepal_fiscal_year(),
+                            "payment_date__gte": start_datetime,
+                            "payment_date__lte": end_datetime,
                         }
                     )
                 ),
                 **get_sales_dues_data(
                     client_date_and_fiscal_year_filter(
                         {
-                            "date__date__gte": from_date,
-                            "date__date__lte": to_date,
-                            "fiscal_year": get_nepal_fiscal_year(),
+                            "date__gte": start_datetime,
+                            "date__lte": end_datetime,
+                        }
+                    )
+                ),
+                **get_sales_over_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__gte": start_datetime,
+                            "date__lte": end_datetime,
                         }
                     )
                 ),
@@ -2096,8 +2101,62 @@ class MonthlySalesDuesOverDues(APIView):
         return result
 
     def get(self, request):
-        fiscal_year = request.query_params.get("fiscal_year", self.get_fiscal_year())
+        from_date = request.query_params.get("from_date")
+        to_date = request.query_params.get("to_date")
         client_id = request.query_params.get("client", None)
+
+        if from_date and to_date:
+            from_date_cleaned = from_date.replace("/", "-")
+            to_date_cleaned = to_date.replace("/", "-")
+            from apps.utils import parse_date_range_bs_to_ad
+            start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date_cleaned, to_date_cleaned)
+            
+            query = """
+                SELECT
+                    i.fiscal_year::text,
+                    i.user_id::int,
+                    CASE EXTRACT(MONTH FROM i.date)
+                        WHEN 4 THEN 'Baishakh'
+                        WHEN 5 THEN 'Jestha'
+                        WHEN 6 THEN 'Ashadh'
+                        WHEN 7 THEN 'Shrawan'
+                        WHEN 8 THEN 'Bhadra'
+                        WHEN 9 THEN 'Ashwin'
+                        WHEN 10 THEN 'Kartik'
+                        WHEN 11 THEN 'Mangsir'
+                        WHEN 12 THEN 'Poush'
+                        WHEN 1 THEN 'Magh'
+                        WHEN 2 THEN 'Falgun'
+                        WHEN 3 THEN 'Chaitra'
+                    END AS nepali_month,
+                    COALESCE(SUM(i.due_amount), 0)::numeric AS total_dues,
+                    COALESCE(SUM(CASE WHEN i.invoice_status = 'OVERDUE' THEN i.due_amount ELSE 0 END), 0)::numeric AS total_overdues,
+                    COALESCE(SUM(i.total_amount), 0)::numeric AS total_sales,
+                    COALESCE(SUM(p.total_paid), 0)::numeric AS paid_amount
+                FROM sales_data.invoice i
+                LEFT JOIN (
+                    SELECT invoice_id, SUM(amount_paid) AS total_paid
+                    FROM sales_data.payment
+                    GROUP BY invoice_id
+                ) p ON p.invoice_id = i.id
+                WHERE i.user_id = %s
+                  AND i.date >= %s
+                  AND i.date <= %s
+            """
+            params = [request.user.id, start_datetime, end_datetime]
+            if client_id:
+                query += " AND i.client_id = %s"
+                params.append(client_id)
+                
+            query += " GROUP BY i.fiscal_year, i.user_id, nepali_month ORDER BY MIN(EXTRACT(MONTH FROM i.date))"
+            
+            with connection.cursor() as cursor:
+                cursor.execute(query, params)
+                columns = [col[0] for col in cursor.description]
+                result = [dict(zip(columns, row)) for row in cursor.fetchall()]
+            return Response(result, status=status.HTTP_200_OK)
+
+        fiscal_year = request.query_params.get("fiscal_year", self.get_fiscal_year())
         if client_id:
             result = self.monthly_sales_dues_overdues_client_wise(
                 fiscal_year, request.user.id, client_id
