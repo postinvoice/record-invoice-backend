@@ -932,32 +932,44 @@ class GrowthMetricsAPIView(APIView):
         previous_start = current_start - timedelta(days=period_days)
         previous_end = current_start - timedelta(days=1)
 
-        # Sales (Invoice)
-        sales_curr = float(Invoice.objects.filter(
-            user=request.user, date__date__gte=current_start, date__date__lte=current_end
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+        from django.db.models import Q
+        client_id = request.query_params.get("client")
 
-        sales_prev = float(Invoice.objects.filter(
-            user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+        # Sales (Invoice)
+        sales_filter_curr = Q(user=request.user, date__date__gte=current_start, date__date__lte=current_end)
+        sales_filter_prev = Q(user=request.user, date__date__gte=previous_start, date__date__lte=previous_end)
+        if client_id:
+            sales_filter_curr &= Q(client_id=client_id)
+            sales_filter_prev &= Q(client_id=client_id)
+
+        sales_curr = float(Invoice.objects.filter(sales_filter_curr).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+        sales_prev = float(Invoice.objects.filter(sales_filter_prev).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         # Purchase (PurchaseOrder)
-        purchase_curr = float(PurchaseOrder.objects.filter(
-            user=request.user, date__date__gte=current_start, date__date__lte=current_end
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+        if client_id:
+            purchase_curr = 0.0
+            purchase_prev = 0.0
+        else:
+            purchase_curr = float(PurchaseOrder.objects.filter(
+                user=request.user, date__date__gte=current_start, date__date__lte=current_end
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
-        purchase_prev = float(PurchaseOrder.objects.filter(
-            user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+            purchase_prev = float(PurchaseOrder.objects.filter(
+                user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         # Expense (Expense)
-        expense_curr = float(Expense.objects.filter(
-            user=request.user, date__date__gte=current_start, date__date__lte=current_end
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+        if client_id:
+            expense_curr = 0.0
+            expense_prev = 0.0
+        else:
+            expense_curr = float(Expense.objects.filter(
+                user=request.user, date__date__gte=current_start, date__date__lte=current_end
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
-        expense_prev = float(Expense.objects.filter(
-            user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
-        ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+            expense_prev = float(Expense.objects.filter(
+                user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
+            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         def calc_growth(curr_val, prev_val):
             if prev_val == 0:
@@ -1044,17 +1056,21 @@ class NetSummaryAPIView(APIView):
             Invoice.objects.filter(invoice_filter).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
-        purchase_total = float(
-            PurchaseOrder.objects.filter(
-                user=request.user, date__gte=start_datetime, date__lte=end_datetime
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
-        )
+        if client_id:
+            purchase_total = 0.0
+            expense_total = 0.0
+        else:
+            purchase_total = float(
+                PurchaseOrder.objects.filter(
+                    user=request.user, date__gte=start_datetime, date__lte=end_datetime
+                ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+            )
 
-        expense_total = float(
-            Expense.objects.filter(
-                user=request.user, date__gte=start_datetime, date__lte=end_datetime
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
-        )
+            expense_total = float(
+                Expense.objects.filter(
+                    user=request.user, date__gte=start_datetime, date__lte=end_datetime
+                ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+            )
 
         receipt_filter = Q(invoice__user=request.user, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
         if client_id:
@@ -1107,6 +1123,7 @@ class NetSummaryAPIView(APIView):
                 "purchase_total": round(purchase_total, 2),
                 "expense_total": round(expense_total, 2),
                 "net_earnings": round(net_earnings, 2),
+                "net_cashflow": round(net_earnings, 2),
                 "sales_percentage": sales_percentage,
                 "net_percentage": net_percentage,
                 "purchase_percentage": purchase_percentage,

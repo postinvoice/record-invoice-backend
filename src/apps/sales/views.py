@@ -161,6 +161,11 @@ class salesCount(ReadOnlyModelViewSet):
             return nepali_datetime.date(fy_year, 4, 1).to_datetime_date(), date.today()
 
         def get_expense_data(filter_kwargs):
+            if client:
+                return {
+                    "expenses": 0.0,
+                    "expenses_count": 0,
+                }
             filter_kwargs_copy = filter_kwargs.copy()
             filter_kwargs_copy.pop("client__id", None)
             if "fiscal_year" in filter_kwargs_copy:
