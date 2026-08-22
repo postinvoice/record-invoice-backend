@@ -263,9 +263,37 @@ from django.db import transaction
 
 
 class UserProfileViewSerializer(serializers.ModelSerializer):
+    portfolio_id = serializers.SerializerMethodField()
+    portfolio_name = serializers.SerializerMethodField()
+    prompt_pin_creation = serializers.SerializerMethodField()
+
     class Meta:
         model = User
-        fields = ["id", "username", "name", "email", "organization_name", "business_category", "address"]
+        fields = [
+            "id",
+            "username",
+            "name",
+            "email",
+            "organization_name",
+            "business_category",
+            "address",
+            "portfolio_id",
+            "portfolio_name",
+            "prompt_pin_creation"
+        ]
+
+    def get_portfolio_id(self, obj):
+        from apps.sales.port_id.models import get_active_portfolio
+        return get_active_portfolio(obj).id
+
+    def get_portfolio_name(self, obj):
+        from apps.sales.port_id.models import get_active_portfolio
+        return get_active_portfolio(obj).name
+
+    def get_prompt_pin_creation(self, obj):
+        from apps.sales.port_id.models import get_active_portfolio
+        active_port = get_active_portfolio(obj)
+        return not active_port.is_initial_default and not active_port.pin
 
 
 class UserChangePasswordViewSerializer(serializers.Serializer):
