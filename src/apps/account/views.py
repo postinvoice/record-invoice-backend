@@ -425,15 +425,13 @@ def reset_profile(request):
     if not user.check_password(password):
         raise ValidationError("Wrong Password")
     try:
+        from apps.sales.port_id.models import get_active_portfolio
         with transaction.atomic():
-            user.invoice.all().delete()
-            user.purchase_order.all().delete()
-            user.expense.all().delete()
-            user.sales_product.all().delete()
-            user.sales_client.all().delete()
-            user.purchase_product.all().delete()
-            user.purchase_supplier.all().delete()
-            user.credit_note.all().delete()
+            active_port = get_active_portfolio(user)
+            if active_port:
+                active_port.archive = True
+                active_port.is_default = False
+                active_port.save()
 
             return Response(
                 {"detail": "Profile reset successful."}, status=status.HTTP_200_OK
@@ -442,7 +440,7 @@ def reset_profile(request):
     except Exception as e:
         return Response(
             {
-                "detail": f"Profile reset successful.{e}",
+                "detail": f"Profile reset failed: {e}",
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
@@ -820,15 +818,13 @@ def reset_profile(request):
     if not user.check_password(password):
         raise ValidationError("Wrong Password")
     try:
+        from apps.sales.port_id.models import get_active_portfolio
         with transaction.atomic():
-            user.invoice.all().delete()
-            user.purchase_order.all().delete()
-            user.expense.all().delete()
-            user.sales_product.all().delete()
-            user.sales_client.all().delete()
-            user.purchase_product.all().delete()
-            user.purchase_supplier.all().delete()
-            user.credit_note.all().delete()
+            active_port = get_active_portfolio(user)
+            if active_port:
+                active_port.archive = True
+                active_port.is_default = False
+                active_port.save()
 
             return Response(
                 {"detail": "Profile reset successful."}, status=status.HTTP_200_OK
@@ -837,7 +833,7 @@ def reset_profile(request):
     except Exception as e:
         return Response(
             {
-                "detail": f"Profile reset successful.{e}",
+                "detail": f"Profile reset failed: {e}",
             },
             status=status.HTTP_400_BAD_REQUEST,
         )
