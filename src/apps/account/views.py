@@ -1066,11 +1066,12 @@ class NetSummaryAPIView(APIView):
             end_date = today_ad
 
         from django.utils import timezone
+        active_port = get_active_portfolio(request.user)
         start_datetime = timezone.make_aware(datetime.combine(start_date, time.min))
         end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))
         client_id = request.query_params.get("client")
         
-        invoice_filter = Q(user=request.user, date__gte=start_datetime, date__lte=end_datetime)
+        invoice_filter = Q(user=request.user, port=active_port, date__gte=start_datetime, date__lte=end_datetime)
         if client_id:
             invoice_filter &= Q(client_id=client_id)
 
@@ -1084,17 +1085,17 @@ class NetSummaryAPIView(APIView):
         else:
             purchase_total = float(
                 PurchaseOrder.objects.filter(
-                    user=request.user, date__gte=start_datetime, date__lte=end_datetime
+                    user=request.user, port=active_port, date__gte=start_datetime, date__lte=end_datetime
                 ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
             )
 
             expense_total = float(
                 Expense.objects.filter(
-                    user=request.user, date__gte=start_datetime, date__lte=end_datetime
+                    user=request.user, port=active_port, date__gte=start_datetime, date__lte=end_datetime
                 ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
             )
 
-        receipt_filter = Q(invoice__user=request.user, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
+        receipt_filter = Q(invoice__user=request.user, invoice__port=active_port, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
         if client_id:
             receipt_filter &= Q(invoice__client_id=client_id)
             
@@ -1118,7 +1119,7 @@ class NetSummaryAPIView(APIView):
 
         prev_sales_total = float(
             Invoice.objects.filter(
-                user=request.user, date__gte=prev_start_dt, date__lte=prev_end_dt
+                user=request.user, port=active_port, date__gte=prev_start_dt, date__lte=prev_end_dt
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
