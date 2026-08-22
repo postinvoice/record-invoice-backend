@@ -41,8 +41,9 @@ class ProductView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk=None):
+        active_port = get_active_portfolio(request.user)
         if pk is None:
-            products = Product.objects.filter(user=request.user)
+            products = Product.objects.filter(user=request.user, port=active_port)
             serializer = ProductSerialier(products, many=True)
             return Response(
                 serializer.data,
@@ -50,7 +51,7 @@ class ProductView(APIView):
             )
         else:
             try:
-                product = Product.objects.get(user=request.user, id=pk)
+                product = Product.objects.get(user=request.user, id=pk, port=active_port)
                 serializer = ProductSerialier(product)
                 return Response(
                     serializer.data,
@@ -82,10 +83,12 @@ class ProductView(APIView):
             color = p_data.get("color", "")
             try:
                 category_instance = Category.objects.get(id=category_id)
+                active_port = get_active_portfolio(request.user)
                 product, created = Product.objects.get_or_create(
                     user=request.user,
                     name=name,
                     category=category_instance,
+                    port=active_port,
                     defaults={"color": color},
                 )
                 if not created and color:
@@ -108,7 +111,8 @@ class ProductView(APIView):
             return Response({"error": "Product Id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            product = Product.objects.get(id=pk, user=request.user)
+            active_port = get_active_portfolio(request.user)
+            product = Product.objects.get(id=pk, user=request.user, port=active_port)
         except Product.DoesNotExist:
             return Response({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -142,7 +146,8 @@ class ProductView(APIView):
             return Response({"error": "Product Id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            product = Product.objects.get(id=pk, user=request.user)
+            active_port = get_active_portfolio(request.user)
+            product = Product.objects.get(id=pk, user=request.user, port=active_port)
             product.delete()
             return Response({"message": "Product deleted successfully"}, status=status.HTTP_200_OK)
         except Product.DoesNotExist:
@@ -365,7 +370,7 @@ class PurchaseView(APIView):
                         
                         product_serializer = PurchaseOrderProductSerializer(data=product_data)
                         product_serializer.is_valid(raise_exception=True)
-                        product_serializer.save(user=request.user)
+                        product_serializer.save(user=request.user, port=active_port)
 
                 payment_status_val = request.data.get("payment_status")
                 if payment_status_val:
@@ -445,19 +450,21 @@ class PurchaseView(APIView):
 
 class SupplierView(APIView):
     def get(self, request, pk=None):
+        active_port = get_active_portfolio(request.user)
         if pk:
             try:
-                supplier = Supplier.objects.get(pk=pk, user=request.user)
+                supplier = Supplier.objects.get(pk=pk, user=request.user, port=active_port)
                 serializer = SupplierSerializer(supplier)
                 return Response(serializer.data)
             except Supplier.DoesNotExist:
                 return Response({"error": "Supplier not found"}, status=status.HTTP_404_NOT_FOUND)
                 
-        queryset = Supplier.objects.filter(user=request.user)
+        queryset = Supplier.objects.filter(user=request.user, port=active_port)
         serializer = SupplierSerializer(queryset, many=True)
         return Response(serializer.data)
 
     def post(self, request):
+        active_port = get_active_portfolio(request.user)
         suppliers = request.data.get("products", [])
         if not isinstance(suppliers, list):
             suppliers = [request.data]
@@ -468,7 +475,7 @@ class SupplierView(APIView):
                 for suppier in suppliers:
                     serializer = SupplierSerializer(data=suppier)
                     serializer.is_valid(raise_exception=True)
-                    instance = serializer.save(user=request.user)
+                    instance = serializer.save(user=request.user, port=active_port)
                     saved_suppliers.append(serializer.data)
             return Response(saved_suppliers, status=status.HTTP_201_CREATED)
         except ValidationError as e:
@@ -481,7 +488,8 @@ class SupplierView(APIView):
             return Response({"error": "Supplier Id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            supplier = Supplier.objects.get(id=pk, user=request.user)
+            active_port = get_active_portfolio(request.user)
+            supplier = Supplier.objects.get(id=pk, user=request.user, port=active_port)
             serializer = SupplierSerializer(supplier, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
@@ -496,7 +504,8 @@ class SupplierView(APIView):
             return Response({"error": "Supplier Id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            supplier = Supplier.objects.get(id=pk, user=request.user)
+            active_port = get_active_portfolio(request.user)
+            supplier = Supplier.objects.get(id=pk, user=request.user, port=active_port)
             supplier.delete()
             return Response({"message": "Deleted successfully"}, status=status.HTTP_200_OK)
         except Supplier.DoesNotExist:
@@ -514,6 +523,7 @@ class CategoryView(APIView):
 
 class PurchaseOrderProductView(APIView):
     def get(self, request):
-        queryset = PurchaseOrderProduct.objects.filter(user=request.user)
+        active_port = get_active_portfolio(request.user)
+        queryset = PurchaseOrderProduct.objects.filter(user=request.user, port=active_port)
         serailizer = PurchaseOrderProductSerializer(queryset, many=True)
         return Response(serailizer.data, status=status.HTTP_200_ok)

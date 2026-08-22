@@ -8,6 +8,13 @@ class Party(models.Model):
         on_delete=models.DO_NOTHING,
         related_name="finance_party",
     )
+    port = models.ForeignKey(
+        "sales.UserPortfolio",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="finance_parties",
+    )
     name = models.CharField(max_length=255)
     is_customer = models.BooleanField(default=False)
     is_supplier = models.BooleanField(default=False)
@@ -21,7 +28,7 @@ class Party(models.Model):
         db_table = '"finance_data"."party"'
         constraints = [
             models.UniqueConstraint(
-                fields=["name", "email", "phone", "address"],
+                fields=["name", "email", "phone", "address", "port"],
                 name="unique_party",
             )
         ]
@@ -32,6 +39,13 @@ class Liability(models.Model):
         settings.AUTH_USER_MODEL,
         on_delete=models.DO_NOTHING,
         related_name="finance_liability",
+    )
+    port = models.ForeignKey(
+        "sales.UserPortfolio",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="finance_liabilities",
     )
     name = models.CharField(max_length=255)
     liability_type = models.CharField(

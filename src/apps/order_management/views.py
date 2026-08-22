@@ -32,7 +32,9 @@ class OrderListCreateView(APIView):
 
     def get(self, request):
         try:
-            queryset = Order.objects.filter(user=request.user).select_related(
+            from apps.sales.port_id.models import get_active_portfolio
+            active_port = get_active_portfolio(request.user)
+            queryset = Order.objects.filter(user=request.user, port=active_port).select_related(
                 "client"
             ).prefetch_related("items__product")
 
@@ -122,9 +124,11 @@ class OrderDetailView(APIView):
 
     def _get_order(self, pk, user):
         try:
+            from apps.sales.port_id.models import get_active_portfolio
+            active_port = get_active_portfolio(user)
             return Order.objects.select_related("client").prefetch_related(
                 "items__product"
-            ).get(pk=pk, user=user)
+            ).get(pk=pk, user=user, port=active_port)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={pk} not found.")
 
@@ -182,7 +186,9 @@ class OrderStatusUpdateView(APIView):
 
     def patch(self, request, pk):
         try:
-            order = Order.objects.get(pk=pk, user=request.user)
+            from apps.sales.port_id.models import get_active_portfolio
+            active_port = get_active_portfolio(request.user)
+            order = Order.objects.get(pk=pk, user=request.user, port=active_port)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={pk} not found.")
 

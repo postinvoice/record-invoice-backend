@@ -313,6 +313,8 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             order = Order(**validated_data)
             if request:
                 order.user = request.user
+                from apps.sales.port_id.models import get_active_portfolio
+                order.port = get_active_portfolio(request.user)
             order.save()
 
             self._create_items(order, items_data)

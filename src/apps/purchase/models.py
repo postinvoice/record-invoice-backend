@@ -39,6 +39,13 @@ class Product(models.Model):
         blank=True,
         related_name="purchase_product",
     )
+    port = models.ForeignKey(
+        "sales.UserPortfolio",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="purchase_products",
+    )
     name = models.CharField(max_length=200, null=True, blank=True)
     category = models.ForeignKey(
         Category, on_delete=models.DO_NOTHING, null=True, blank=True
@@ -53,7 +60,7 @@ class Product(models.Model):
         verbose_name = "Purchase Products"
         constraints = [
             models.UniqueConstraint(
-                fields=["name", "user", "category", "color"], name="unique_purchase_product_per_user"
+                fields=["name", "user", "port", "category", "color"], name="unique_purchase_product_per_user"
             )
         ]
 
@@ -65,6 +72,13 @@ class Supplier(models.Model):
         null=True,
         blank=True,
         related_name="purchase_supplier",
+    )
+    port = models.ForeignKey(
+        "sales.UserPortfolio",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="purchase_suppliers",
     )
 
     PROVINCES = [

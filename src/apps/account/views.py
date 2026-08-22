@@ -434,7 +434,11 @@ def reset_profile(request):
                 active_port.save()
 
             return Response(
-                {"detail": "Profile reset successful."}, status=status.HTTP_200_OK
+                {
+                    "detail": "Profile reset successful.",
+                    "portfolio_archived": True,
+                },
+                status=status.HTTP_200_OK
             )
 
     except Exception as e:
@@ -827,7 +831,11 @@ def reset_profile(request):
                 active_port.save()
 
             return Response(
-                {"detail": "Profile reset successful."}, status=status.HTTP_200_OK
+                {
+                    "detail": "Profile reset successful.",
+                    "portfolio_archived": True,
+                },
+                status=status.HTTP_200_OK
             )
 
     except Exception as e:
@@ -851,14 +859,18 @@ class DraftView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
+        from apps.sales.port_id.models import get_active_portfolio
+        active_port = get_active_portfolio(request.user)
         form_type = request.query_params.get('form_type')
-        qs = Draft.objects.filter(user=request.user)
+        qs = Draft.objects.filter(user=request.user, port=active_port)
         if form_type:
             qs = qs.filter(form_type=form_type)
         serializer = DraftSerializer(qs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request):
+        from apps.sales.port_id.models import get_active_portfolio
+        active_port = get_active_portfolio(request.user)
         form_type = request.data.get('form_type')
         form_data = request.data.get('form_data')
 
@@ -875,19 +887,22 @@ class DraftView(APIView):
 
         draft, _ = Draft.objects.update_or_create(
             user=request.user,
+            port=active_port,
             form_type=form_type,
             defaults={'form_data': form_data},
         )
         return Response(DraftSerializer(draft).data, status=status.HTTP_200_OK)
 
     def delete(self, request):
+        from apps.sales.port_id.models import get_active_portfolio
+        active_port = get_active_portfolio(request.user)
         form_type = request.query_params.get('form_type')
         if not form_type:
             return Response(
                 {'detail': 'form_type query param is required.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        Draft.objects.filter(user=request.user, form_type=form_type).delete()
+        Draft.objects.filter(user=request.user, port=active_port, form_type=form_type).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -938,11 +953,13 @@ class GrowthMetricsAPIView(APIView):
         previous_end = current_start - timedelta(days=1)
 
         from django.db.models import Q
+        from apps.sales.port_id.models import get_active_portfolio
+        active_port = get_active_portfolio(request.user)
         client_id = request.query_params.get("client")
 
         # Sales (Invoice)
-        sales_filter_curr = Q(user=request.user, date__date__gte=current_start, date__date__lte=current_end)
-        sales_filter_prev = Q(user=request.user, date__date__gte=previous_start, date__date__lte=previous_end)
+        sales_filter_curr = Q(user=request.user, port=active_port, date__date__gte=current_start, date__date__lte=current_end)
+        sales_filter_prev = Q(user=request.user, port=active_port, date__date__gte=previous_start, date__date__lte=previous_end)
         if client_id:
             sales_filter_curr &= Q(client_id=client_id)
             sales_filter_prev &= Q(client_id=client_id)
@@ -956,11 +973,11 @@ class GrowthMetricsAPIView(APIView):
             purchase_prev = 0.0
         else:
             purchase_curr = float(PurchaseOrder.objects.filter(
-                user=request.user, date__date__gte=current_start, date__date__lte=current_end
+                user=request.user, port=active_port, date__date__gte=current_start, date__date__lte=current_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
             purchase_prev = float(PurchaseOrder.objects.filter(
-                user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
+                user=request.user, port=active_port, date__date__gte=previous_start, date__date__lte=previous_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         # Expense (Expense)
@@ -969,11 +986,11 @@ class GrowthMetricsAPIView(APIView):
             expense_prev = 0.0
         else:
             expense_curr = float(Expense.objects.filter(
-                user=request.user, date__date__gte=current_start, date__date__lte=current_end
+                user=request.user, port=active_port, date__date__gte=current_start, date__date__lte=current_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
             expense_prev = float(Expense.objects.filter(
-                user=request.user, date__date__gte=previous_start, date__date__lte=previous_end
+                user=request.user, port=active_port, date__date__gte=previous_start, date__date__lte=previous_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         def calc_growth(curr_val, prev_val):

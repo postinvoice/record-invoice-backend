@@ -202,6 +202,13 @@ class Draft(models.Model):
         on_delete=models.CASCADE,
         related_name='drafts',
     )
+    port = models.ForeignKey(
+        "sales.UserPortfolio",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="account_drafts",
+    )
     form_type = models.CharField(max_length=20, choices=FORM_TYPE_CHOICES)
     form_data = models.JSONField()
     updated_at = models.DateTimeField(auto_now=True)
@@ -209,7 +216,7 @@ class Draft(models.Model):
 
     class Meta:
         db_table = '"account_data"."draft"'
-        unique_together = [('user', 'form_type')]
+        unique_together = [('user', 'port', 'form_type')]
 
     def __str__(self):
         return f"Draft({self.form_type}) - {self.user}"

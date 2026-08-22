@@ -72,8 +72,10 @@ class salesCount(ReadOnlyModelViewSet):
         from_date = request.query_params.get("from_date", None)
         to_date = request.query_params.get("to_date", None)
 
+        active_port = get_active_portfolio(request.user)
+
         def get_sales_data(filter_kwargs):
-            qs = Invoice.objects.filter(Q(**filter_kwargs) & Q(user=request.user))
+            qs = Invoice.objects.filter(Q(**filter_kwargs) & Q(user=request.user, port=active_port))
 
             return {
                 "sales": qs.aggregate(Sum("total_amount"))["total_amount__sum"],
@@ -87,7 +89,7 @@ class salesCount(ReadOnlyModelViewSet):
                 filter_kwargs_copy["invoice__client_id"] = client
 
             qs = Payment.objects.filter(
-                Q(**filter_kwargs_copy) & Q(invoice__user=request.user)
+                Q(**filter_kwargs_copy) & Q(invoice__user=request.user, invoice__port=active_port)
             )
 
             return {
@@ -109,7 +111,7 @@ class salesCount(ReadOnlyModelViewSet):
 
         def get_sales_dues_data(filter_kwargs):
             qs = Invoice.objects.filter(
-                Q(**filter_kwargs) & Q(invoice_status="DUE") & Q(user=request.user)
+                Q(**filter_kwargs) & Q(invoice_status="DUE") & Q(user=request.user, port=active_port)
             )
             return {
                 "dues": qs.aggregate(Sum("due_amount"))["due_amount__sum"],
@@ -118,7 +120,7 @@ class salesCount(ReadOnlyModelViewSet):
 
         def get_sales_over_dues_data(filter_kwargs):
             qs = Invoice.objects.filter(
-                Q(**filter_kwargs) & Q(invoice_status="OVERDUE") & Q(user=request.user)
+                Q(**filter_kwargs) & Q(invoice_status="OVERDUE") & Q(user=request.user, port=active_port)
             )
             return {
                 "over_dues": qs.aggregate(Sum("due_amount"))["due_amount__sum"],
@@ -175,7 +177,7 @@ class salesCount(ReadOnlyModelViewSet):
                     fy_start, fy_end = get_nepali_fiscal_year_bounds()
                     filter_kwargs_copy["date__date__gte"] = fy_start
                     filter_kwargs_copy["date__date__lte"] = fy_end
-            qs = Expense.objects.filter(Q(**filter_kwargs_copy) & Q(user=request.user))
+            qs = Expense.objects.filter(Q(**filter_kwargs_copy) & Q(user=request.user, port=active_port))
             return {
                 "expenses": qs.aggregate(Sum("total_amount"))["total_amount__sum"],
                 "expenses_count": qs.count(),
@@ -616,7 +618,8 @@ class ClientView(APIView):
             if pk is None:
                 raise ValidationError("client_id must be provided to update")
 
-            client = Client.objects.get(id=pk, user=request.user)
+            active_port = get_active_portfolio(request.user)
+            client = Client.objects.get(id=pk, user=request.user, port=active_port)
             serializer = ClientSerializer(client, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save(user=request.user)
@@ -644,7 +647,8 @@ class ClientView(APIView):
             )
 
     def delete(self, request, pk=None):
-        client = Client.objects.get(id=pk, user=request.user)
+        active_port = get_active_portfolio(request.user)
+        client = Client.objects.get(id=pk, user=request.user, port=active_port)
         try:
             client.delete()
         except IntegrityError:
@@ -739,7 +743,8 @@ class ProductView(APIView):
         if pk is None:
             raise ValidationError("Id is required")
 
-        product = Product.objects.get(id=pk)
+        active_port = get_active_portfolio(request.user)
+        product = Product.objects.get(id=pk, user=request.user, port=active_port)
         serializer = ProductSerializer(product, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save(user=request.user)
@@ -753,7 +758,8 @@ class ProductView(APIView):
         if pk is None:
             raise ValidationError("Product Id is required")
 
-        product = Product.objects.get(id=pk, user=request.user)
+        active_port = get_active_portfolio(request.user)
+        product = Product.objects.get(id=pk, user=request.user, port=active_port)
         product.delete()
         return Response(
             "Deleted",
@@ -1200,13 +1206,14 @@ class InvoiceAPIView(APIView):
                     today_str = request_data.get("date")
                     now = datetime.now().time().strftime("%H:%M:%S")
                     request_data["date"] = f"{today_str}T{now}"
-                invoice = Invoice.objects.get(id=pk)
+                active_port = get_active_portfolio(request.user)
+                invoice = Invoice.objects.get(id=pk, user=request.user, port=active_port)
                 serializer = InvoiceSerializer(invoice, data=request_data, partial=True)
                 try:
                     serializer.is_valid(raise_exception=True)
                 except IntegrityError as e:
                     raise IntegrityError(e)
-                invoice = serializer.save(user=request.user)
+                invoice = serializer.save(user=request.user, port=active_port)
 
                 for product_data in request.data["products"]:
                     product_id = product_data.get("product_id", None)
@@ -1227,7 +1234,7 @@ class InvoiceAPIView(APIView):
                     else:
                         product_serializer = InvoiceProductSerializer(data=product_data)
                     product_serializer.is_valid(raise_exception=True)
-                    product_serializer.save(user=request.user)
+                    product_serializer.save(user=request.user, port=active_port)
 
                 for inv_payent in request.data["payment"]:
                     payment_id = inv_payent.get("id", None)
@@ -1414,7 +1421,8 @@ class InvoiceAPIView(APIView):
             )
 
         try:
-            invoice = Invoice.objects.get(id=pk, user=request.user)
+            active_port = get_active_portfolio(request.user)
+            invoice = Invoice.objects.get(id=pk, user=request.user, port=active_port)
             invoice.delete()
             return Response("Deleted", status=status.HTTP_200_OK)
         
@@ -1693,9 +1701,10 @@ class SalesPurchaseChartViewSet(ReadOnlyModelViewSet):
         trunc = TruncDate if period == "daily" else TruncMonth
         client = request.query_params.get("client")
 
-        invoice_filters = {"user": request.user}
-        purchase_filters = {"user": request.user}
-        expense_filters = {"user": request.user}
+        active_port = get_active_portfolio(request.user)
+        invoice_filters = {"user": request.user, "port": active_port}
+        purchase_filters = {"user": request.user, "port": active_port}
+        expense_filters = {"user": request.user, "port": active_port}
 
         if client:
             invoice_filters["client"] = client
@@ -1884,9 +1893,10 @@ class LedgerViewSet(ReadOnlyModelViewSet):
 class SalesProductView(APIView):
     def get(self, request):
         client = request.query_params.get("client", None)
-        filter_kwargs = {"user": request.user}
+        active_port = get_active_portfolio(request.user)
+        filter_kwargs = {"user": request.user, "invoice__port": active_port}
         if client:
-            filter_kwargs = {"user": request.user, "invoice__client__id": client}
+            filter_kwargs = {"user": request.user, "invoice__client__id": client, "invoice__port": active_port}
         queryset = InvoiceProduct.objects.filter(**filter_kwargs)
 
         # values(product__name).anno... In response, product__name aaucha
@@ -2040,23 +2050,39 @@ class CreditNoteAPIView(APIView):
 
 class YtoClaimAPIView(APIView):
     def get(self, request):
-        credit_notes = YtoClaim.objects.filter(user=request.user)
+        active_port = get_active_portfolio(request.user)
+        credit_notes = YtoClaim.objects.filter(user=request.user, invoice__port=active_port)
         serializer = YTOSerializer(credit_notes, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class ClientSupprtAPIView(APIView):
     def get(self, request):
-        credit_notes = Support.objects.filter(user=request.user)
+        active_port = get_active_portfolio(request.user)
+        credit_notes = Support.objects.filter(user=request.user, invoice__port=active_port)
         serializer = SupportSerializer(credit_notes, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-def get_top_clients(user_id, fiscal_year=None):
+def get_top_clients(user_id, port_id, fiscal_year=None):
     if not fiscal_year:
         fiscal_year = get_nepal_fiscal_year()
+    query = """
+        SELECT
+            inv.fiscal_year,
+            c.id AS client_id,
+            c.client_name,
+            SUM(inv.total_amount) AS total_sales
+        FROM sales_data.client c
+        JOIN sales_data.invoice inv ON c.id = inv.client_id
+        WHERE c.user_id = %s
+          AND inv.port_id = %s
+          AND inv.fiscal_year = %s
+        GROUP BY c.id, c.client_name, inv.fiscal_year
+        ORDER BY total_sales DESC;
+    """
     with connection.cursor() as cursor:
-        cursor.execute("SELECT * FROM sales_data.top_clients(%s, %s)", [user_id, fiscal_year])
+        cursor.execute(query, [user_id, port_id, fiscal_year])
         columns = [col[0] for col in cursor.description]
         result = [dict(zip(columns, row)) for row in cursor.fetchall()]
     return result
@@ -2065,7 +2091,8 @@ def get_top_clients(user_id, fiscal_year=None):
 class TopClientsApiView(APIView):
     def get(self, request):
         fiscal_year = request.query_params.get("fiscal_year")
-        clients = get_top_clients(request.user.id, fiscal_year)
+        active_port = get_active_portfolio(request.user)
+        clients = get_top_clients(request.user.id, active_port.id, fiscal_year)
         return Response(clients, status=status.HTTP_200_OK)
 
 
@@ -2078,35 +2105,110 @@ class MonthlySalesDuesOverDues(APIView):
         else:
             return f"{year}/{str(year + 1)[-2:]}"
 
-    def monthly_sales_dues_overdues(self, fiscal_year, user_id):
+    def monthly_sales_dues_overdues(self, fiscal_year, user_id, port_id):
+        query = """
+            SELECT
+                i.fiscal_year::text,
+                i.user_id::int,
+                CASE EXTRACT(MONTH FROM i.date)
+                    WHEN 4 THEN 'Baishakh'
+                    WHEN 5 THEN 'Jestha'
+                    WHEN 6 THEN 'Ashadh'
+                    WHEN 7 THEN 'Shrawan'
+                    WHEN 8 THEN 'Bhadra'
+                    WHEN 9 THEN 'Ashwin'
+                    WHEN 10 THEN 'Kartik'
+                    WHEN 11 THEN 'Mangsir'
+                    WHEN 12 THEN 'Poush'
+                    WHEN 1 THEN 'Magh'
+                    WHEN 2 THEN 'Falgun'
+                    WHEN 3 THEN 'Chaitra'
+                END AS nepali_month,
+                COALESCE(SUM(i.due_amount), 0)::numeric AS total_dues,
+                COALESCE(SUM(
+                    CASE 
+                        WHEN i.invoice_status = 'OVERDUE' THEN i.due_amount
+                        ELSE 0
+                    END
+                ), 0)::numeric AS total_overdues,
+                COALESCE(SUM(i.total_amount), 0)::numeric AS total_sales,
+                COALESCE(SUM(p.total_paid), 0)::numeric AS paid_amount
+            FROM sales_data.invoice i
+            LEFT JOIN (
+                SELECT invoice_id, SUM(amount_paid) AS total_paid
+                FROM sales_data.payment
+                GROUP BY invoice_id
+            ) p ON p.invoice_id = i.id
+            WHERE i.fiscal_year = %s
+              AND i.user_id = %s
+              AND i.port_id = %s
+            GROUP BY 
+                i.fiscal_year,
+                i.user_id,
+                nepali_month
+            ORDER BY 
+                MIN(EXTRACT(MONTH FROM i.date));
+        """
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT * FROM sales_data.monthly_sales_dues_overdues(%s::text, %s::int)",
-                [fiscal_year, user_id],
-            )
+            cursor.execute(query, [fiscal_year, user_id, port_id])
             columns = []
             for col in cursor.description:
-                # col =  Column(name="paid_amount", type_code=1700)
-                # it looks like a tuple, but it’s not.
-                # It’s actually a named tuple (or a lightweight object) — depending on which database adapter or Django version you’re using.
                 columns.append(col[0])
-            # columns = [col[0] for col in cursor.description]
             result = [dict(zip(columns, row)) for row in cursor.fetchall()]
         return result
 
-    def monthly_sales_dues_overdues_client_wise(self, fiscal_year, user_id, client_id):
+    def monthly_sales_dues_overdues_client_wise(self, fiscal_year, user_id, client_id, port_id):
+        query = """
+            SELECT
+                i.fiscal_year::text,
+                i.user_id::int,
+                CASE EXTRACT(MONTH FROM i.date)
+                    WHEN 4 THEN 'Baishakh'
+                    WHEN 5 THEN 'Jestha'
+                    WHEN 6 THEN 'Ashadh'
+                    WHEN 7 THEN 'Shrawan'
+                    WHEN 8 THEN 'Bhadra'
+                    WHEN 9 THEN 'Ashwin'
+                    WHEN 10 THEN 'Kartik'
+                    WHEN 11 THEN 'Mangsir'
+                    WHEN 12 THEN 'Poush'
+                    WHEN 1 THEN 'Magh'
+                    WHEN 2 THEN 'Falgun'
+                    WHEN 3 THEN 'Chaitra'
+                END AS nepali_month,
+                COALESCE(SUM(i.due_amount), 0)::numeric AS total_dues,
+                COALESCE(SUM(
+                    CASE 
+                        WHEN i.invoice_status = 'OVERDUE' THEN i.due_amount
+                        ELSE 0
+                    END
+                ), 0)::numeric AS total_overdues,
+                COALESCE(SUM(i.total_amount), 0)::numeric AS total_sales,
+                COALESCE(SUM(p.total_paid), 0)::numeric AS paid_amount,
+                i.client_id::int
+            FROM sales_data.invoice i
+            LEFT JOIN (
+                SELECT invoice_id, SUM(amount_paid) AS total_paid
+                FROM sales_data.payment
+                GROUP BY invoice_id
+            ) p ON p.invoice_id = i.id
+            WHERE i.fiscal_year = %s
+              AND i.user_id = %s
+              AND i.client_id = %s
+              AND i.port_id = %s
+            GROUP BY 
+                i.fiscal_year,
+                i.user_id,
+                nepali_month,
+                i.client_id
+            ORDER BY 
+                MIN(EXTRACT(MONTH FROM i.date));
+        """
         with connection.cursor() as cursor:
-            cursor.execute(
-                "SELECT * FROM sales_data.monthly_sales_dues_overdues_client_wise(%s::text, %s::int, %s::int)",
-                [fiscal_year, user_id, client_id],
-            )
+            cursor.execute(query, [fiscal_year, user_id, client_id, port_id])
             columns = []
             for col in cursor.description:
-                # col =  Column(name="paid_amount", type_code=1700)
-                # it looks like a tuple, but it’s not.
-                # It’s actually a named tuple (or a lightweight object) — depending on which database adapter or Django version you’re using.
                 columns.append(col[0])
-            # columns = [col[0] for col in cursor.description]
             result = [dict(zip(columns, row)) for row in cursor.fetchall()]
         return result
 
@@ -2114,6 +2216,7 @@ class MonthlySalesDuesOverDues(APIView):
         from_date = request.query_params.get("from_date")
         to_date = request.query_params.get("to_date")
         client_id = request.query_params.get("client", None)
+        active_port = get_active_portfolio(request.user)
 
         if from_date and to_date:
             from_date_cleaned = from_date.replace("/", "-")
@@ -2150,10 +2253,11 @@ class MonthlySalesDuesOverDues(APIView):
                     GROUP BY invoice_id
                 ) p ON p.invoice_id = i.id
                 WHERE i.user_id = %s
+                  AND i.port_id = %s
                   AND i.date >= %s
                   AND i.date <= %s
             """
-            params = [request.user.id, start_datetime, end_datetime]
+            params = [request.user.id, active_port.id, start_datetime, end_datetime]
             if client_id:
                 query += " AND i.client_id = %s"
                 params.append(client_id)
@@ -2169,22 +2273,54 @@ class MonthlySalesDuesOverDues(APIView):
         fiscal_year = request.query_params.get("fiscal_year", self.get_fiscal_year())
         if client_id:
             result = self.monthly_sales_dues_overdues_client_wise(
-                fiscal_year, request.user.id, client_id
+                fiscal_year, request.user.id, client_id, active_port.id
             )
         else:
-            result = self.monthly_sales_dues_overdues(fiscal_year, request.user.id)
+            result = self.monthly_sales_dues_overdues(fiscal_year, request.user.id, active_port.id)
 
         print("HERE I AM ARE RESULT")
         return Response(result, status=status.HTTP_200_OK)
 
 
 class MonthlyProductSales(ReadOnlyModelViewSet):
-    def sales_product_monthly(self, user_id, client_id):
+    def sales_product_monthly(self, user_id, client_id, port_id):
+        query = """
+            SELECT
+              CASE
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '01' THEN 'Baisakh'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '02' THEN 'Jestha'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '03' THEN 'Ashar'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '04' THEN 'Shrawan'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '05' THEN 'Bhadra'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '06' THEN 'Asoj'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '07' THEN 'Kartik'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '08' THEN 'Mangsir'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '09' THEN 'Poush'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '10' THEN 'Magh'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '11' THEN 'Falgun'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '12' THEN 'Chaitra'
+              END AS month,
+              sp.name AS product_name,
+              SUM(ip.quantity) AS total_quantity
+            FROM sales_data.invoice_product AS ip
+            JOIN sales_data.invoice AS i ON i.id = ip.invoice_id
+            JOIN sales_data.product AS sp ON ip.product_id = sp.id
+            WHERE i.user_id = %s
+              AND i.port_id = %s
+              AND (%s IS NULL OR i.client_id = %s)
+            GROUP BY
+              i.user_id,
+              SPLIT_PART(i.bs_date, '-', 2),
+              ip.product_id,
+              sp.name,
+              i.client_id
+            ORDER BY
+              CAST(SPLIT_PART(i.bs_date, '-', 2) AS INTEGER),
+              sp.name;
+        """
         with connection.cursor() as cursor:
-            cursor.execute(
-                "select  * from sales_data.monthly_product_sales(%s::int,%s::int)",
-                [user_id, client_id],
-            )
+            client_val = None if not client_id else int(client_id)
+            cursor.execute(query, [user_id, port_id, client_val, client_val])
             columns = [col[0] for col in cursor.description]
             result = [dict(zip(columns, row)) for row in cursor.fetchall()]
             return result
@@ -2193,7 +2329,8 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
         user_id = request.user.id
         client = request.query_params.get("client", None)
         try:
-            data = self.sales_product_monthly(user_id, client)
+            active_port = get_active_portfolio(request.user)
+            data = self.sales_product_monthly(user_id, client, active_port.id)
             return Response(data)
         except Exception as e:
             raise APIException(f"Failed to fetch monthly product sales: {str(e)}")

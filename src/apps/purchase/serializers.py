@@ -15,6 +15,7 @@ class ProductSerialier(serializers.ModelSerializer):
     class Meta:
         model = Product
         fields = "__all__"
+        read_only_fields = ["user", "port"]
 
 
 class CategoriesSerializer(serializers.ModelSerializer):
@@ -43,6 +44,7 @@ class SupplierSerializer(serializers.ModelSerializer):
         model = Supplier
         db_table = "supplier"
         fields = "__all__"
+        read_only_fields = ["user", "port"]
 
 
 class PurchaseOrderSerializer(serializers.ModelSerializer):

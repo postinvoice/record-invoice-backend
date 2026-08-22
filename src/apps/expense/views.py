@@ -103,7 +103,11 @@ class ExpenseView(APIView):
     def patch(self, request, pk):
         if pk is None:
             raise ValidationError("Expense Id is required")
-        expense = Expense.objects.get(id=pk)
+        active_port = get_active_portfolio(request.user)
+        try:
+            expense = Expense.objects.get(id=pk, user=request.user, port=active_port)
+        except Expense.DoesNotExist:
+            return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         if "price" in request.data:
             request.data["total_amount"] = request.data["price"]
         elif "row_total" in request.data:
@@ -121,6 +125,10 @@ class ExpenseView(APIView):
         if pk is None:
             raise ValidationError("Expense Id is required")
 
-        expense = Expense.objects.get(id=pk)
+        active_port = get_active_portfolio(request.user)
+        try:
+            expense = Expense.objects.get(id=pk, user=request.user, port=active_port)
+        except Expense.DoesNotExist:
+            return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         expense.delete()
         return Response(status=status.HTTP_200_OK)

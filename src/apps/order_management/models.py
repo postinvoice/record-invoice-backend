@@ -83,6 +83,13 @@ class Order(models.Model):
         related_name="orders",
         help_text="Staff member who created this order.",
     )
+    port = models.ForeignKey(
+        "sales.UserPortfolio",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="order_management_orders",
+    )
 
     # ── Order Identity ──────────────────────────────────────────────────
     order_number = models.CharField(
