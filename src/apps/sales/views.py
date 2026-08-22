@@ -2430,9 +2430,6 @@ class PortfolioListCreateView(APIView):
     def get(self, request):
         from apps.account.models import UserPortfolio, get_active_portfolio
 
-        # Ensure default portfolio exists
-        get_active_portfolio(request.user)
-
         portfolios = UserPortfolio.objects.filter(user=request.user, archive=False)
         data = []
         for p in portfolios:

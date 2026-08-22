@@ -217,12 +217,7 @@ def get_active_portfolio(user):
             portfolio.is_default = True
             portfolio.save()
         else:
-            portfolio = UserPortfolio.objects.create(
-                user=user,
-                name="Default Portfolio",
-                is_default=True,
-                is_initial_default=True
-            )
+            portfolio = None
     return portfolio
 
 
