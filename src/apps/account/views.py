@@ -179,7 +179,7 @@ class UserLoginView(APIView):
                     expiry_time=expiry_time,
                 )
 
-            from apps.sales.port_id.models import get_active_portfolio
+            from apps.account.models import get_active_portfolio
             active_port = get_active_portfolio(user)
             prompt_pin_creation = False
             if not active_port.is_initial_default and not active_port.pin:
@@ -425,7 +425,7 @@ def reset_profile(request):
     if not user.check_password(password):
         raise ValidationError("Wrong Password")
     try:
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         with transaction.atomic():
             active_port = get_active_portfolio(user)
             if active_port:
@@ -822,7 +822,7 @@ def reset_profile(request):
     if not user.check_password(password):
         raise ValidationError("Wrong Password")
     try:
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         with transaction.atomic():
             active_port = get_active_portfolio(user)
             if active_port:
@@ -859,7 +859,7 @@ class DraftView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
         form_type = request.query_params.get('form_type')
         qs = Draft.objects.filter(user=request.user, port=active_port)
@@ -869,7 +869,7 @@ class DraftView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
         form_type = request.data.get('form_type')
         form_data = request.data.get('form_data')
@@ -894,7 +894,7 @@ class DraftView(APIView):
         return Response(DraftSerializer(draft).data, status=status.HTTP_200_OK)
 
     def delete(self, request):
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
         form_type = request.query_params.get('form_type')
         if not form_type:
@@ -953,7 +953,7 @@ class GrowthMetricsAPIView(APIView):
         previous_end = current_start - timedelta(days=1)
 
         from django.db.models import Q
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
         client_id = request.query_params.get("client")
 

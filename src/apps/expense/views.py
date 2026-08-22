@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from apps.expense.models import Expense, Category
-from apps.sales.port_id.models import get_active_portfolio
+from apps.account.models import get_active_portfolio
 from apps.expense.serializers import (
     ExpenseSerializer,
     CategorySerializer,

@@ -29,7 +29,7 @@ from apps.sales.emails.email_quotation import send_email as send_quotation_email
 from apps.expense.models import Expense
 
 # from apps.account.utils import get_session_encryption_key
-from apps.sales.port_id.models import get_active_portfolio, UserPortfolio
+from apps.account.models import get_active_portfolio, UserPortfolio
 from apps.sales.models import (
     Client,
     Product,
@@ -2340,7 +2340,7 @@ class PortfolioListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from apps.sales.port_id.models import UserPortfolio, get_active_portfolio
+        from apps.account.models import UserPortfolio, get_active_portfolio
         # Ensure default portfolio exists
         get_active_portfolio(request.user)
 
@@ -2373,7 +2373,7 @@ class PortfolioListCreateView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-        from apps.sales.port_id.models import UserPortfolio
+        from apps.account.models import UserPortfolio
         is_first = not UserPortfolio.objects.filter(user=request.user).exists()
         # Create new portfolio
         portfolio = UserPortfolio.objects.create(
@@ -2399,7 +2399,7 @@ class PortfolioSwitchView(APIView):
 
     def post(self, request, pk):
         try:
-            from apps.sales.port_id.models import UserPortfolio
+            from apps.account.models import UserPortfolio
             portfolio = UserPortfolio.objects.get(id=pk, user=request.user, archive=False)
         except UserPortfolio.DoesNotExist:
             return Response(
@@ -2447,7 +2447,7 @@ class PortfolioArchiveView(APIView):
 
     def post(self, request, pk):
         try:
-            from apps.sales.port_id.models import UserPortfolio
+            from apps.account.models import UserPortfolio
             portfolio = UserPortfolio.objects.get(id=pk, user=request.user, archive=False)
         except UserPortfolio.DoesNotExist:
             return Response(
@@ -2487,7 +2487,7 @@ class PortfolioSetPinView(APIView):
 
     def post(self, request, pk):
         try:
-            from apps.sales.port_id.models import UserPortfolio
+            from apps.account.models import UserPortfolio
             portfolio = UserPortfolio.objects.get(id=pk, user=request.user, archive=False)
         except UserPortfolio.DoesNotExist:
             return Response(

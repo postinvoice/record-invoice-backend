@@ -2,7 +2,7 @@ from django.db import models
 from django.utils.translation import gettext as _
 from django.template.defaultfilters import slugify
 
-from apps.sales.port_id.models import UserPortfolio
+from apps.account.models import UserPortfolio
 from django.conf import settings
 
 from django.utils.text import slugify

@@ -9,7 +9,7 @@ class Party(models.Model):
         related_name="finance_party",
     )
     port = models.ForeignKey(
-        "sales.UserPortfolio",
+        "account.UserPortfolio",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -41,7 +41,7 @@ class Liability(models.Model):
         related_name="finance_liability",
     )
     port = models.ForeignKey(
-        "sales.UserPortfolio",
+        "account.UserPortfolio",
         on_delete=models.CASCADE,
         null=True,
         blank=True,

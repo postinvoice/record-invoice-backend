@@ -1,5 +1,5 @@
 from django.shortcuts import render
-from apps.sales.port_id.models import get_active_portfolio
+from apps.account.models import get_active_portfolio
 from apps.purchase.serializers import *
 from apps.purchase.models import *
 from rest_framework.views import APIView

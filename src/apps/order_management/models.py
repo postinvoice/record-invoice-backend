@@ -84,7 +84,7 @@ class Order(models.Model):
         help_text="Staff member who created this order.",
     )
     port = models.ForeignKey(
-        "sales.UserPortfolio",
+        "account.UserPortfolio",
         on_delete=models.CASCADE,
         null=True,
         blank=True,

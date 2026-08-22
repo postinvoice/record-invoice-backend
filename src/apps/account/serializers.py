@@ -285,24 +285,24 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         ]
 
     def get_portfolio_id(self, obj):
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         port = get_active_portfolio(obj)
         return port.id if port else None
 
     def get_portfolio_name(self, obj):
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         port = get_active_portfolio(obj)
         return port.name if port else None
 
     def get_prompt_pin_creation(self, obj):
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(obj)
         if not active_port:
             return False
         return not active_port.is_initial_default and not active_port.pin
 
     def get_port_set(self, obj):
-        from apps.sales.port_id.models import UserPortfolio
+        from apps.account.models import UserPortfolio
         return UserPortfolio.objects.filter(user=obj, archive=False).exists()
 
 

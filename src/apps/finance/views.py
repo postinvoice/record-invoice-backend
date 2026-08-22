@@ -22,7 +22,7 @@ class PartyView(APIView):
         if request.data["type"] == "bank":
             request.data["is_bank"] = False
 
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
 
         serializer = PartySerializer(data=request.data)
@@ -38,14 +38,14 @@ class PartyView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def get(self, request):
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
         queryset = Party.objects.filter(user=request.user, port=active_port)
         serializer = PartySerializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def patch(self, request, id):
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
         try:
             party = Party.objects.get(id=id, user=request.user, port=active_port)
@@ -58,7 +58,7 @@ class PartyView(APIView):
     def delete(self, request, id):
         if id is None:
             raise ValidationError("Id is required")
-        from apps.sales.port_id.models import get_active_portfolio
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
         try:
             party = Party.objects.get(id=id, user=request.user, port=active_port)

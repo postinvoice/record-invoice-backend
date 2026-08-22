@@ -32,7 +32,7 @@ class OrderListCreateView(APIView):
 
     def get(self, request):
         try:
-            from apps.sales.port_id.models import get_active_portfolio
+            from apps.account.models import get_active_portfolio
             active_port = get_active_portfolio(request.user)
             queryset = Order.objects.filter(user=request.user, port=active_port).select_related(
                 "client"
@@ -124,7 +124,7 @@ class OrderDetailView(APIView):
 
     def _get_order(self, pk, user):
         try:
-            from apps.sales.port_id.models import get_active_portfolio
+            from apps.account.models import get_active_portfolio
             active_port = get_active_portfolio(user)
             return Order.objects.select_related("client").prefetch_related(
                 "items__product"
@@ -186,7 +186,7 @@ class OrderStatusUpdateView(APIView):
 
     def patch(self, request, pk):
         try:
-            from apps.sales.port_id.models import get_active_portfolio
+            from apps.account.models import get_active_portfolio
             active_port = get_active_portfolio(request.user)
             order = Order.objects.get(pk=pk, user=request.user, port=active_port)
         except Order.DoesNotExist:

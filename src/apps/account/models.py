@@ -189,6 +189,30 @@ class BlacklistedToken(models.Model):
         db_table = '"account_data"."blacklisted_token"'
 
 
+class UserPortfolio(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="portfolios",
+    )
+    name = models.CharField(max_length=255, default="Default Portfolio")
+    email = models.EmailField(null=True, blank=True)
+    pin = models.CharField(max_length=4, null=True, blank=True)
+    is_default = models.BooleanField(default=False)
+    is_initial_default = models.BooleanField(default=False)
+    archive = models.BooleanField(default=False)
+
+    class Meta:
+        db_table = '"account_data"."user_protfolio"'
+
+    def __str__(self):
+        return f"{self.name} ({self.user.username})"
+
+
+def get_active_portfolio(user):
+    return UserPortfolio.objects.filter(user=user, is_default=True, archive=False).first()
+
+
 class Draft(models.Model):
     FORM_TYPE_CHOICES = [
         ('invoice', 'Invoice'),
@@ -203,7 +227,7 @@ class Draft(models.Model):
         related_name='drafts',
     )
     port = models.ForeignKey(
-        "sales.UserPortfolio",
+        "UserPortfolio",
         on_delete=models.CASCADE,
         null=True,
         blank=True,

@@ -8,7 +8,7 @@ from django.db import models
 from django.conf import settings
 from datetime import date, timedelta
 from django.db.models import Sum
-from apps.sales.port_id.models import UserPortfolio
+from apps.account.models import UserPortfolio
 
 
 def get_fiscal_year():
@@ -40,7 +40,7 @@ class Product(models.Model):
         related_name="purchase_product",
     )
     port = models.ForeignKey(
-        "sales.UserPortfolio",
+        "account.UserPortfolio",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -74,7 +74,7 @@ class Supplier(models.Model):
         related_name="purchase_supplier",
     )
     port = models.ForeignKey(
-        "sales.UserPortfolio",
+        "account.UserPortfolio",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
