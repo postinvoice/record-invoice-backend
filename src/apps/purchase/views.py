@@ -1,4 +1,5 @@
 from django.shortcuts import render
+from apps.sales.port_id.models import get_active_portfolio
 from apps.purchase.serializers import *
 from apps.purchase.models import *
 from rest_framework.views import APIView
@@ -156,8 +157,9 @@ class ProductView(APIView):
 class PurchaseView(APIView):
 
     def get(self, request, pk=None):
+        active_port = get_active_portfolio(request.user)
         if pk is None:
-            queryset = PurchaseOrder.objects.filter(user=request.user)
+            queryset = PurchaseOrder.objects.filter(user=request.user, port=active_port)
             from_date_str = request.query_params.get("from_date")
             to_date_str = request.query_params.get("to_date")
             
@@ -184,7 +186,7 @@ class PurchaseView(APIView):
             )
         else:
             try:
-                purchase = PurchaseOrder.objects.get(user=request.user, id=pk)
+                purchase = PurchaseOrder.objects.get(user=request.user, id=pk, port=active_port)
                 serializer = PurchaseOrderForPOResponseSerializer(purchase)
                 return Response(
                     serializer.data,
@@ -200,10 +202,12 @@ class PurchaseView(APIView):
                 )
 
     def post(self, request, format=None):
+        active_port = get_active_portfolio(request.user)
         po_num = request.data.get("purchase_order_number")
         if po_num and PurchaseOrder.objects.filter(
             purchase_order_number=int(po_num),
             user=request.user,
+            port=active_port,
         ).exists():
             raise ValidationError(
                 f"PO {po_num} already exists"
@@ -243,7 +247,8 @@ class PurchaseView(APIView):
                     serializer.is_valid(raise_exception=True)
                 except IntegrityError as e:
                     raise IntegrityError(e)
-                purchase = serializer.save(user=request.user)
+                active_port = get_active_portfolio(request.user)
+                purchase = serializer.save(user=request.user, port=active_port)
 
                 for product_data in request.data["products"]:
                     product_data["purchase"] = purchase.id
@@ -251,7 +256,7 @@ class PurchaseView(APIView):
                         data=product_data
                     )
                     product_serializer.is_valid(raise_exception=True)
-                    product_serializer.save(user=request.user)
+                    product_serializer.save(user=request.user, port=active_port)
 
                 if request.data.get("payment_status") == "PAID":
                     payment = Payment(
@@ -326,8 +331,9 @@ class PurchaseView(APIView):
         if not pk:
             return Response({"error": "Purchase ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+        active_port = get_active_portfolio(request.user)
         try:
-            purchase = PurchaseOrder.objects.get(id=pk, user=request.user)
+            purchase = PurchaseOrder.objects.get(id=pk, user=request.user, port=active_port)
         except PurchaseOrder.DoesNotExist:
             return Response({"error": "Purchase Not Found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -428,8 +434,9 @@ class PurchaseView(APIView):
         if not pk:
             return Response({"error": "Purchase ID is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+        active_port = get_active_portfolio(request.user)
         try:
-            purchase = PurchaseOrder.objects.get(id=pk, user=request.user)
+            purchase = PurchaseOrder.objects.get(id=pk, user=request.user, port=active_port)
             purchase.delete()
             return Response({"message": "Purchase deleted successfully"}, status=status.HTTP_200_OK)
         except PurchaseOrder.DoesNotExist:

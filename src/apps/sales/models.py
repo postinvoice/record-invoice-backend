@@ -2,7 +2,7 @@ from django.db import models
 from django.utils.translation import gettext as _
 from django.template.defaultfilters import slugify
 
-from apps.sales.port_id.models import UniqueUserId
+from apps.sales.port_id.models import UserPortfolio
 from django.conf import settings
 
 from django.utils.text import slugify
@@ -74,7 +74,7 @@ def get_nepal_fiscal_year():
 
 class Product(models.Model):
     port = models.ForeignKey(
-        UniqueUserId,
+        UserPortfolio,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -137,6 +137,13 @@ class Product(models.Model):
 
 
 class Client(models.Model):
+    port = models.ForeignKey(
+        UserPortfolio,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="sales_client_port",
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -316,7 +323,7 @@ class Client(models.Model):
 
 class Invoice(models.Model):
     port = models.ForeignKey(
-        UniqueUserId,
+        UserPortfolio,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -442,7 +449,7 @@ class Invoice(models.Model):
 
 class InvoiceProduct(models.Model):
     port = models.ForeignKey(
-        UniqueUserId, on_delete=models.CASCADE, null=True, blank=True
+        UserPortfolio, on_delete=models.CASCADE, null=True, blank=True
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True
@@ -507,6 +514,13 @@ class CreditNote(models.Model):
         ("issued", "Issued"),
         ("cancelled", "Cancelled"),
     )
+    port = models.ForeignKey(
+        UserPortfolio,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="credit_note_port",
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -528,11 +542,25 @@ class CreditNote(models.Model):
         blank=True,
     )
     invoice = models.ForeignKey(
-        Invoice, on_delete=models.CASCADE, related_name="credit_note"
+        Invoice,
+        on_delete=models.SET_NULL,
+        related_name="credit_note",
+        null=True,
+        blank=True,
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    def save(self, *args, **kwargs):
+        if not self.fiscal_year:
+            ref_date = self.date_issued
+            if not ref_date:
+                ref_date = date.today()
+            from datetime import datetime, time
+            ref_datetime = datetime.combine(ref_date, time.min)
+            self.fiscal_year = get_nepal_fiscal_year_from_ad(ref_datetime)
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return self.credit_note_no

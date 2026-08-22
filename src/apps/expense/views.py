@@ -4,6 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from apps.expense.models import Expense, Category
+from apps.sales.port_id.models import get_active_portfolio
 from apps.expense.serializers import (
     ExpenseSerializer,
     CategorySerializer,
@@ -24,7 +25,8 @@ class ExpenseView(APIView):
         from datetime import datetime, timedelta
         from apps.utils import parse_date_range_bs_to_ad
         
-        queryset = Expense.objects.filter(user=request.user)
+        active_port = get_active_portfolio(request.user)
+        queryset = Expense.objects.filter(user=request.user, port=active_port)
         
         from_date_str = request.query_params.get("from_date")
         to_date_str = request.query_params.get("to_date")
@@ -63,6 +65,7 @@ class ExpenseView(APIView):
         from django.db import transaction
 
         try:
+            active_port = get_active_portfolio(request.user)
             with transaction.atomic():
                 for item in items:
                     item_price = float(
@@ -74,7 +77,8 @@ class ExpenseView(APIView):
                     expense = {
                         **item,
                         "price": item_price,
-                        "user": request.user.id,  # Dictionay ho, So, id is required
+                        "user": request.user.id,  # Dictionary ho, So, id is required
+                        "port": active_port.id,   # Portfolio id is required
                         "date": date_,
                         "bs_date": bs_date,
                         "title": title,

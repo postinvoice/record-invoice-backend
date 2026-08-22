@@ -29,6 +29,7 @@ from apps.sales.emails.email_quotation import send_email as send_quotation_email
 from apps.expense.models import Expense
 
 # from apps.account.utils import get_session_encryption_key
+from apps.sales.port_id.models import get_active_portfolio, UserPortfolio
 from apps.sales.models import (
     Client,
     Product,
@@ -503,9 +504,10 @@ class ClientView(APIView):
                 )
 
         try:
+            active_port = get_active_portfolio(request.user)
             if pk:
                 # Get single client
-                client = Client.objects.get(id=pk, user=request.user)
+                client = Client.objects.get(id=pk, user=request.user, port=active_port)
                 # Decrypt the data
                 decrypted_data = client.decrypt_for_user(request.user, request=request)
                 return Response(
@@ -514,7 +516,7 @@ class ClientView(APIView):
                 )
             else:
                 # Get all clients for user
-                clients = Client.objects.filter(user=request.user)
+                clients = Client.objects.filter(user=request.user, port=active_port)
                 serializers = ClientSerializer(clients, many=True)
                 print(clients, "clients queryset")
                 if settings.ENABLE_ENCRYPTION:
@@ -547,7 +549,6 @@ class ClientView(APIView):
             )
 
     def post(self, request):
-        # Check if session is unlocked
         if settings.ENABLE_ENCRYPTION:
             if not request.session.get("key_unlocked"):
                 return Response(
@@ -573,9 +574,11 @@ class ClientView(APIView):
             instances = []
 
             try:
+                active_port = get_active_portfolio(request.user)
                 with transaction.atomic():
                     for item_data in serializer.validated_data:
                         item_data["user"] = request.user
+                        item_data["port"] = active_port
                         instance = Client(**item_data)
                         # Pass request instead of password
                         instance.save(request=request)
@@ -688,8 +691,9 @@ class ProductView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk=None):
+        active_port = get_active_portfolio(request.user)
         if pk is None:
-            units = Product.objects.filter(user=request.user)
+            units = Product.objects.filter(user=request.user, port=active_port)
             if units:
                 serializer = ProductSerializer(units, many=True)
                 return Response(
@@ -701,25 +705,14 @@ class ProductView(APIView):
                     "Product Not Found",
                     status=status.HTTP_404_NOT_FOUND,
                 )
-
-            # except:
-            #     return Response({
-            #         "error": True,
-            #         "data": "Product Not Found",
-            #         "status": status.HTTP_404_NOT_FOUND
-            #     }, status=status.HTTP_400_BAD_REQUEST)
         else:
             try:
-                unit = Product.objects.get(id=pk)
-                if unit.user == request.user:
-                    serializer = ProductSerializer(unit)
-                    return Response(
-                        serializer.data,
-                        status=status.HTTP_200_OK,
-                    )
-                else:
-                    # Raised NotFound exception for unauthorized access to a product
-                    raise NotFound("Product Not Found")
+                unit = Product.objects.get(id=pk, user=request.user, port=active_port)
+                serializer = ProductSerializer(unit)
+                return Response(
+                    serializer.data,
+                    status=status.HTTP_200_OK,
+                )
             except Product.DoesNotExist:
                 # Raised NotFound exception when the product does not exist
                 raise NotFound("Product Not Found")
@@ -728,8 +721,9 @@ class ProductView(APIView):
         serializer = ProductSerializer(data=request.data, many=True)
         if serializer.is_valid():
             try:
+                active_port = get_active_portfolio(request.user)
                 with transaction.atomic():
-                    serializer.save(user=request.user)
+                    serializer.save(user=request.user, port=active_port)
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response(
@@ -805,7 +799,8 @@ class InvoiceAPIView(APIView):
                 except IntegrityError as e:
                     raise IntegrityError(e)
 
-                invoice = serializer.save(user=request.user)
+                active_port = get_active_portfolio(request.user)
+                invoice = serializer.save(user=request.user, port=active_port)
                 products = request.data.get("products", None)
 
                 if products is None:
@@ -815,7 +810,7 @@ class InvoiceAPIView(APIView):
                     product_data["invoice"] = invoice.id
                     product_serializer = InvoiceProductSerializer(data=product_data)
                     product_serializer.is_valid(raise_exception=True)
-                    product_serializer.save(user=request.user)
+                    product_serializer.save(user=request.user, port=active_port)
 
                 if request.data["payment_status"] == "PAID":
                     payment = Payment(
@@ -966,8 +961,9 @@ class InvoiceAPIView(APIView):
         if from_date and to_date is None:
             raise ValidationError({"detail": "From date and To date is required"})
             
+        active_port = get_active_portfolio(request.user)
         if pk is not None:
-            filters = {"bill_number": pk}
+            filters = {"bill_number": pk, "user": request.user, "port": active_port}
             if start_datetime and end_datetime:
                 filters["date__gte"] = start_datetime
                 filters["date__lte"] = end_datetime
@@ -993,12 +989,13 @@ class InvoiceAPIView(APIView):
             if start_datetime and end_datetime:
                 invoices = Invoice.objects.filter(
                     user=request.user,
+                    port=active_port,
                     date__gte=start_datetime,
                     date__lte=end_datetime,
                 ).select_related("client")
             else:
                 fiscal_year = request.query_params.get("fiscal_year")
-                invoices = Invoice.objects.filter(user=request.user).select_related("client")
+                invoices = Invoice.objects.filter(user=request.user, port=active_port).select_related("client")
                 if fiscal_year:
                     if fiscal_year.lower() != "all":
                         invoices = invoices.filter(fiscal_year=fiscal_year)
@@ -1743,27 +1740,29 @@ class LedgerViewSet(ReadOnlyModelViewSet):
         client_id = request.query_params.get("client_id", None)
         from_date = request.query_params.get("from_date").replace("/", "-")
         to_date = request.query_params.get("to_date").replace("/", "-")
+        active_port = get_active_portfolio(request.user)
 
         if client_id:
             invoice_qs = Invoice.objects.filter(
-                client_id=client_id, date__range=[from_date, to_date]
+                client_id=client_id, port=active_port, date__range=[from_date, to_date]
             )
             payment_qs = Payment.objects.filter(
-                invoice__client_id=client_id, payment_date__range=[from_date, to_date]
+                invoice__client_id=client_id, invoice__port=active_port, payment_date__range=[from_date, to_date]
             )
             credit_note_qs = CreditNote.objects.filter(
-                invoice__client_id=client_id, date_issued__range=[from_date, to_date]
+                client_id=client_id, port=active_port, date_issued__range=[from_date, to_date]
             )
         else:
             invoice_qs = Invoice.objects.filter(
-                user=request.user, date__date__range=[from_date, to_date]
+                user=request.user, port=active_port, date__date__range=[from_date, to_date]
             )
             payment_qs = Payment.objects.filter(
                 invoice__user=request.user,
+                invoice__port=active_port,
                 payment_date__date__range=[from_date, to_date],
             )
             credit_note_qs = CreditNote.objects.filter(
-                invoice__user=request.user, date_issued__range=[from_date, to_date]
+                user=request.user, port=active_port, date_issued__range=[from_date, to_date]
             )
 
         # Assign ledger type
@@ -1857,32 +1856,27 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 # data["description"] = "Initiated"
                 ledger.append(data)
 
-            # elif isinstance(obj, CreditNote):
-            #     serializer = CreditNoteSerializer(obj)
-            #     data = serializer.data
-            #     data["transaction_type"] = "credit"
-            #     data["transaction_date"] = obj.date_issued
-            #     data["bill_number"] = (
-            #         obj.invoice.bill_number if obj.invoice else "UNKNOWN"
-            #     )
-            #     data["fiscal_year"] = (
-            #         obj.invoice.fiscal_year if obj.invoice else "UNKNOWN"
-            #     )
-            #     if settings.ENABLE_ENCRYPTION:
-            #         actual_key = get_session_encryption_key(request)
-            #         data["client_name"] = (
-            #             obj.invoice.retailer_name
-            #             if obj.invoice.client_type == "retailer"
-            #             else decrypt_text(obj.invoice.client.client_name, actual_key)
-            #         )
-            #     else:
-            #         data["client_name"] = (
-            #             obj.invoice.retailer_name
-            #             if obj.invoice.client_type == "retailer"
-            #             else obj.invoice.client.client_name
-            #         )
-            #     data["payment_status"] = "CREDIT_NOTE"
-            #     ledger.append(data)
+            elif isinstance(obj, CreditNote):
+                serializer = CreditNoteSerializer(obj, context={"request": request})
+                data = serializer.data
+                data["transaction_type"] = "credit"
+                data["transaction_date"] = obj.date_issued
+                data["bill_number"] = (
+                    obj.invoice.bill_number if obj.invoice else obj.credit_note_no
+                )
+                data["fiscal_year"] = (
+                    obj.invoice.fiscal_year if obj.invoice else obj.fiscal_year
+                )
+                if obj.invoice:
+                    data["client_name"] = (
+                        obj.invoice.retailer_name
+                        if obj.invoice.client_type == "retailer"
+                        else obj.invoice.client.client_name
+                    )
+                else:
+                    data["client_name"] = obj.client.client_name if obj.client else "UNKNOWN"
+                data["payment_status"] = "CREDIT_NOTE"
+                ledger.append(data)
 
         return Response(ledger)
 
@@ -1925,9 +1919,14 @@ class SalesProductView(APIView):
 
 
 class CreditNoteAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
     def get(self, request):
-        credit_notes = CreditNote.objects.filter(user=request.user)
-        serializer = CreditNoteSerializer(credit_notes, many=True)
+        active_port = get_active_portfolio(request.user)
+        credit_notes = CreditNote.objects.filter(user=request.user, port=active_port)
+        serializer = CreditNoteSerializer(
+            credit_notes, many=True, context={"request": request}
+        )
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request, format=None):
@@ -1955,27 +1954,61 @@ class CreditNoteAPIView(APIView):
         try:
             with transaction.atomic():
                 # VERIFY TOTAL COST AND RAISE IF ANY ERROR
+                products = request.data.get("products", [])
+                calc_total = sum(
+                    float(p.get("quantity", 0)) * float(p.get("price", 0))
+                    for p in products
+                )
+
                 request_data = request.data.copy()
+                if (
+                    "total_amount" not in request_data
+                    or not request_data["total_amount"]
+                ):
+                    request_data["total_amount"] = calc_total
+
                 if "date" in request_data:
                     today_str = request_data.get("date")
                     now = datetime.now().time().strftime("%H:%M:%S")
                     request_data["date_issued"] = f"{today_str}T{now}"
-                serializer = CreditNoteSerializer(data=request_data)
+
+                serializer = CreditNoteSerializer(
+                    data=request_data, context={"request": request}
+                )
                 serializer.is_valid(raise_exception=True)
 
-                credit_note = serializer.save(user=request.user)
+                active_port = get_active_portfolio(request.user)
+                credit_note = serializer.save(user=request.user, port=active_port)
 
                 for product_data in request.data["products"]:
                     product_data["credit_note"] = credit_note.id
-                    product_serializer = CreditNoteProductSerializer(data=product_data)
+                    product_serializer = CreditNoteProductSerializer(
+                        data=product_data, context={"request": request}
+                    )
                     product_serializer.is_valid(raise_exception=True)
                     product_serializer.save(user=request.user)
+
+                # Update the invoice due_amount if invoice is linked
+                if credit_note.invoice:
+                    invoice = credit_note.invoice
+                    credit_amount = float(credit_note.total_amount)
+
+                    if float(invoice.due_amount) > credit_amount:
+                        invoice.due_amount = (
+                            float(invoice.due_amount) - credit_amount
+                        )
+                        invoice.invoice_status = "PARTIALLY_PAID"
+                    else:
+                        invoice.due_amount = 0.0
+                        invoice.invoice_status = "PAID"
+                    invoice.save()
 
                 credit_note.save()
 
                 return Response(
                     {
                         "message": "Credit note has been created",
+                        "credit_note_id": credit_note.pk,
                         "invoice_id": credit_note.pk,
                     },
                     status=status.HTTP_201_CREATED,
@@ -2164,3 +2197,175 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
             return Response(data)
         except Exception as e:
             raise APIException(f"Failed to fetch monthly product sales: {str(e)}")
+
+
+class PortfolioListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.sales.port_id.models import UserPortfolio, get_active_portfolio
+        # Ensure default portfolio exists
+        get_active_portfolio(request.user)
+
+        portfolios = UserPortfolio.objects.filter(user=request.user, archive=False)
+        data = []
+        for p in portfolios:
+            data.append({
+                "id": p.id,
+                "name": p.name,
+                "is_default": p.is_default,
+                "is_initial_default": p.is_initial_default,
+                "has_pin": bool(p.pin)
+            })
+        return Response(data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        name = request.data.get("name")
+        pin = request.data.get("pin")
+        if not name:
+            return Response(
+                {"error": "Portfolio name is required"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        if pin:
+            if not str(pin).isdigit() or len(str(pin)) != 4:
+                return Response(
+                    {"error": "PIN must be a 4-digit number"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        from apps.sales.port_id.models import UserPortfolio
+        # Create new portfolio
+        portfolio = UserPortfolio.objects.create(
+            user=request.user,
+            name=name,
+            pin=str(pin) if pin else None,
+            is_default=False,
+            is_initial_default=False
+        )
+
+        return Response({
+            "id": portfolio.id,
+            "name": portfolio.name,
+            "is_default": portfolio.is_default,
+            "is_initial_default": portfolio.is_initial_default,
+            "has_pin": bool(portfolio.pin)
+        }, status=status.HTTP_201_CREATED)
+
+
+class PortfolioSwitchView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            from apps.sales.port_id.models import UserPortfolio
+            portfolio = UserPortfolio.objects.get(id=pk, user=request.user, archive=False)
+        except UserPortfolio.DoesNotExist:
+            return Response(
+                {"error": "Portfolio not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        if portfolio.is_initial_default:
+            pass
+        elif portfolio.pin:
+            pin = request.data.get("pin")
+            if not pin:
+                return Response(
+                    {"error": "PIN is required to switch to this portfolio", "pin_required": True},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            if portfolio.pin != str(pin):
+                return Response(
+                    {"error": "Invalid PIN"},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+        with transaction.atomic():
+            UserPortfolio.objects.filter(user=request.user).update(is_default=False)
+            portfolio.is_default = True
+            portfolio.save()
+
+        prompt_pin_creation = False
+        if not portfolio.is_initial_default and not portfolio.pin:
+            prompt_pin_creation = True
+
+        return Response(
+            {
+                "message": "Switched portfolio successfully",
+                "portfolio_id": portfolio.id,
+                "portfolio_name": portfolio.name,
+                "prompt_pin_creation": prompt_pin_creation
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+class PortfolioArchiveView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            from apps.sales.port_id.models import UserPortfolio
+            portfolio = UserPortfolio.objects.get(id=pk, user=request.user, archive=False)
+        except UserPortfolio.DoesNotExist:
+            return Response(
+                {"error": "Portfolio not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        if portfolio.is_initial_default:
+            return Response(
+                {"error": "Cannot archive the initial default portfolio"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        with transaction.atomic():
+            portfolio.archive = True
+            portfolio.save()
+
+            if portfolio.is_default:
+                portfolio.is_default = False
+                portfolio.save()
+                
+                initial_default = UserPortfolio.objects.filter(
+                    user=request.user, is_initial_default=True
+                ).first()
+                if initial_default:
+                    initial_default.is_default = True
+                    initial_default.save()
+
+        return Response(
+            {"message": "Portfolio archived successfully"},
+            status=status.HTTP_200_OK
+        )
+
+
+class PortfolioSetPinView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            from apps.sales.port_id.models import UserPortfolio
+            portfolio = UserPortfolio.objects.get(id=pk, user=request.user, archive=False)
+        except UserPortfolio.DoesNotExist:
+            return Response(
+                {"error": "Portfolio not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pin = request.data.get("pin")
+        if not pin or not str(pin).isdigit() or len(str(pin)) != 4:
+            return Response(
+                {"error": "PIN must be a 4-digit number"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        portfolio.pin = str(pin)
+        portfolio.save()
+
+        return Response(
+            {"message": "PIN updated successfully"},
+            status=status.HTTP_200_OK
+        )

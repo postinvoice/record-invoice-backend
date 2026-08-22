@@ -27,6 +27,13 @@ class Category(models.Model):
 
 
 class Expense(models.Model):
+    port = models.ForeignKey(
+        "sales.UserPortfolio",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="expense_port",
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.DO_NOTHING,

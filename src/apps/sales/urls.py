@@ -17,6 +17,10 @@ from apps.sales.views import (
     TopClientsApiView,
     MonthlySalesDuesOverDues,
     MonthlyProductSales,
+    PortfolioListCreateView,
+    PortfolioSwitchView,
+    PortfolioArchiveView,
+    PortfolioSetPinView,
 )
 
 router = DefaultRouter()
@@ -47,4 +51,8 @@ urlpatterns = [
     path("credit-note/", CreditNoteAPIView.as_view()),
     path("yto-claim/", YtoClaimAPIView.as_view()),
     path("client-support/", ClientSupprtAPIView.as_view()),
+    path("portfolio/", PortfolioListCreateView.as_view()),
+    path("portfolio/<int:pk>/switch/", PortfolioSwitchView.as_view()),
+    path("portfolio/<int:pk>/archive/", PortfolioArchiveView.as_view()),
+    path("portfolio/<int:pk>/set-pin/", PortfolioSetPinView.as_view()),
 ]

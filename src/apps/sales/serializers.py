@@ -115,10 +115,34 @@ class PaymentSerializer(serializers.ModelSerializer):
 #         fields = "__all__"
 
 
+class CreditNoteProductSerializer(serializers.ModelSerializer):
+    product_name = serializers.CharField(source="product.name", read_only=True)
+
+    class Meta:
+        model = CreditNoteProduct
+        fields = "__all__"
+
+    def validate(self, attrs):
+        quantity = attrs.get("quantity")
+        price = attrs.get("price")
+        row_total = attrs.get("row_total")
+
+        calculated_total = float(quantity) * float(price)
+        if row_total is None:
+            attrs["row_total"] = calculated_total
+        else:
+            if abs(calculated_total - float(row_total)) > 0.01:
+                raise serializers.ValidationError(
+                    {"row_total": f"Row total must equal quantity × price ({calculated_total})."}
+                )
+        return attrs
+
+
 class CreditNoteSerializer(serializers.ModelSerializer):
     bill_number = serializers.SerializerMethodField()
     bs_date = serializers.SerializerMethodField()
     client_name = serializers.SerializerMethodField()
+    credit_note_products = CreditNoteProductSerializer(many=True, read_only=True)
 
     class Meta:
         model = CreditNote
@@ -128,10 +152,56 @@ class CreditNoteSerializer(serializers.ModelSerializer):
         return obj.invoice.bill_number if obj.invoice else None
 
     def get_bs_date(self, obj):
-        return obj.invoice.bs_date if obj.invoice else None
+        if obj.invoice and obj.invoice.bs_date:
+            return obj.invoice.bs_date
+        if obj.date_issued:
+            try:
+                import nepali_datetime
+                return str(nepali_datetime.date.from_datetime_date(obj.date_issued))
+            except Exception:
+                pass
+        return None
 
     def get_client_name(self, obj):
-        return obj.invoice.client.client_name if obj.invoice else None
+        if obj.invoice:
+            return obj.invoice.client.client_name
+        return obj.client.client_name if obj.client else None
+
+    def validate(self, attrs):
+        invoice = attrs.get("invoice")
+        client = attrs.get("client")
+        request = self.context.get("request")
+        user = request.user if request else None
+
+        if not invoice and not client:
+            raise serializers.ValidationError(
+                "Either 'invoice' or 'client' must be provided."
+            )
+
+        if invoice:
+            # Check owner of invoice
+            if user and invoice.user != user:
+                raise serializers.ValidationError(
+                    "You do not have permission to access the selected invoice."
+                )
+            # If client is not provided, populate it from invoice
+            if not client:
+                attrs["client"] = invoice.client
+            else:
+                # If both are provided, ensure they match
+                if invoice.client != client:
+                    raise serializers.ValidationError(
+                        "The selected client does not match the invoice client."
+                    )
+
+        if client:
+            # Check owner of client
+            if user and client.user != user:
+                raise serializers.ValidationError(
+                    "You do not have permission to access the selected client."
+                )
+
+        return attrs
 
 
 class YTOSerializer(serializers.ModelSerializer):
@@ -156,10 +226,4 @@ class YTOSerializer(serializers.ModelSerializer):
 class SupportSerializer(serializers.ModelSerializer):
     class Meta:
         model = Support
-        fields = "__all__"
-
-
-class CreditNoteProductSerializer(serializers.ModelSerializer):
-    class Meta:
-        model = CreditNoteProduct
         fields = "__all__"
