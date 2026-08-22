@@ -182,8 +182,6 @@ class UserLoginView(APIView):
             from apps.account.models import get_active_portfolio
             active_port = get_active_portfolio(user)
             prompt_pin_creation = False
-            if not active_port.is_initial_default and not active_port.pin:
-                prompt_pin_creation = True
 
             return Response(
                 {
@@ -192,8 +190,8 @@ class UserLoginView(APIView):
                         "access": access_token,
                     },
                     "message": "Login Successful",
-                    "portfolio_id": active_port.id,
-                    "portfolio_name": active_port.name,
+                    "portfolio_id": active_port.id if active_port else None,
+                    "portfolio_name": active_port.name if active_port else None,
                     "prompt_pin_creation": prompt_pin_creation,
                 },
                 status=status.HTTP_200_OK,

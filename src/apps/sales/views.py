@@ -2336,62 +2336,7 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
             raise APIException(f"Failed to fetch monthly product sales: {str(e)}")
 
 
-class PortfolioListCreateView(APIView):
-    permission_classes = [IsAuthenticated]
 
-    def get(self, request):
-        from apps.account.models import UserPortfolio, get_active_portfolio
-        # Ensure default portfolio exists
-        get_active_portfolio(request.user)
-
-        portfolios = UserPortfolio.objects.filter(user=request.user, archive=False)
-        data = []
-        for p in portfolios:
-            data.append({
-                "id": p.id,
-                "name": p.name,
-                "is_default": p.is_default,
-                "is_initial_default": p.is_initial_default,
-                "has_pin": bool(p.pin)
-            })
-        return Response(data, status=status.HTTP_200_OK)
-
-    def post(self, request):
-        name = request.data.get("name")
-        email = request.data.get("email")
-        pin = request.data.get("pin")
-        if not name:
-            return Response(
-                {"error": "Portfolio name is required"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-
-        if pin:
-            if not str(pin).isdigit() or len(str(pin)) != 4:
-                return Response(
-                    {"error": "PIN must be a 4-digit number"},
-                    status=status.HTTP_400_BAD_REQUEST
-                )
-
-        from apps.account.models import UserPortfolio
-        is_first = not UserPortfolio.objects.filter(user=request.user).exists()
-        # Create new portfolio
-        portfolio = UserPortfolio.objects.create(
-            user=request.user,
-            name=name,
-            email=email,
-            pin=str(pin) if pin else None,
-            is_default=is_first,
-            is_initial_default=is_first
-        )
-
-        return Response({
-            "id": portfolio.id,
-            "name": portfolio.name,
-            "is_default": portfolio.is_default,
-            "is_initial_default": portfolio.is_initial_default,
-            "has_pin": bool(portfolio.pin)
-        }, status=status.HTTP_201_CREATED)
 
 
 class PortfolioSwitchView(APIView):
@@ -2426,8 +2371,6 @@ class PortfolioSwitchView(APIView):
             portfolio.save()
 
         prompt_pin_creation = False
-        if not portfolio.pin:
-            prompt_pin_creation = True
 
         return Response(
             {
@@ -2506,20 +2449,11 @@ class PortfolioListCreateView(APIView):
 
     def post(self, request):
         name = request.data.get("name")
-        email = request.data.get("email")
-        pin = request.data.get("pin")
         if not name:
             return Response(
                 {"error": "Portfolio name is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
-        if pin:
-            if not str(pin).isdigit() or len(str(pin)) != 4:
-                return Response(
-                    {"error": "PIN must be a 4-digit number"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
         from apps.account.models import UserPortfolio
 
@@ -2528,8 +2462,8 @@ class PortfolioListCreateView(APIView):
             portfolio = UserPortfolio.objects.create(
                 user=request.user,
                 name=name,
-                email=email,
-                pin=str(pin) if pin else None,
+                email=None,
+                pin=None,
                 is_default=is_first,
                 is_initial_default=is_first,
             )

@@ -295,11 +295,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         return port.name if port else None
 
     def get_prompt_pin_creation(self, obj):
-        from apps.account.models import get_active_portfolio
-        active_port = get_active_portfolio(obj)
-        if not active_port:
-            return False
-        return not active_port.pin
+        return False
 
     def get_port_set(self, obj):
         from apps.account.models import UserPortfolio

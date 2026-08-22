@@ -210,7 +210,21 @@ class UserPortfolio(models.Model):
 
 
 def get_active_portfolio(user):
-    return UserPortfolio.objects.filter(user=user, is_default=True, archive=False).first()
+    portfolio = UserPortfolio.objects.filter(user=user, is_default=True, archive=False).first()
+    if not portfolio:
+        portfolio = UserPortfolio.objects.filter(user=user, archive=False).first()
+        if portfolio:
+            portfolio.is_default = True
+            portfolio.save()
+        else:
+            portfolio = UserPortfolio.objects.create(
+                user=user,
+                name="Default Portfolio",
+                is_default=True,
+                is_initial_default=True
+            )
+    return portfolio
+
 
 
 class Draft(models.Model):
