@@ -299,7 +299,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         active_port = get_active_portfolio(obj)
         if not active_port:
             return False
-        return not active_port.is_initial_default and not active_port.pin
+        return not active_port.pin
 
     def get_port_set(self, obj):
         from apps.account.models import UserPortfolio

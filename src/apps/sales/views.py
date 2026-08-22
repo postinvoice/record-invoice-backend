@@ -2407,9 +2407,7 @@ class PortfolioSwitchView(APIView):
                 status=status.HTTP_404_NOT_FOUND
             )
 
-        if portfolio.is_initial_default:
-            pass
-        elif portfolio.pin:
+        if portfolio.pin:
             pin = request.data.get("pin")
             if not pin:
                 return Response(
@@ -2428,7 +2426,7 @@ class PortfolioSwitchView(APIView):
             portfolio.save()
 
         prompt_pin_creation = False
-        if not portfolio.is_initial_default and not portfolio.pin:
+        if not portfolio.pin:
             prompt_pin_creation = True
 
         return Response(
