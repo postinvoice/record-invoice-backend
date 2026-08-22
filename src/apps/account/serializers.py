@@ -266,6 +266,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     portfolio_id = serializers.SerializerMethodField()
     portfolio_name = serializers.SerializerMethodField()
     prompt_pin_creation = serializers.SerializerMethodField()
+    port_set = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -279,21 +280,30 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "address",
             "portfolio_id",
             "portfolio_name",
-            "prompt_pin_creation"
+            "prompt_pin_creation",
+            "port_set"
         ]
 
     def get_portfolio_id(self, obj):
         from apps.sales.port_id.models import get_active_portfolio
-        return get_active_portfolio(obj).id
+        port = get_active_portfolio(obj)
+        return port.id if port else None
 
     def get_portfolio_name(self, obj):
         from apps.sales.port_id.models import get_active_portfolio
-        return get_active_portfolio(obj).name
+        port = get_active_portfolio(obj)
+        return port.name if port else None
 
     def get_prompt_pin_creation(self, obj):
         from apps.sales.port_id.models import get_active_portfolio
         active_port = get_active_portfolio(obj)
+        if not active_port:
+            return False
         return not active_port.is_initial_default and not active_port.pin
+
+    def get_port_set(self, obj):
+        from apps.sales.port_id.models import UserPortfolio
+        return UserPortfolio.objects.filter(user=obj, archive=False).exists()
 
 
 class UserChangePasswordViewSerializer(serializers.Serializer):

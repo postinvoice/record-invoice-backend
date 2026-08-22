@@ -2221,6 +2221,7 @@ class PortfolioListCreateView(APIView):
 
     def post(self, request):
         name = request.data.get("name")
+        email = request.data.get("email")
         pin = request.data.get("pin")
         if not name:
             return Response(
@@ -2236,13 +2237,15 @@ class PortfolioListCreateView(APIView):
                 )
 
         from apps.sales.port_id.models import UserPortfolio
+        is_first = not UserPortfolio.objects.filter(user=request.user).exists()
         # Create new portfolio
         portfolio = UserPortfolio.objects.create(
             user=request.user,
             name=name,
+            email=email,
             pin=str(pin) if pin else None,
-            is_default=False,
-            is_initial_default=False
+            is_default=is_first,
+            is_initial_default=is_first
         )
 
         return Response({

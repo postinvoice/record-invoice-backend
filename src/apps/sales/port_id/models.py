@@ -8,6 +8,7 @@ class UserPortfolio(models.Model):
         related_name="portfolios",
     )
     name = models.CharField(max_length=255, default="Default Portfolio")
+    email = models.EmailField(null=True, blank=True)
     pin = models.CharField(max_length=4, null=True, blank=True)
     is_default = models.BooleanField(default=False)
     is_initial_default = models.BooleanField(default=False)
@@ -20,13 +21,4 @@ class UserPortfolio(models.Model):
         return f"{self.name} ({self.user.username})"
 
 def get_active_portfolio(user):
-    port = UserPortfolio.objects.filter(user=user, is_default=True, archive=False).first()
-    if not port:
-        # Create a default one if not exists
-        port = UserPortfolio.objects.create(
-            user=user,
-            name="Default Portfolio",
-            is_default=True,
-            is_initial_default=True
-        )
-    return port
+    return UserPortfolio.objects.filter(user=user, is_default=True, archive=False).first()
