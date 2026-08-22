@@ -2480,6 +2480,105 @@ class PortfolioArchiveView(APIView):
         )
 
 
+
+class PortfolioListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.account.models import UserPortfolio, get_active_portfolio
+
+        # Ensure default portfolio exists
+        get_active_portfolio(request.user)
+
+        portfolios = UserPortfolio.objects.filter(user=request.user, archive=False)
+        data = []
+        for p in portfolios:
+            data.append(
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "is_default": p.is_default,
+                    "is_initial_default": p.is_initial_default,
+                    "has_pin": bool(p.pin),
+                }
+            )
+        return Response(data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        name = request.data.get("name")
+        email = request.data.get("email")
+        pin = request.data.get("pin")
+        if not name:
+            return Response(
+                {"error": "Portfolio name is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if pin:
+            if not str(pin).isdigit() or len(str(pin)) != 4:
+                return Response(
+                    {"error": "PIN must be a 4-digit number"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        from apps.account.models import UserPortfolio
+
+        with transaction.atomic():
+            is_first = not UserPortfolio.objects.filter(user=request.user).exists()
+            portfolio = UserPortfolio.objects.create(
+                user=request.user,
+                name=name,
+                email=email,
+                pin=str(pin) if pin else None,
+                is_default=is_first,
+                is_initial_default=is_first,
+            )
+
+            # Account app models
+            from apps.account.models import Draft
+            Draft.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+
+            # Expense app models
+            from apps.expense.models import Expense
+            Expense.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+
+            # Finance app models
+            from apps.finance.models import Party, Liability
+            Party.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            Liability.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+
+            # Order management app models
+            from apps.order_management.models import Order
+            Order.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+
+            # Purchase app models
+            from apps.purchase.models import Product as PurchaseProduct, Supplier, PurchaseOrder, PurchaseOrderProduct, Payment as PurchasePayment
+            PurchaseProduct.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            Supplier.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            PurchaseOrder.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            PurchaseOrderProduct.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            PurchasePayment.objects.filter(purchase__user=request.user, port__isnull=True).update(port=portfolio)
+
+            # Sales app models
+            from apps.sales.models import Product as SalesProduct, Client, Invoice, InvoiceProduct, CreditNote
+            SalesProduct.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            Client.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            Invoice.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            InvoiceProduct.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+            CreditNote.objects.filter(user=request.user, port__isnull=True).update(port=portfolio)
+
+        return Response(
+            {
+                "id": portfolio.id,
+                "name": portfolio.name,
+                "is_default": portfolio.is_default,
+                "is_initial_default": portfolio.is_initial_default,
+                "has_pin": bool(portfolio.pin),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
 class PortfolioSetPinView(APIView):
     permission_classes = [IsAuthenticated]
 

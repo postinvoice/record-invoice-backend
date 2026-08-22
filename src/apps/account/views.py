@@ -1066,6 +1066,7 @@ class NetSummaryAPIView(APIView):
             end_date = today_ad
 
         from django.utils import timezone
+        from apps.account.models import get_active_portfolio
         active_port = get_active_portfolio(request.user)
         start_datetime = timezone.make_aware(datetime.combine(start_date, time.min))
         end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))

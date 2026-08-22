@@ -1,13 +1,13 @@
-from django.db import models
+from datetime import date, timedelta
+
+import nepali_datetime
 
 # Create your models here.
 from django.conf import settings
-from django.utils import timezone
-import nepali_datetime
 from django.db import models
-from django.conf import settings
-from datetime import date, timedelta
 from django.db.models import Sum
+from django.utils import timezone
+
 from apps.account.models import UserPortfolio
 
 
@@ -60,7 +60,8 @@ class Product(models.Model):
         verbose_name = "Purchase Products"
         constraints = [
             models.UniqueConstraint(
-                fields=["name", "user", "port", "category", "color"], name="unique_purchase_product_per_user"
+                fields=["name", "user", "port", "category", "color"],
+                name="unique_purchase_product_per_user",
             )
         ]
 
@@ -302,6 +303,9 @@ PAYMENT_TYPE_CHOICES = [
 
 
 class Payment(models.Model):
+    port = models.ForeignKey(
+        UserPortfolio, on_delete=models.CASCADE, null=True, blank=True
+    )
     purchase = models.ForeignKey(
         PurchaseOrder, on_delete=models.CASCADE, related_name="payment"
     )
