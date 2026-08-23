@@ -279,6 +279,12 @@ LOGGING = {
             "filename": os.path.join(ROOT_DIR, "logs", "over_due_invoices.log"),
             "formatter": "simple",
         },
+        "email_logs": {
+            "level": "INFO",
+            "class": "logging.FileHandler",
+            "filename": os.path.join(ROOT_DIR, "logs", "email.log"),
+            "formatter": "simple",
+        },
     },
     "loggers": {
         "django": {
@@ -291,7 +297,7 @@ LOGGING = {
             "propagate": False,
         },
         "django.request": {
-            "handlers": ["django_errors", "django_warnings"],
+            "handlers": ["console", "django_errors", "django_warnings"],
             # "level": "WARNING",
             "propagate": False,
         },
@@ -301,7 +307,12 @@ LOGGING = {
             # "filters": ["special"],
         },
         "apps.sales.over_due_invoices": {
-            "handlers": ["over_due_invoices"],
+            "handlers": ["console", "over_due_invoices"],
+            "propagate": False,
+            "level": "INFO",
+        },
+        "apps.account.tasks": {
+            "handlers": ["console", "email_logs"],
             "propagate": False,
             "level": "INFO",
         },
