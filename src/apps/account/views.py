@@ -665,16 +665,10 @@ class NewPasswordView(APIView):
         try:
             if username and email:
                 user = User.objects.get(email=email, username=username)
-            elif username:
-                user = User.objects.get(username=username)
-            elif email:
-                user = User.objects.get(email=email)
             else:
-                raise ValidationError("Username or email is required")
+                raise ValidationError("Username and email are required")
         except User.DoesNotExist:
             raise ValidationError("User does not exist")
-        except User.MultipleObjectsReturned:
-            raise ValidationError("Multiple users found. Please provide both username and email.")
 
         user.set_password(new_password)
         user.save()
