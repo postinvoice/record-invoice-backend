@@ -16,7 +16,7 @@ services:
     env: docker
     dockerfilePath: src/docker/prod/Dockerfile
     dockerContext: src
-    dockerCommand: celery -A config worker --loglevel=info
+    dockerCommand: celery -A config worker --loglevel=info --concurrency=1 --max-tasks-per-child=10
     plan: starter
     envVars:
       - key: DJANGO_SETTINGS_MODULE
