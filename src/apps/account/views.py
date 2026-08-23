@@ -572,12 +572,16 @@ class VerifyOtpView(APIView):
         try:
             if username and email:
                 user = User.objects.get(email=email, username=username)
-            if username:
+            elif username:
                 user = User.objects.get(username=username)
-            else:
+            elif email:
                 user = User.objects.get(email=email)
+            else:
+                return Response({"error": "Username or email is required"}, status=400)
         except User.DoesNotExist:
             return Response({"error": "User not found"}, status=404)
+        except User.MultipleObjectsReturned:
+            return Response({"error": "Multiple users found. Please provide both username and email."}, status=400)
         user_otp = OTP.objects.filter(user=user).order_by("created_at")
         last_otp = user_otp.last()
         otp_created_at = last_otp.created_at
@@ -653,14 +657,24 @@ class NewPasswordView(APIView):
 
     def post(self, request):
         email = request.data.get("email", None)
+        username = request.data.get("username", None)
         new_password = request.data.get("new_password", None)
         confirm_password = request.data.get("confirm_password", None)
         if not new_password == confirm_password:
             raise ValidationError("Password did not match")
         try:
-            user = User.objects.get(email=email)
+            if username and email:
+                user = User.objects.get(email=email, username=username)
+            elif username:
+                user = User.objects.get(username=username)
+            elif email:
+                user = User.objects.get(email=email)
+            else:
+                raise ValidationError("Username or email is required")
         except User.DoesNotExist:
             raise ValidationError("User does not exist")
+        except User.MultipleObjectsReturned:
+            raise ValidationError("Multiple users found. Please provide both username and email.")
 
         user.set_password(new_password)
         user.save()

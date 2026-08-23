@@ -37,19 +37,25 @@ class UserRegistationSerializer(serializers.ModelSerializer):
             "name",
             "password2",
             "organization_name",
-            "email",
             "business_category",
         ]
         extra_kwargs = {"password": {"write_only": True}}
-
     def validate(self, attrs):
         password = attrs.get("password")
         password2 = attrs.get("password2")
+        email = attrs.get("email")
+        username = attrs.get("username")
 
         if password != password2:
             raise serializers.ValidationError(
                 "Password and Confirm password does not match"
             )
+
+        if email and username:
+            if User.objects.filter(email__iexact=email, username=username).exists():
+                raise serializers.ValidationError(
+                    "A user with this email and username already exists."
+                )
 
         return attrs
 
@@ -355,7 +361,7 @@ class SendResetPasswordEmailViewSerializer(serializers.Serializer):
     def validate(self, attrs):
         email = attrs.get("email")
         if User.objects.filter(email=email).exists():
-            user = User.objects.get(email=email)
+            user = User.objects.filter(email=email).first()
             uid = urlsafe_base64_encode(force_bytes(user.id))
             print("encoded uid", uid)
             token = PasswordResetTokenGenerator().make_token(user)

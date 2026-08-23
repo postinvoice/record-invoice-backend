@@ -79,7 +79,7 @@ class User(AbstractBaseUser):
     ]
 
     username = models.TextField(unique=True)
-    email = models.TextField(null=True, blank=True)
+    email = models.EmailField(null=True, blank=True)
     name = models.TextField()
     address = models.TextField(null=True, blank=True)
     organization_name = models.TextField(null=True, blank=True)
@@ -133,6 +133,9 @@ class User(AbstractBaseUser):
 
     class Meta:
         db_table = '"account_data"."user"'
+        constraints = [
+            models.UniqueConstraint(fields=["email", "username"], name="unique_email_username")
+        ]
 
 
 class UserLoginSerializer(serializers.Serializer):
