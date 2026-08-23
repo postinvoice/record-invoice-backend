@@ -1031,7 +1031,7 @@ class NetSummaryAPIView(APIView):
     def get(self, request):
         from datetime import date, datetime, timedelta, time
         from django.db.models import Sum, Q
-        from apps.sales.models import Invoice, Payment
+        from apps.sales.models import Invoice, Payment, CreditNote
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
         import nepali_datetime
@@ -1110,6 +1110,14 @@ class NetSummaryAPIView(APIView):
             Invoice.objects.filter(invoice_filter & Q(invoice_status="OVERDUE")).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
         )
 
+        credit_note_filter = Q(user=request.user, port=active_port, date_issued__gte=start_date, date_issued__lte=end_date)
+        if client_id:
+            credit_note_filter &= Q(client_id=client_id)
+
+        credit_notes_total = float(
+            CreditNote.objects.filter(credit_note_filter).exclude(status="cancelled").aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+        )
+
         period_days = max(1, (end_date - start_date).days)
         prev_start = start_date - timedelta(days=period_days)
         prev_end = start_date - timedelta(days=1)
@@ -1129,10 +1137,11 @@ class NetSummaryAPIView(APIView):
         else:
             sales_percentage = 0.0
 
-        net_earnings = receipts_total - purchase_total - expense_total
+        net_earnings = receipts_total - purchase_total - expense_total - credit_notes_total
         net_percentage = round((net_earnings / sales_total * 100), 1) if sales_total > 0 else 0.0
         purchase_percentage = round((purchase_total / sales_total * 100), 1) if sales_total > 0 else 0.0
         expense_percentage = round((expense_total / sales_total * 100), 1) if sales_total > 0 else 0.0
+        credit_note_percentage = round((credit_notes_total / sales_total * 100), 1) if sales_total > 0 else 0.0
 
         return Response(
             {
@@ -1150,6 +1159,8 @@ class NetSummaryAPIView(APIView):
                 "net_percentage": net_percentage,
                 "purchase_percentage": purchase_percentage,
                 "expense_percentage": expense_percentage,
+                "credit_notes_total": round(credit_notes_total, 2),
+                "credit_note_percentage": credit_note_percentage,
             },
             status=status.HTTP_200_OK,
         )
