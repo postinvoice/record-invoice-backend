@@ -3,6 +3,7 @@ from django.conf import settings
 import random
 from apps.account.models import User, OTP
 from rest_framework.exceptions import ValidationError
+from apps.account.tasks import send_email_task
 from rest_framework.exceptions import APIException
 
 
@@ -18,7 +19,7 @@ def send_otp(email, user):
         subject = "Sita Sweet Home Production"
         message = f"Your otp is {otp}. Do not share this otp."
 
-        send_mail(subject, message, settings.EMAIL_HOST_USER, [email])
+        send_email_task.delay(subject, message, [email])
 
         return True, None
 
@@ -60,6 +61,6 @@ def forgot_password_send_otp(email, username):
             f"Kind regards,\n"
             f"Record Invoice\n"
         )
-        send_mail(subject, message, settings.EMAIL_HOST_USER, [email])
+        send_email_task.delay(subject, message, [email])
     except User.DoesNotExist as e:
         raise ValidationError(f"{e}")

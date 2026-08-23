@@ -10,5 +10,10 @@ python manage.py collectstatic --noinput
 python manage.py migrate --noinput
 echo "migration successfull"
 
-# Start Gunicorn
-exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --timeout 180
+if [ $# -gt 0 ]; then
+  echo "Executing command: $@"
+  exec "$@"
+else
+  # Start Gunicorn
+  exec gunicorn config.wsgi:application --bind 0.0.0.0:8000 --timeout 180
+fi
