@@ -22,7 +22,7 @@ The password2 field in your UserRegistationSerializer should be a serializers.Ch
 """
 
 from rest_framework import serializers
-from .models import User, Draft
+from .models import User, Draft, Feedback
 
 
 class UserRegistationSerializer(serializers.ModelSerializer):
@@ -412,3 +412,10 @@ class DraftSerializer(serializers.ModelSerializer):
         model = Draft
         fields = ['id', 'form_type', 'form_data', 'updated_at', 'created_at']
         read_only_fields = ['id', 'updated_at', 'created_at']
+
+
+class FeedbackSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = Feedback
+        fields = ['id', 'feedback_type', 'message', 'created_at']
+        read_only_fields = ['id', 'created_at']

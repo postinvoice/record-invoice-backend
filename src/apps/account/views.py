@@ -21,7 +21,7 @@ from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
 from apps.account.email import send_otp, forgot_password_send_otp
-from apps.account.models import User, OTP, UserToken, BlacklistedToken, Draft
+from apps.account.models import User, OTP, UserToken, BlacklistedToken, Draft, Feedback
 from apps.account.renderers import UserRenderer
 from apps.account.serializers import (
     UserRegistationSerializer,
@@ -30,6 +30,7 @@ from apps.account.serializers import (
     UserChangePasswordViewSerializer,
     SendResetPasswordEmailViewSerializer,
     DraftSerializer,
+    FeedbackSerializer,
 )
 
 # from apps.account.models import UserEncryptionKey
@@ -1164,4 +1165,16 @@ class NetSummaryAPIView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class FeedbackView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        serializer = FeedbackSerializer(data=request.data)
+        if serializer.is_valid():
+            serializer.save(user=request.user)
+            return Response(serializer.data, status=status.HTTP_201_CREATED)
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
 

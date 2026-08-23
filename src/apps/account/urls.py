@@ -18,6 +18,7 @@ from apps.account.views import (
     GrowthMetricsAPIView,
     NetSummaryAPIView,
     TriggerInvoiceDueStatusView,
+    FeedbackView,
 )
 # from .views import UserProfileView
 
@@ -42,4 +43,5 @@ urlpatterns = [
     path("growth-metrics/", GrowthMetricsAPIView.as_view(), name="growth-metrics"),
     path("net-summary/", NetSummaryAPIView.as_view(), name="net-summary"),
     path("trigger-invoice-due-status/", TriggerInvoiceDueStatusView.as_view(), name="trigger-invoice-due-status"),
+    path("feedback/", FeedbackView.as_view(), name="feedback"),
 ]

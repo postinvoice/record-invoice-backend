@@ -253,3 +253,24 @@ class Draft(models.Model):
 
     def __str__(self):
         return f"Draft({self.form_type}) - {self.user}"
+
+
+class Feedback(models.Model):
+    FEEDBACK_TYPES = [
+        ("question", "Question"),
+        ("feedback", "Feedback"),
+    ]
+    user = models.ForeignKey(
+        User, on_delete=models.CASCADE, related_name="user_feedbacks", null=True, blank=True
+    )
+    feedback_type = models.CharField(max_length=20, choices=FEEDBACK_TYPES)
+    message = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"public"."feedback"'
+        verbose_name = "Feedback"
+        verbose_name_plural = "Feedbacks"
+
+    def __str__(self):
+        return f"{self.feedback_type} by {self.user or 'Anonymous'} at {self.created_at}"
