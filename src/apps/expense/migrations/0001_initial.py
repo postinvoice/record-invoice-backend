@@ -14,6 +14,10 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.RunSQL(
+            'CREATE SCHEMA IF NOT EXISTS expense_data;',
+            reverse_sql=migrations.RunSQL.noop
+        ),
         migrations.CreateModel(
             name='Category',
             fields=[

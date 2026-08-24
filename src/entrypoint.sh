@@ -6,9 +6,12 @@ if [ "${DEVELOPMENT:-}" = "prod" ] || [ "${ENV:-}" = "production" ] || [ "${DJAN
 fi
 
 # Run migrations (optional but recommended)
-python manage.py collectstatic --noinput
-python manage.py migrate --noinput
-echo "migration successfull"
+if [ "${RUN_MIGRATIONS:-true}" = "true" ]; then
+  python manage.py collectstatic --noinput
+  python manage.py migrate --noinput
+  echo "migration successfull"
+fi
+
 
 if [ $# -gt 0 ]; then
   echo "Executing command: $@"
