@@ -134,6 +134,7 @@ services:
         condition: service_healthy
     environment:
       - TZ=Asia/Kathmandu
+      - RUN_MIGRATIONS=false
     env_file:
       - ./src/config/.env
     container_name: celery_worker
@@ -152,6 +153,7 @@ services:
         condition: service_healthy
     environment:
       - TZ=Asia/Kathmandu
+      - RUN_MIGRATIONS=false
     env_file:
       - ./src/config/.env
     container_name: celery_beat
