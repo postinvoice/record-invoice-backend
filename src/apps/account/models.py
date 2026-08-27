@@ -199,6 +199,13 @@ class UserPortfolio(models.Model):
         related_name="portfolios",
     )
     name = models.CharField(max_length=255, default="Default Portfolio")
+    organization_name = models.TextField(null=True, blank=True)
+    business_category = models.CharField(
+        max_length=50,
+        choices=User.BUSINESS_CATEGORY_CHOICES,
+        null=True,
+        blank=True,
+    )
     email = models.EmailField(null=True, blank=True)
     pin = models.CharField(max_length=4, null=True, blank=True)
     is_default = models.BooleanField(default=False)

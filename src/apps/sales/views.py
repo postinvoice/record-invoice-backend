@@ -2437,6 +2437,8 @@ class PortfolioListCreateView(APIView):
                 {
                     "id": p.id,
                     "name": p.name,
+                    "organization_name": p.organization_name,
+                    "business_category": p.business_category,
                     "is_default": p.is_default,
                     "is_initial_default": p.is_initial_default,
                     "has_pin": bool(p.pin),
@@ -2446,6 +2448,9 @@ class PortfolioListCreateView(APIView):
 
     def post(self, request):
         name = request.data.get("name")
+        organization_name = request.data.get("organization_name")
+        business_category = request.data.get("business_category")
+
         if not name:
             return Response(
                 {"error": "Portfolio name is required"},
@@ -2459,11 +2464,24 @@ class PortfolioListCreateView(APIView):
             portfolio = UserPortfolio.objects.create(
                 user=request.user,
                 name=name,
+                organization_name=organization_name,
+                business_category=business_category,
                 email=None,
                 pin=None,
                 is_default=is_first,
                 is_initial_default=is_first,
             )
+
+            # Also update user profile organization_name/business_category if not set
+            user_update_fields = []
+            if organization_name and not request.user.organization_name:
+                request.user.organization_name = organization_name
+                user_update_fields.append("organization_name")
+            if business_category and not request.user.business_category:
+                request.user.business_category = business_category
+                user_update_fields.append("business_category")
+            if user_update_fields:
+                request.user.save(update_fields=user_update_fields)
 
             # Account app models
             from apps.account.models import Draft
@@ -2502,6 +2520,8 @@ class PortfolioListCreateView(APIView):
             {
                 "id": portfolio.id,
                 "name": portfolio.name,
+                "organization_name": portfolio.organization_name,
+                "business_category": portfolio.business_category,
                 "is_default": portfolio.is_default,
                 "is_initial_default": portfolio.is_initial_default,
                 "has_pin": bool(portfolio.pin),
