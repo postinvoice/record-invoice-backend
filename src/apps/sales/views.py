@@ -2366,15 +2366,16 @@ class PortfolioSwitchView(APIView):
                 )
 
         # Email verification check
-        # If target portfolio has a distinct unverified email:
+        # OTP is required to switch ONLY if the portfolio has a different email AND that email is already verified.
+        # If unverified (is_varified=False), no email, or same email as user -> no OTP required to switch.
         target_email = portfolio.email
-        is_already_verified = (
-            portfolio.is_varified
-            or not target_email
-            or bool(target_email and target_email == request.user.email and request.user.is_varified)
+        requires_switch_otp = bool(
+            target_email
+            and target_email != request.user.email
+            and portfolio.is_varified
         )
 
-        if not is_already_verified:
+        if requires_switch_otp:
             otp = request.data.get("otp")
             if not otp:
                 # Trigger OTP send to target_email automatically
@@ -2404,9 +2405,6 @@ class PortfolioSwitchView(APIView):
                         {"error": "Invalid OTP code", "otp_required": True, "email": target_email},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-                # Valid OTP! Mark portfolio verified
-                portfolio.is_varified = True
-                portfolio.save(update_fields=["is_varified"])
 
         with transaction.atomic():
             UserPortfolio.objects.filter(user=request.user).update(is_default=False)
