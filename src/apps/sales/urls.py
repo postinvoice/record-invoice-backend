@@ -21,6 +21,7 @@ from apps.sales.views import (
     PortfolioSwitchView,
     PortfolioArchiveView,
     PortfolioSetPinView,
+    PortfolioEmailUpdateView,
 )
 
 router = DefaultRouter()
@@ -55,4 +56,5 @@ urlpatterns = [
     path("portfolio/<int:pk>/switch/", PortfolioSwitchView.as_view()),
     path("portfolio/<int:pk>/archive/", PortfolioArchiveView.as_view()),
     path("portfolio/<int:pk>/set-pin/", PortfolioSetPinView.as_view()),
+    path("portfolio/<int:pk>/email/", PortfolioEmailUpdateView.as_view()),
 ]

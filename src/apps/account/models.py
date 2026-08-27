@@ -210,6 +210,7 @@ class UserPortfolio(models.Model):
     pin = models.CharField(max_length=4, null=True, blank=True)
     is_default = models.BooleanField(default=False)
     is_initial_default = models.BooleanField(default=False)
+    is_varified = models.BooleanField(default=False)
     archive = models.BooleanField(default=False)
 
     class Meta:

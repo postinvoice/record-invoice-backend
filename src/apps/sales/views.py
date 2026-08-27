@@ -2365,6 +2365,49 @@ class PortfolioSwitchView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
+        # Email verification check
+        # If target portfolio has a distinct unverified email:
+        target_email = portfolio.email
+        is_already_verified = (
+            portfolio.is_varified
+            or not target_email
+            or bool(target_email and target_email == request.user.email and request.user.is_varified)
+        )
+
+        if not is_already_verified:
+            otp = request.data.get("otp")
+            if not otp:
+                # Trigger OTP send to target_email automatically
+                from apps.account.email import send_otp
+                success, error = send_otp(target_email, request.user)
+                return Response(
+                    {
+                        "error": f"Verification code sent to {target_email}",
+                        "otp_required": True,
+                        "email": target_email,
+                        "otp_sent": bool(success),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            else:
+                from apps.account.models import OTP
+                from django.utils import timezone
+                from datetime import timedelta
+                user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+                if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                    return Response(
+                        {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": target_email},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if str(user_otp.otp) != str(otp):
+                    return Response(
+                        {"error": "Invalid OTP code", "otp_required": True, "email": target_email},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                # Valid OTP! Mark portfolio verified
+                portfolio.is_varified = True
+                portfolio.save(update_fields=["is_varified"])
+
         with transaction.atomic():
             UserPortfolio.objects.filter(user=request.user).update(is_default=False)
             portfolio.is_default = True
@@ -2428,17 +2471,25 @@ class PortfolioListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from apps.account.models import UserPortfolio, get_active_portfolio
+        from apps.account.models import UserPortfolio
 
         portfolios = UserPortfolio.objects.filter(user=request.user, archive=False)
         data = []
         for p in portfolios:
+            is_verified = (
+                p.is_varified
+                or bool(p.email and p.email == request.user.email and request.user.is_varified)
+                or not bool(p.email)
+            )
             data.append(
                 {
                     "id": p.id,
                     "name": p.name,
                     "organization_name": p.organization_name,
                     "business_category": p.business_category,
+                    "email": p.email,
+                    "is_varified": is_verified,
+                    "is_verified": is_verified,
                     "is_default": p.is_default,
                     "is_initial_default": p.is_initial_default,
                     "has_pin": bool(p.pin),
@@ -2450,6 +2501,7 @@ class PortfolioListCreateView(APIView):
         name = request.data.get("name")
         organization_name = request.data.get("organization_name")
         business_category = request.data.get("business_category")
+        email = request.data.get("email")
 
         if not name:
             return Response(
@@ -2461,15 +2513,23 @@ class PortfolioListCreateView(APIView):
 
         with transaction.atomic():
             is_first = not UserPortfolio.objects.filter(user=request.user).exists()
+            is_port_verified = False
+            if email and email == request.user.email and request.user.is_varified:
+                is_port_verified = True
+            elif not email and request.user.email and request.user.is_varified:
+                email = request.user.email
+                is_port_verified = True
+
             portfolio = UserPortfolio.objects.create(
                 user=request.user,
                 name=name,
                 organization_name=organization_name,
                 business_category=business_category,
-                email=None,
+                email=email,
                 pin=None,
                 is_default=is_first,
                 is_initial_default=is_first,
+                is_varified=is_port_verified,
             )
 
             # Also update user profile organization_name/business_category if not set
@@ -2522,6 +2582,9 @@ class PortfolioListCreateView(APIView):
                 "name": portfolio.name,
                 "organization_name": portfolio.organization_name,
                 "business_category": portfolio.business_category,
+                "email": portfolio.email,
+                "is_varified": portfolio.is_varified,
+                "is_verified": portfolio.is_varified,
                 "is_default": portfolio.is_default,
                 "is_initial_default": portfolio.is_initial_default,
                 "has_pin": bool(portfolio.pin),
@@ -2557,3 +2620,79 @@ class PortfolioSetPinView(APIView):
             {"message": "PIN updated successfully"},
             status=status.HTTP_200_OK
         )
+
+
+class PortfolioEmailUpdateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            from apps.account.models import UserPortfolio
+            portfolio = UserPortfolio.objects.get(id=pk, user=request.user, archive=False)
+        except UserPortfolio.DoesNotExist:
+            return Response(
+                {"error": "Portfolio not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        email = request.data.get("email")
+        otp = request.data.get("otp")
+
+        if not email:
+            return Response(
+                {"error": "Email is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # If email is same as user's verified email, no OTP is needed
+        if email == request.user.email and request.user.is_varified:
+            portfolio.email = email
+            portfolio.is_varified = True
+            portfolio.save(update_fields=["email", "is_varified"])
+            return Response(
+                {"message": "Email updated successfully", "is_verified": True, "email": email},
+                status=status.HTTP_200_OK,
+            )
+
+        if not otp:
+            portfolio.email = email
+            portfolio.is_varified = False
+            portfolio.save(update_fields=["email", "is_varified"])
+
+            from apps.account.email import send_otp
+            success, error = send_otp(email, request.user)
+            if error:
+                return Response(
+                    {"error": "Failed to send verification code. Please check the email.", "detail": str(error)},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response(
+                {
+                    "message": f"Verification code sent to {email}",
+                    "otp_required": True,
+                    "email": email,
+                },
+                status=status.HTTP_200_OK,
+            )
+        else:
+            from apps.account.models import OTP
+            from django.utils import timezone
+            from datetime import timedelta
+            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                return Response(
+                    {"error": "OTP expired. Please request a new code.", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if str(user_otp.otp) != str(otp):
+                return Response(
+                    {"error": "Invalid OTP code", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            portfolio.email = email
+            portfolio.is_varified = True
+            portfolio.save(update_fields=["email", "is_varified"])
+            return Response(
+                {"message": "Email verified and updated successfully", "is_verified": True, "email": email},
+                status=status.HTTP_200_OK,
+            )

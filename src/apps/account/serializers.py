@@ -271,8 +271,10 @@ from django.db import transaction
 class UserProfileViewSerializer(serializers.ModelSerializer):
     portfolio_id = serializers.SerializerMethodField()
     portfolio_name = serializers.SerializerMethodField()
+    portfolio_email = serializers.SerializerMethodField()
     prompt_pin_creation = serializers.SerializerMethodField()
     port_set = serializers.SerializerMethodField()
+    email_verified = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -286,8 +288,11 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "address",
             "portfolio_id",
             "portfolio_name",
+            "portfolio_email",
             "prompt_pin_creation",
-            "port_set"
+            "port_set",
+            "email_verified",
+            "is_varified",
         ]
 
     def get_portfolio_id(self, obj):
@@ -299,6 +304,20 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         from apps.account.models import get_active_portfolio
         port = get_active_portfolio(obj)
         return port.name if port else None
+
+    def get_portfolio_email(self, obj):
+        from apps.account.models import get_active_portfolio
+        port = get_active_portfolio(obj)
+        return port.email if port and port.email else obj.email
+
+    def get_email_verified(self, obj):
+        from apps.account.models import get_active_portfolio
+        port = get_active_portfolio(obj)
+        if port and port.email:
+            if port.email == obj.email and obj.is_varified:
+                return True
+            return bool(port.is_varified)
+        return bool(obj.is_varified)
 
     def get_prompt_pin_creation(self, obj):
         return False
