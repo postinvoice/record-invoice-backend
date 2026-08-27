@@ -574,11 +574,11 @@ class SendOtpView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        email = request.data.get("email") or request.user.email
+        email = request.user.email
 
         if not email:
             return Response(
-                {"error": "Email is required"},
+                {"error": "No registered email found for this user account."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -595,7 +595,10 @@ class SendOtpView(APIView):
 
         if success:
             return Response(
-                {"message": f"Otp has been successfully sent to {email}"},
+                {
+                    "message": f"Otp has been successfully sent to registered email {email}",
+                    "email": email,
+                },
                 status=status.HTTP_200_OK,
             )
 
@@ -626,7 +629,9 @@ class VerifyOtpView(APIView):
 
         current_time = timezone.now()
         try:
-            if username and email:
+            if request.user and request.user.is_authenticated:
+                user = request.user
+            elif username and email:
                 user = User.objects.get(email=email, username=username)
             elif username:
                 user = User.objects.get(username=username)
