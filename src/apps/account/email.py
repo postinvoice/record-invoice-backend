@@ -16,7 +16,7 @@ def send_otp(email, user):
         user.otp = otp
         user.save()
 
-        subject = "Sita Sweet Home Production"
+        subject = "Record Invoice"
         message = f"Your otp is {otp}. Do not share this otp."
 
         send_email_task.delay(subject, message, [email])

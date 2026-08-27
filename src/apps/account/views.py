@@ -525,7 +525,14 @@ class SendOtpView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        email = request.user.email
+        email = request.data.get("email") or request.user.email
+
+        if not email:
+            return Response(
+                {"error": "Email is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         success, error = send_otp(email, request.user)
 
         if error:
@@ -539,7 +546,7 @@ class SendOtpView(APIView):
 
         if success:
             return Response(
-                {"message": f"Otp has been successfully send to {email}"},
+                {"message": f"Otp has been successfully sent to {email}"},
                 status=status.HTTP_200_OK,
             )
 
