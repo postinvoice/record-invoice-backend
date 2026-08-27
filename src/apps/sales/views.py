@@ -2445,25 +2445,60 @@ class PortfolioArchiveView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
-        with transaction.atomic():
-            portfolio.archive = True
-            portfolio.save()
+        email = portfolio.email or request.user.email
+        otp = request.data.get("otp")
 
-            if portfolio.is_default:
-                portfolio.is_default = False
+        if not otp:
+            from apps.account.email import send_otp
+            success, error = send_otp(email, request.user)
+            if error:
+                return Response(
+                    {"error": "Failed to send verification code. Please check email.", "detail": str(error)},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response(
+                {
+                    "message": f"Verification code sent to {email}",
+                    "otp_required": True,
+                    "email": email,
+                },
+                status=status.HTTP_200_OK
+            )
+        else:
+            from apps.account.models import OTP
+            from django.utils import timezone
+            from datetime import timedelta
+            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                return Response(
+                    {"error": "OTP expired. Please request a new code.", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            if str(user_otp.otp) != str(otp):
+                return Response(
+                    {"error": "Invalid OTP code", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            with transaction.atomic():
+                portfolio.archive = True
                 portfolio.save()
-                
-                initial_default = UserPortfolio.objects.filter(
-                    user=request.user, is_initial_default=True
-                ).first()
-                if initial_default:
-                    initial_default.is_default = True
-                    initial_default.save()
 
-        return Response(
-            {"message": "Portfolio archived successfully"},
-            status=status.HTTP_200_OK
-        )
+                if portfolio.is_default:
+                    portfolio.is_default = False
+                    portfolio.save()
+                    
+                    next_port = UserPortfolio.objects.filter(
+                        user=request.user, archive=False
+                    ).first()
+                    if next_port:
+                        next_port.is_default = True
+                        next_port.save()
+
+            return Response(
+                {"message": "Portfolio archived successfully"},
+                status=status.HTTP_200_OK
+            )
 
 
 

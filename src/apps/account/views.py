@@ -417,36 +417,85 @@ class CustomRefreshTokenView(TokenRefreshView):
 @api_view(["POST"])
 def reset_profile(request):
     user = request.user
-    password = request.query_params.get("password")
+    if not user or not user.is_authenticated:
+        return Response({"error": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
 
+    password = request.data.get("password") if isinstance(request.data, dict) else None
     if not password:
-        raise ValidationError("Password is required")
-    if not user.check_password(password):
-        raise ValidationError("Wrong Password")
-    try:
-        from apps.account.models import get_active_portfolio
-        with transaction.atomic():
-            active_port = get_active_portfolio(user)
-            if active_port:
-                active_port.archive = True
-                active_port.is_default = False
-                active_port.save()
+        password = request.query_params.get("password")
 
+    if password and not user.check_password(password):
+        return Response({"error": "Wrong Password"}, status=status.HTTP_400_BAD_REQUEST)
+
+    from apps.account.models import get_active_portfolio
+    active_port = get_active_portfolio(user)
+    email = (active_port.email if active_port and active_port.email else user.email)
+
+    otp = request.data.get("otp") if isinstance(request.data, dict) else None
+
+    if not otp:
+        if not email:
             return Response(
-                {
-                    "detail": "Profile reset successful.",
-                    "portfolio_archived": True,
-                },
-                status=status.HTTP_200_OK
+                {"error": "No email found associated with this account or portfolio."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
-
-    except Exception as e:
+        from apps.account.email import send_otp
+        success, error = send_otp(email, user)
+        if error:
+            return Response(
+                {"error": "Failed to send verification code to email", "detail": str(error)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
         return Response(
             {
-                "detail": f"Profile reset failed: {e}",
+                "message": f"Verification code sent to {email}",
+                "otp_required": True,
+                "email": email,
+                "portfolio_name": active_port.name if active_port else "Active Portfolio",
             },
-            status=status.HTTP_400_BAD_REQUEST,
+            status=status.HTTP_200_OK,
         )
+    else:
+        from apps.account.models import OTP
+        from django.utils import timezone
+        from datetime import timedelta
+        user_otp = OTP.objects.filter(user=user).order_by("created_at").last()
+        if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+            return Response(
+                {"error": "OTP expired. Please request a new code.", "otp_required": True},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if str(user_otp.otp) != str(otp):
+            return Response(
+                {"error": "Invalid OTP code", "otp_required": True},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            from apps.account.models import UserPortfolio
+            with transaction.atomic():
+                if active_port:
+                    active_port.archive = True
+                    active_port.is_default = False
+                    active_port.save()
+
+                    next_port = UserPortfolio.objects.filter(user=user, archive=False).first()
+                    if next_port:
+                        next_port.is_default = True
+                        next_port.save()
+
+                return Response(
+                    {
+                        "detail": "Active portfolio deleted successfully.",
+                        "portfolio_archived": True,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+        except Exception as e:
+            return Response(
+                {"error": f"Reset failed: {e}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
 
 class UserChangePasswordView(APIView):
