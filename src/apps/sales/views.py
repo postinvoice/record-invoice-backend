@@ -2668,32 +2668,33 @@ class PortfolioEmailUpdateView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
-        email = request.data.get("email")
+        new_email = request.data.get("email")
         otp = request.data.get("otp")
 
-        if not email:
+        if not new_email:
             return Response(
                 {"error": "Email is required"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # If email is same as user's verified email, no OTP is needed
-        if email == request.user.email and request.user.is_varified:
-            portfolio.email = email
-            portfolio.is_varified = True
-            portfolio.save(update_fields=["email", "is_varified"])
-            return Response(
-                {"message": "Email updated successfully", "is_verified": True, "email": email},
-                status=status.HTTP_200_OK,
-            )
+        new_email = str(new_email).strip()
 
+        is_currently_verified = (
+            portfolio.is_varified
+            or bool(portfolio.email and portfolio.email == request.user.email and request.user.is_varified)
+        )
+
+        # OTP is always required for updating portfolio email
         if not otp:
-            portfolio.email = email
-            portfolio.is_varified = False
-            portfolio.save(update_fields=["email", "is_varified"])
+            # If current registered email is verified, send OTP to the verified registered email
+            # If unverified, send OTP directly to new_email (from frontend)
+            if is_currently_verified and portfolio.email:
+                target_email = portfolio.email
+            else:
+                target_email = new_email
 
             from apps.account.email import send_otp
-            success, error = send_otp(email, request.user)
+            success, error = send_otp(target_email, request.user)
             if error:
                 return Response(
                     {"error": "Failed to send verification code. Please check the email.", "detail": str(error)},
@@ -2701,9 +2702,11 @@ class PortfolioEmailUpdateView(APIView):
                 )
             return Response(
                 {
-                    "message": f"Verification code sent to {email}",
+                    "message": f"Verification code sent to {target_email}",
                     "otp_required": True,
-                    "email": email,
+                    "email": target_email,
+                    "target_email": target_email,
+                    "is_registered_verified": is_currently_verified,
                 },
                 status=status.HTTP_200_OK,
             )
@@ -2722,10 +2725,16 @@ class PortfolioEmailUpdateView(APIView):
                     {"error": "Invalid OTP code", "otp_required": True},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            portfolio.email = email
+            portfolio.email = new_email
             portfolio.is_varified = True
             portfolio.save(update_fields=["email", "is_varified"])
+
+            if portfolio.is_default:
+                request.user.email = new_email
+                request.user.is_varified = True
+                request.user.save(update_fields=["email", "is_varified"])
+
             return Response(
-                {"message": "Email verified and updated successfully", "is_verified": True, "email": email},
+                {"message": "Email verified and updated successfully", "is_verified": True, "email": new_email},
                 status=status.HTTP_200_OK,
             )
