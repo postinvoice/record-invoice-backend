@@ -574,15 +574,39 @@ class SendOtpView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        email = request.user.email
+        from apps.account.models import get_active_portfolio
+        active_port = get_active_portfolio(request.user)
 
-        if not email:
+        registered_email = active_port.email if (active_port and active_port.email) else request.user.email
+
+        # Check if the registered email of that portfolio is verified
+        is_registered_verified = False
+        if active_port and active_port.email:
+            if active_port.email == request.user.email and request.user.is_varified:
+                is_registered_verified = True
+            else:
+                is_registered_verified = bool(active_port.is_varified)
+        else:
+            is_registered_verified = bool(request.user.is_varified)
+
+        frontend_email = request.data.get("email") if isinstance(request.data, dict) else None
+        if frontend_email:
+            frontend_email = frontend_email.strip()
+
+        # If email registered is verified for that portfolio, send OTP to registered email.
+        # If unverified, send OTP directly to the email sent by frontend.
+        if is_registered_verified and registered_email:
+            target_email = registered_email
+        else:
+            target_email = frontend_email or registered_email
+
+        if not target_email:
             return Response(
-                {"error": "No registered email found for this user account."},
+                {"error": "No email provided or registered for this account."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        success, error = send_otp(email, request.user)
+        success, error = send_otp(target_email, request.user)
 
         if error:
             return Response(
@@ -596,8 +620,9 @@ class SendOtpView(APIView):
         if success:
             return Response(
                 {
-                    "message": f"Otp has been successfully sent to registered email {email}",
-                    "email": email,
+                    "message": f"Otp has been successfully sent to {target_email}",
+                    "email": target_email,
+                    "is_registered_verified": is_registered_verified,
                 },
                 status=status.HTTP_200_OK,
             )
@@ -653,7 +678,19 @@ class VerifyOtpView(APIView):
 
         if time_difference < timedelta(minutes=5):
             if int(last_otp.otp) == int(otp):
+                submitted_email = request.data.get("email") if isinstance(request.data, dict) else None
+                if submitted_email and str(submitted_email).strip():
+                    user.email = str(submitted_email).strip()
                 user.is_varified = True
+                user.save()
+
+                from apps.account.models import get_active_portfolio
+                active_port = get_active_portfolio(user)
+                if active_port:
+                    if submitted_email and str(submitted_email).strip():
+                        active_port.email = str(submitted_email).strip()
+                    active_port.is_varified = True
+                    active_port.save()
 
                 active_tokens_count = UserToken.objects.filter(user=user).count()
 
