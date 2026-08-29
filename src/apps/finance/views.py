@@ -3,8 +3,9 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
 from django.db import IntegrityError
+from django.db.models import Q
 
-from apps.account.models import get_active_portfolio
+from apps.account.models import get_active_portfolio, UserPortfolio
 from apps.finance.models import Party, LiabilityCategory, Liability, LiabilityPayment
 from apps.finance.serializers import (
     PartySerializer,
@@ -12,6 +13,13 @@ from apps.finance.serializers import (
     LiabilitySerializer,
     LiabilityPaymentSerializer,
 )
+
+
+def _get_user_portfolio(user):
+    port = get_active_portfolio(user)
+    if not port:
+        port = UserPortfolio.objects.filter(user=user).first()
+    return port
 
 
 # ---------------------------------------------------------------------------
@@ -30,7 +38,7 @@ class PartyView(APIView):
         if request.data["type"] == "bank":
             request.data["is_bank"] = False
 
-        active_port = get_active_portfolio(request.user)
+        active_port = _get_user_portfolio(request.user)
         serializer = PartySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -44,14 +52,19 @@ class PartyView(APIView):
 
     def get(self, request):
         active_port = get_active_portfolio(request.user)
-        queryset = Party.objects.filter(user=request.user, port=active_port)
+        queryset = Party.objects.filter(user=request.user)
+        if active_port:
+            queryset = queryset.filter(Q(port=active_port) | Q(port__isnull=True))
         serializer = PartySerializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def patch(self, request, id):
         active_port = get_active_portfolio(request.user)
         try:
-            party = Party.objects.get(id=id, user=request.user, port=active_port)
+            if active_port:
+                party = Party.objects.get(Q(id=id, user=request.user) & (Q(port=active_port) | Q(port__isnull=True)))
+            else:
+                party = Party.objects.get(id=id, user=request.user)
         except Party.DoesNotExist:
             return Response({"detail": "Party not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = PartySerializer(party, request.data, partial=True)
@@ -63,7 +76,10 @@ class PartyView(APIView):
             raise ValidationError("Id is required")
         active_port = get_active_portfolio(request.user)
         try:
-            party = Party.objects.get(id=id, user=request.user, port=active_port)
+            if active_port:
+                party = Party.objects.get(Q(id=id, user=request.user) & (Q(port=active_port) | Q(port__isnull=True)))
+            else:
+                party = Party.objects.get(id=id, user=request.user)
         except Party.DoesNotExist:
             return Response({"detail": "Party not found."}, status=status.HTTP_404_NOT_FOUND)
         party.delete()
@@ -79,14 +95,16 @@ class LiabilityCategoryView(APIView):
 
     def get(self, request):
         active_port = get_active_portfolio(request.user)
-        qs = LiabilityCategory.objects.filter(user=request.user, port=active_port)
+        qs = LiabilityCategory.objects.filter(user=request.user)
+        if active_port:
+            qs = qs.filter(Q(port=active_port) | Q(port__isnull=True))
         return Response(
             LiabilityCategorySerializer(qs, many=True).data,
             status=status.HTTP_200_OK,
         )
 
     def post(self, request):
-        active_port = get_active_portfolio(request.user)
+        active_port = _get_user_portfolio(request.user)
         serializer = LiabilityCategorySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -101,7 +119,10 @@ class LiabilityCategoryView(APIView):
     def patch(self, request, id):
         active_port = get_active_portfolio(request.user)
         try:
-            category = LiabilityCategory.objects.get(id=id, user=request.user, port=active_port)
+            if active_port:
+                category = LiabilityCategory.objects.get(Q(id=id, user=request.user) & (Q(port=active_port) | Q(port__isnull=True)))
+            else:
+                category = LiabilityCategory.objects.get(id=id, user=request.user)
         except LiabilityCategory.DoesNotExist:
             return Response({"detail": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = LiabilityCategorySerializer(category, data=request.data, partial=True)
@@ -112,7 +133,10 @@ class LiabilityCategoryView(APIView):
     def delete(self, request, id):
         active_port = get_active_portfolio(request.user)
         try:
-            category = LiabilityCategory.objects.get(id=id, user=request.user, port=active_port)
+            if active_port:
+                category = LiabilityCategory.objects.get(Q(id=id, user=request.user) & (Q(port=active_port) | Q(port__isnull=True)))
+            else:
+                category = LiabilityCategory.objects.get(id=id, user=request.user)
         except LiabilityCategory.DoesNotExist:
             return Response({"detail": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
         category.delete()
@@ -128,19 +152,26 @@ class LiabilityView(APIView):
 
     def _get_queryset(self, request):
         active_port = get_active_portfolio(request.user)
-        qs = Liability.objects.select_related("category", "party").filter(
-            user=request.user, port=active_port
-        )
+        qs = Liability.objects.select_related("category", "party").filter(user=request.user)
+        if active_port:
+            qs = qs.filter(Q(port=active_port) | Q(port__isnull=True))
+
         # Filters
         liability_type = request.query_params.get("type")
         cat_id = request.query_params.get("category")
         status_filter = request.query_params.get("status")
+        from_date = request.query_params.get("from_date")
+        to_date = request.query_params.get("to_date")
         if liability_type:
             qs = qs.filter(liability_type=liability_type)
         if cat_id:
             qs = qs.filter(category_id=cat_id)
         if status_filter:
             qs = qs.filter(status=status_filter)
+        if from_date:
+            qs = qs.filter(Q(start_date__gte=from_date) | (Q(start_date__isnull=True) & Q(created_at__date__gte=from_date)))
+        if to_date:
+            qs = qs.filter(Q(start_date__lte=to_date) | (Q(start_date__isnull=True) & Q(created_at__date__lte=to_date)))
         return qs, active_port
 
     def get(self, request, id=None):
@@ -154,7 +185,7 @@ class LiabilityView(APIView):
         return Response(LiabilitySerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        active_port = get_active_portfolio(request.user)
+        active_port = _get_user_portfolio(request.user)
         serializer = LiabilitySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         instance = serializer.save(user=request.user, port=active_port)
@@ -195,7 +226,11 @@ class LiabilityPaymentView(APIView):
     def _get_liability(self, request, liability_id):
         active_port = get_active_portfolio(request.user)
         try:
-            return Liability.objects.get(id=liability_id, user=request.user, port=active_port)
+            if active_port:
+                return Liability.objects.get(
+                    Q(id=liability_id, user=request.user) & (Q(port=active_port) | Q(port__isnull=True))
+                )
+            return Liability.objects.get(id=liability_id, user=request.user)
         except Liability.DoesNotExist:
             return None
 
@@ -272,9 +307,12 @@ class LiabilityInterestView(APIView):
     def get(self, request, liability_id):
         active_port = get_active_portfolio(request.user)
         try:
-            liability = Liability.objects.get(
-                id=liability_id, user=request.user, port=active_port
-            )
+            if active_port:
+                liability = Liability.objects.get(
+                    Q(id=liability_id, user=request.user) & (Q(port=active_port) | Q(port__isnull=True))
+                )
+            else:
+                liability = Liability.objects.get(id=liability_id, user=request.user)
         except Liability.DoesNotExist:
             return Response({"detail": "Liability not found."}, status=status.HTTP_404_NOT_FOUND)
 
