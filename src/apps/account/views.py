@@ -20,7 +20,7 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
-from apps.account.email import send_otp, forgot_password_send_otp
+from apps.account.email import send_otp, forgot_password_send_otp, send_forgot_username_email
 from apps.account.models import User, OTP, UserToken, BlacklistedToken, Draft, Feedback
 from apps.account.renderers import UserRenderer
 from apps.account.serializers import (
@@ -31,6 +31,7 @@ from apps.account.serializers import (
     SendResetPasswordEmailViewSerializer,
     DraftSerializer,
     FeedbackSerializer,
+    ForgotUsernameSerializer,
 )
 
 # from apps.account.models import UserEncryptionKey
@@ -642,6 +643,39 @@ class SendResetPasswordOtpView(APIView):
             {"message": f"Otp has been successfully send to {email}"},
             status=status.HTTP_200_OK,
         )
+
+
+class ForgotUsernameView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        serializer = ForgotUsernameSerializer(data=request.data)
+        if not serializer.is_valid():
+            return Response(
+                serializer.errors,
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        email = serializer.validated_data.get("email")
+        try:
+            send_forgot_username_email(email)
+            return Response(
+                {"message": f"Username(s) associated with {email} have been sent to your email."},
+                status=status.HTTP_200_OK,
+            )
+        except ValidationError as e:
+            error_message = e.detail if hasattr(e, "detail") else str(e)
+            if isinstance(error_message, list) and error_message:
+                error_message = str(error_message[0])
+            return Response(
+                {"error": error_message},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except Exception as e:
+            return Response(
+                {"error": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
 
 
 class VerifyOtpView(APIView):

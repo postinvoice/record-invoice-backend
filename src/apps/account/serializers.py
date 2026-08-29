@@ -444,3 +444,11 @@ class FeedbackSerializer(serializers.ModelSerializer):
         model = Feedback
         fields = ['id', 'feedback_type', 'message', 'created_at']
         read_only_fields = ['id', 'created_at']
+
+
+class ForgotUsernameSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=255)
+
+    class Meta:
+        fields = ["email"]
+

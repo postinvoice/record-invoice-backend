@@ -2068,18 +2068,7 @@ def get_top_clients(user_id, port_id, fiscal_year=None):
     if not fiscal_year:
         fiscal_year = get_nepal_fiscal_year()
     query = """
-        SELECT
-            inv.fiscal_year,
-            c.id AS client_id,
-            c.client_name,
-            SUM(inv.total_amount) AS total_sales
-        FROM sales_data.client c
-        JOIN sales_data.invoice inv ON c.id = inv.client_id
-        WHERE c.user_id = %s
-          AND inv.port_id = %s
-          AND inv.fiscal_year = %s
-        GROUP BY c.id, c.client_name, inv.fiscal_year
-        ORDER BY total_sales DESC;
+        SELECT * FROM sales_data.top_clients(%s, %s, %s);
     """
     with connection.cursor() as cursor:
         cursor.execute(query, [user_id, port_id, fiscal_year])

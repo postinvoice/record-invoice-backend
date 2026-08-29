@@ -19,6 +19,7 @@ from apps.account.views import (
     NetSummaryAPIView,
     TriggerInvoiceDueStatusView,
     FeedbackView,
+    ForgotUsernameView,
 )
 # from .views import UserProfileView
 
@@ -31,6 +32,8 @@ urlpatterns = [
     path("send-otp/", SendOtpView.as_view()),
     path("check-password/", CheckPasswordView.as_view()),
     path("send-reset-password-otp/", SendResetPasswordOtpView.as_view()),
+    path("forgot-username/", ForgotUsernameView.as_view(), name="forgot-username"),
+    path("send-forgot-username/", ForgotUsernameView.as_view(), name="send-forgot-username"),
     path("new-password/", NewPasswordView.as_view()),
     path("verify-otp/", VerifyOtpView.as_view(), name="verify-otp"),
     path("whoami/", UserProfileView.as_view()),

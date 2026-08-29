@@ -64,3 +64,58 @@ def forgot_password_send_otp(email, username):
         send_email_task.delay(subject, message, [email])
     except User.DoesNotExist as e:
         raise ValidationError(f"{e}")
+
+
+def send_forgot_username_email(email):
+    from django.utils.html import escape
+
+    email = email.strip()
+    users = User.objects.filter(email__iexact=email)
+
+    if not users.exists():
+        raise ValidationError("No account found with this email address.")
+
+    usernames = list(users.values_list("username", flat=True).distinct())
+
+    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:9200")
+    login_link = f"{frontend_url}/#/auth/login"
+
+    usernames_text = "\n".join([f"- {u}" for u in usernames])
+    usernames_html = "".join([f"<li style='margin-bottom: 6px; font-weight: bold; color: #1f2937;'>{escape(u)}</li>" for u in usernames])
+
+    subject = "Record Invoice – Your Username(s)"
+    message = (
+        f"Hello,\n\n"
+        f"We received a request to retrieve the username(s) associated with your email address ({email}).\n\n"
+        f"Your registered username(s):\n"
+        f"{usernames_text}\n\n"
+        f"You can log in to your account here:\n"
+        f"{login_link}\n\n"
+        f"If you did not make this request, you can safely ignore this email.\n\n"
+        f"Kind regards,\n"
+        f"Record Invoice\n"
+    )
+
+    html_message = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 8px; background-color: #ffffff;">
+        <h2 style="color: #111827; margin-top: 0;">Record Invoice</h2>
+        <p style="color: #4b5563; font-size: 15px;">Hello,</p>
+        <p style="color: #4b5563; font-size: 15px;">We received a request to retrieve the username(s) associated with your email address (<strong>{escape(email)}</strong>).</p>
+        <div style="background-color: #f3f4f6; padding: 16px 20px; border-radius: 6px; margin: 20px 0;">
+            <p style="margin: 0 0 10px 0; font-size: 14px; font-weight: 600; color: #374151;">Your registered username(s):</p>
+            <ul style="margin: 0; padding-left: 20px;">
+                {usernames_html}
+            </ul>
+        </div>
+        <p style="color: #4b5563; font-size: 15px;">
+            <a href="{login_link}" style="display: inline-block; padding: 10px 20px; background-color: #2563eb; color: #ffffff; text-decoration: none; border-radius: 5px; font-weight: 500;">Go to Login</a>
+        </p>
+        <p style="color: #6b7280; font-size: 13px; margin-top: 24px;">If you did not make this request, you can safely ignore this email.</p>
+        <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;" />
+        <p style="color: #9ca3af; font-size: 12px; margin-bottom: 0;">Kind regards,<br>Record Invoice Team</p>
+    </div>
+    """
+
+    send_email_task.delay(subject, message, [email], html_message=html_message)
+    return usernames
+
