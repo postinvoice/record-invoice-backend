@@ -582,11 +582,8 @@ class SendOtpView(APIView):
 
         # Check if the registered email of that portfolio is verified
         is_registered_verified = False
-        if active_port and active_port.email:
-            if active_port.email == request.user.email and request.user.is_varified:
-                is_registered_verified = True
-            else:
-                is_registered_verified = bool(active_port.is_varified)
+        if active_port:
+            is_registered_verified = bool(active_port.is_varified)
         else:
             is_registered_verified = bool(request.user.is_varified)
 

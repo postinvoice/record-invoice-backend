@@ -2498,11 +2498,7 @@ class PortfolioListCreateView(APIView):
         portfolios = UserPortfolio.objects.filter(user=request.user, archive=False)
         data = []
         for p in portfolios:
-            is_verified = (
-                p.is_varified
-                or bool(p.email and p.email == request.user.email and request.user.is_varified)
-                or not bool(p.email)
-            )
+            is_verified = bool(p.is_varified)
             data.append(
                 {
                     "id": p.id,
@@ -2535,12 +2531,6 @@ class PortfolioListCreateView(APIView):
 
         with transaction.atomic():
             is_first = not UserPortfolio.objects.filter(user=request.user).exists()
-            is_port_verified = False
-            if email and email == request.user.email and request.user.is_varified:
-                is_port_verified = True
-            elif not email and request.user.email and request.user.is_varified:
-                email = request.user.email
-                is_port_verified = True
 
             portfolio = UserPortfolio.objects.create(
                 user=request.user,
@@ -2551,7 +2541,7 @@ class PortfolioListCreateView(APIView):
                 pin=None,
                 is_default=is_first,
                 is_initial_default=is_first,
-                is_varified=is_port_verified,
+                is_varified=False,
             )
 
             # Also update user profile organization_name/business_category if not set
@@ -2668,10 +2658,7 @@ class PortfolioEmailUpdateView(APIView):
 
         new_email = str(new_email).strip()
 
-        is_currently_verified = (
-            portfolio.is_varified
-            or bool(portfolio.email and portfolio.email == request.user.email and request.user.is_varified)
-        )
+        is_currently_verified = bool(portfolio.is_varified)
 
         # OTP is always required for updating portfolio email
         if not otp:

@@ -150,11 +150,6 @@ class UserLoginSerializer(serializers.Serializer):
             raise serializers.ValidationError(
                 "Both username and password are required."
             )
-        user = authenticate(username=username, password=password)
-        if not user:
-            raise serializers.ValidationError("Invalid credentials.")
-
-        attrs["user"] = user
         return attrs
 
 

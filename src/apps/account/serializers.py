@@ -247,14 +247,6 @@ class UserLoginSerializer(serializers.Serializer):
                 "Both username and password are required."
             )
 
-        # Use the correct field: if your USERNAME_FIELD is email, change this
-
-        user = authenticate(username=username, password=password)
-
-        if not user:
-            raise serializers.ValidationError("Invalid credentials.")
-
-        # attrs["user"] = user
         return attrs
 
 
@@ -313,9 +305,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_email_verified(self, obj):
         from apps.account.models import get_active_portfolio
         port = get_active_portfolio(obj)
-        if port and port.email:
-            if port.email == obj.email and obj.is_varified:
-                return True
+        if port:
             return bool(port.is_varified)
         return bool(obj.is_varified)
 
