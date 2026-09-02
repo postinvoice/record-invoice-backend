@@ -1,11 +1,9 @@
 name: Record Invoice Backend CI - Production
 
 on:
+  push:
+    branches: ["master"]
   workflow_dispatch:
-
-# on:
-#   push:
-#     branches: ["master"]
 
 jobs:
   build:
@@ -41,3 +39,7 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           file: src/docker/local/Dockerfile
           no-cache: true
+
+      - name: Trigger Render Deploy Hook
+        run: |
+          curl -f -X POST "${{ secrets.RENDER_DEPLOY_HOOK_URL }}"
