@@ -300,14 +300,14 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_portfolio_email(self, obj):
         from apps.account.models import get_active_portfolio
         port = get_active_portfolio(obj)
-        return port.email if port and port.email else obj.email
+        return port.email if (port and port.email) else None
 
     def get_email_verified(self, obj):
         from apps.account.models import get_active_portfolio
         port = get_active_portfolio(obj)
         if port:
-            return bool(port.is_varified)
-        return bool(obj.is_varified)
+            return bool(port.is_varified and port.email)
+        return bool(obj.is_varified and obj.email)
 
     def get_prompt_pin_creation(self, obj):
         return False
