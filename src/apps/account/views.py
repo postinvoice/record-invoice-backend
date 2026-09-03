@@ -421,13 +421,6 @@ def reset_profile(request):
     if not user or not user.is_authenticated:
         return Response({"error": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
 
-    password = request.data.get("password") if isinstance(request.data, dict) else None
-    if not password:
-        password = request.query_params.get("password")
-
-    if password and not user.check_password(password):
-        return Response({"error": "Wrong Password"}, status=status.HTTP_400_BAD_REQUEST)
-
     from apps.account.models import get_active_portfolio
     active_port = get_active_portfolio(user)
     email = (active_port.email if active_port and active_port.email else user.email)
@@ -948,39 +941,7 @@ class CustomRefreshTokenView(TokenRefreshView):
             )
 
 
-@api_view(["POST"])
-def reset_profile(request):
-    user = request.user
-    password = request.query_params.get("password")
 
-    if not password:
-        raise ValidationError("Password is required")
-    if not user.check_password(password):
-        raise ValidationError("Wrong Password")
-    try:
-        from apps.account.models import get_active_portfolio
-        with transaction.atomic():
-            active_port = get_active_portfolio(user)
-            if active_port:
-                active_port.archive = True
-                active_port.is_default = False
-                active_port.save()
-
-            return Response(
-                {
-                    "detail": "Profile reset successful.",
-                    "portfolio_archived": True,
-                },
-                status=status.HTTP_200_OK
-            )
-
-    except Exception as e:
-        return Response(
-            {
-                "detail": f"Profile reset failed: {e}",
-            },
-            status=status.HTTP_400_BAD_REQUEST,
-        )
 
 
 class DraftView(APIView):
