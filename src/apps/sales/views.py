@@ -2365,48 +2365,43 @@ class PortfolioSwitchView(APIView):
                     status=status.HTTP_400_BAD_REQUEST
                 )
 
-        # OTP is always required for switching portfolios
-        target_email = portfolio.email or request.user.email
-        if not target_email:
-            return Response(
-                {"error": "No email address registered for this portfolio or user to send verification code."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        otp = request.data.get("otp")
-        if not otp:
-            # Trigger OTP send to target_email automatically
-            from apps.account.email import send_otp
-            success, error = send_otp(target_email, request.user)
-            if error:
+        if portfolio.email and portfolio.is_varified:
+            # OTP is required for switching to a verified portfolio
+            target_email = portfolio.email
+            otp = request.data.get("otp")
+            if not otp:
+                # Trigger OTP send to target_email automatically
+                from apps.account.email import send_otp
+                success, error = send_otp(target_email, request.user)
+                if error:
+                    return Response(
+                        {"error": f"Failed to send verification code to {target_email}", "detail": str(error)},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
                 return Response(
-                    {"error": f"Failed to send verification code to {target_email}", "detail": str(error)},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
-            return Response(
-                {
-                    "error": f"Verification code sent to {target_email}",
-                    "otp_required": True,
-                    "email": target_email,
-                    "otp_sent": bool(success),
-                },
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        else:
-            from apps.account.models import OTP
-            from django.utils import timezone
-            from datetime import timedelta
-            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
-            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
-                return Response(
-                    {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": target_email},
+                    {
+                        "error": f"Verification code sent to {target_email}",
+                        "otp_required": True,
+                        "email": target_email,
+                        "otp_sent": bool(success),
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if str(user_otp.otp) != str(otp):
-                return Response(
-                    {"error": "Invalid OTP code", "otp_required": True, "email": target_email},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
+            else:
+                from apps.account.models import OTP
+                from django.utils import timezone
+                from datetime import timedelta
+                user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+                if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                    return Response(
+                        {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": target_email},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if str(user_otp.otp) != str(otp):
+                    return Response(
+                        {"error": "Invalid OTP code", "otp_required": True, "email": target_email},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
         with transaction.atomic():
             UserPortfolio.objects.filter(user=request.user).update(is_default=False)
