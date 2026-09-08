@@ -33,7 +33,7 @@ class OrderListCreateView(APIView):
     def get(self, request):
         try:
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(request.user)
+            active_port = get_active_organization(request.user, request=request)
             queryset = Order.objects.filter(user=request.user, organization=active_port).select_related(
                 "client"
             ).prefetch_related("items__product")
@@ -122,10 +122,10 @@ class OrderDetailView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    def _get_order(self, pk, user):
+    def _get_order(self, pk, user, request=None):
         try:
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(user)
+            active_port = get_active_organization(user, request=request)
             return Order.objects.select_related("client").prefetch_related(
                 "items__product"
             ).get(pk=pk, user=user, organization=active_port)
@@ -133,12 +133,12 @@ class OrderDetailView(APIView):
             raise NotFound(f"Order with id={pk} not found.")
 
     def get(self, request, pk):
-        order = self._get_order(pk, request.user)
+        order = self._get_order(pk, request.user, request=request)
         serializer = OrderReadSerializer(order)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def put(self, request, pk):
-        order = self._get_order(pk, request.user)
+        order = self._get_order(pk, request.user, request=request)
         serializer = OrderWriteSerializer(
             order, data=request.data, context={"request": request}
         )
@@ -149,7 +149,7 @@ class OrderDetailView(APIView):
         )
 
     def patch(self, request, pk):
-        order = self._get_order(pk, request.user)
+        order = self._get_order(pk, request.user, request=request)
         serializer = OrderWriteSerializer(
             order, data=request.data, partial=True, context={"request": request}
         )
@@ -160,7 +160,7 @@ class OrderDetailView(APIView):
         )
 
     def delete(self, request, pk):
-        order = self._get_order(pk, request.user)
+        order = self._get_order(pk, request.user, request=request)
         if order.order_status not in ("PENDING", "CANCELLED"):
             raise ValidationError(
                 {
@@ -187,7 +187,7 @@ class OrderStatusUpdateView(APIView):
     def patch(self, request, pk):
         try:
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(request.user)
+            active_port = get_active_organization(request.user, request=request)
             order = Order.objects.get(pk=pk, user=request.user, organization=active_port)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={pk} not found.")

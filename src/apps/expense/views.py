@@ -25,7 +25,9 @@ class ExpenseView(APIView):
         from datetime import datetime, timedelta
         from apps.utils import parse_date_range_bs_to_ad
         
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
+        if not active_port:
+            return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
         queryset = Expense.objects.filter(user=request.user, organization=active_port)
         
         from_date_str = request.query_params.get("from_date")
@@ -65,7 +67,9 @@ class ExpenseView(APIView):
         from django.db import transaction
 
         try:
-            active_port = get_active_organization(request.user)
+            active_port = get_active_organization(request.user, request=request)
+            if not active_port:
+                return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
             with transaction.atomic():
                 for item in items:
                     item_price = float(
@@ -103,7 +107,9 @@ class ExpenseView(APIView):
     def patch(self, request, pk):
         if pk is None:
             raise ValidationError("Expense Id is required")
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
+        if not active_port:
+            return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
         try:
             expense = Expense.objects.get(id=pk, user=request.user, organization=active_port)
         except Expense.DoesNotExist:
@@ -125,7 +131,9 @@ class ExpenseView(APIView):
         if pk is None:
             raise ValidationError("Expense Id is required")
 
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
+        if not active_port:
+            return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
         try:
             expense = Expense.objects.get(id=pk, user=request.user, organization=active_port)
         except Expense.DoesNotExist:

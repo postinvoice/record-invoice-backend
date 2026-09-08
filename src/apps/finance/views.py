@@ -15,8 +15,8 @@ from apps.finance.serializers import (
 )
 
 
-def _get_user_organization(user):
-    org = get_active_organization(user)
+def _get_user_organization(user, request=None):
+    org = get_active_organization(user, request=request)
     if not org:
         org = Organization.objects.filter(user=user).first()
     return org
@@ -38,7 +38,7 @@ class PartyView(APIView):
         if request.data["type"] == "bank":
             request.data["is_bank"] = False
 
-        active_port = _get_user_organization(request.user)
+        active_port = _get_user_organization(request.user, request=request)
         serializer = PartySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -51,7 +51,7 @@ class PartyView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def get(self, request):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         queryset = Party.objects.filter(user=request.user)
         if active_port:
             queryset = queryset.filter(Q(organization=active_port) | Q(organization__isnull=True))
@@ -59,7 +59,7 @@ class PartyView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def patch(self, request, id):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         try:
             if active_port:
                 party = Party.objects.get(Q(id=id, user=request.user) & (Q(organization=active_port) | Q(organization__isnull=True)))
@@ -74,7 +74,7 @@ class PartyView(APIView):
     def delete(self, request, id):
         if id is None:
             raise ValidationError("Id is required")
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         try:
             if active_port:
                 party = Party.objects.get(Q(id=id, user=request.user) & (Q(organization=active_port) | Q(organization__isnull=True)))
@@ -94,7 +94,7 @@ class LiabilityCategoryView(APIView):
     """CRUD for user-owned liability categories."""
 
     def get(self, request):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         qs = LiabilityCategory.objects.filter(user=request.user)
         if active_port:
             qs = qs.filter(Q(organization=active_port) | Q(organization__isnull=True))
@@ -117,7 +117,7 @@ class LiabilityCategoryView(APIView):
         return Response(serializer.data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         try:
             if active_port:
                 category = LiabilityCategory.objects.get(Q(id=id, user=request.user) & (Q(organization=active_port) | Q(organization__isnull=True)))
@@ -131,7 +131,7 @@ class LiabilityCategoryView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         try:
             if active_port:
                 category = LiabilityCategory.objects.get(Q(id=id, user=request.user) & (Q(organization=active_port) | Q(organization__isnull=True)))
@@ -151,7 +151,7 @@ class LiabilityView(APIView):
     """CRUD for liabilities/loans."""
 
     def _get_queryset(self, request):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         qs = Liability.objects.select_related("category", "party").filter(user=request.user)
         if active_port:
             qs = qs.filter(Q(organization=active_port) | Q(organization__isnull=True))
@@ -224,7 +224,7 @@ class LiabilityPaymentView(APIView):
     """Record and list payments for a specific liability."""
 
     def _get_liability(self, request, liability_id):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         try:
             if active_port:
                 return Liability.objects.get(
@@ -305,7 +305,7 @@ class LiabilityInterestView(APIView):
     """Returns a detailed interest breakdown for a specific liability."""
 
     def get(self, request, liability_id):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         try:
             if active_port:
                 liability = Liability.objects.get(

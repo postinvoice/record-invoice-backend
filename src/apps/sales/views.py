@@ -72,7 +72,7 @@ class salesCount(ReadOnlyModelViewSet):
         from_date = request.query_params.get("from_date", None)
         to_date = request.query_params.get("to_date", None)
 
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
 
         def get_sales_data(filter_kwargs):
             qs = Invoice.objects.filter(Q(**filter_kwargs) & Q(user=request.user, organization=active_port))
@@ -506,7 +506,7 @@ class ClientView(APIView):
                 )
 
         try:
-            active_port = get_active_organization(request.user)
+            active_port = get_active_organization(request.user, request=request)
             if pk:
                 # Get single client
                 client = Client.objects.get(id=pk, user=request.user, organization=active_port)
@@ -576,7 +576,7 @@ class ClientView(APIView):
             instances = []
 
             try:
-                active_port = get_active_organization(request.user)
+                active_port = get_active_organization(request.user, request=request)
                 with transaction.atomic():
                     for item_data in serializer.validated_data:
                         item_data["user"] = request.user
@@ -618,7 +618,7 @@ class ClientView(APIView):
             if pk is None:
                 raise ValidationError("client_id must be provided to update")
 
-            active_port = get_active_organization(request.user)
+            active_port = get_active_organization(request.user, request=request)
             client = Client.objects.get(id=pk, user=request.user, organization=active_port)
             serializer = ClientSerializer(client, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
@@ -647,7 +647,7 @@ class ClientView(APIView):
             )
 
     def delete(self, request, pk=None):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         client = Client.objects.get(id=pk, user=request.user, organization=active_port)
         try:
             client.delete()
@@ -695,7 +695,7 @@ class ProductView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk=None):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         if pk is None:
             units = Product.objects.filter(user=request.user, organization=active_port)
             if units:
@@ -725,7 +725,7 @@ class ProductView(APIView):
         serializer = ProductSerializer(data=request.data, many=True)
         if serializer.is_valid():
             try:
-                active_port = get_active_organization(request.user)
+                active_port = get_active_organization(request.user, request=request)
                 with transaction.atomic():
                     serializer.save(user=request.user, organization=active_port)
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
@@ -743,7 +743,7 @@ class ProductView(APIView):
         if pk is None:
             raise ValidationError("Id is required")
 
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         product = Product.objects.get(id=pk, user=request.user, organization=active_port)
         serializer = ProductSerializer(product, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -758,7 +758,7 @@ class ProductView(APIView):
         if pk is None:
             raise ValidationError("Product Id is required")
 
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         product = Product.objects.get(id=pk, user=request.user, organization=active_port)
         product.delete()
         return Response(
@@ -805,7 +805,7 @@ class InvoiceAPIView(APIView):
                 except IntegrityError as e:
                     raise IntegrityError(e)
 
-                active_port = get_active_organization(request.user)
+                active_port = get_active_organization(request.user, request=request)
                 invoice = serializer.save(user=request.user, organization=active_port)
                 products = request.data.get("products", None)
 
@@ -967,7 +967,7 @@ class InvoiceAPIView(APIView):
         if from_date and to_date is None:
             raise ValidationError({"detail": "From date and To date is required"})
             
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         if pk is not None:
             filters = {"bill_number": pk, "user": request.user, "organization": active_port}
             if start_datetime and end_datetime:
@@ -1206,7 +1206,7 @@ class InvoiceAPIView(APIView):
                     today_str = request_data.get("date")
                     now = datetime.now().time().strftime("%H:%M:%S")
                     request_data["date"] = f"{today_str}T{now}"
-                active_port = get_active_organization(request.user)
+                active_port = get_active_organization(request.user, request=request)
                 invoice = Invoice.objects.get(id=pk, user=request.user, organization=active_port)
                 serializer = InvoiceSerializer(invoice, data=request_data, partial=True)
                 try:
@@ -1421,7 +1421,7 @@ class InvoiceAPIView(APIView):
             )
 
         try:
-            active_port = get_active_organization(request.user)
+            active_port = get_active_organization(request.user, request=request)
             invoice = Invoice.objects.get(id=pk, user=request.user, organization=active_port)
             invoice.delete()
             return Response("Deleted", status=status.HTTP_200_OK)
@@ -1701,7 +1701,7 @@ class SalesPurchaseChartViewSet(ReadOnlyModelViewSet):
         trunc = TruncDate if period == "daily" else TruncMonth
         client = request.query_params.get("client")
 
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         invoice_filters = {"user": request.user, "organization": active_port}
         purchase_filters = {"user": request.user, "organization": active_port}
         expense_filters = {"user": request.user, "organization": active_port}
@@ -1749,7 +1749,7 @@ class LedgerViewSet(ReadOnlyModelViewSet):
         client_id = request.query_params.get("client_id", None)
         from_date = request.query_params.get("from_date").replace("/", "-")
         to_date = request.query_params.get("to_date").replace("/", "-")
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
 
         if client_id:
             invoice_qs = Invoice.objects.filter(
@@ -1893,7 +1893,7 @@ class LedgerViewSet(ReadOnlyModelViewSet):
 class SalesProductView(APIView):
     def get(self, request):
         client = request.query_params.get("client", None)
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         filter_kwargs = {"user": request.user, "invoice__organization": active_port}
         if client:
             filter_kwargs = {"user": request.user, "invoice__client__id": client, "invoice__organization": active_port}
@@ -1932,7 +1932,7 @@ class CreditNoteAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         credit_notes = CreditNote.objects.filter(user=request.user, organization=active_port)
         serializer = CreditNoteSerializer(
             credit_notes, many=True, context={"request": request}
@@ -1987,7 +1987,7 @@ class CreditNoteAPIView(APIView):
                 )
                 serializer.is_valid(raise_exception=True)
 
-                active_port = get_active_organization(request.user)
+                active_port = get_active_organization(request.user, request=request)
                 credit_note = serializer.save(user=request.user, organization=active_port)
 
                 for product_data in request.data["products"]:
@@ -2050,7 +2050,7 @@ class CreditNoteAPIView(APIView):
 
 class YtoClaimAPIView(APIView):
     def get(self, request):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         credit_notes = YtoClaim.objects.filter(user=request.user, invoice__organization=active_port)
         serializer = YTOSerializer(credit_notes, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -2058,7 +2058,7 @@ class YtoClaimAPIView(APIView):
 
 class ClientSupprtAPIView(APIView):
     def get(self, request):
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         credit_notes = Support.objects.filter(user=request.user, invoice__organization=active_port)
         serializer = SupportSerializer(credit_notes, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -2080,7 +2080,7 @@ def get_top_clients(user_id, organization_id, fiscal_year=None):
 class TopClientsApiView(APIView):
     def get(self, request):
         fiscal_year = request.query_params.get("fiscal_year")
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         clients = get_top_clients(request.user.id, active_port.id, fiscal_year)
         return Response(clients, status=status.HTTP_200_OK)
 
@@ -2205,7 +2205,7 @@ class MonthlySalesDuesOverDues(APIView):
         from_date = request.query_params.get("from_date")
         to_date = request.query_params.get("to_date")
         client_id = request.query_params.get("client", None)
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
 
         if from_date and to_date:
             from_date_cleaned = from_date.replace("/", "-")
@@ -2318,7 +2318,7 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
         user_id = request.user.id
         client = request.query_params.get("client", None)
         try:
-            active_port = get_active_organization(request.user)
+            active_port = get_active_organization(request.user, request=request)
             data = self.sales_product_monthly(user_id, client, active_port.id)
             return Response(data)
         except Exception as e:
