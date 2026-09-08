@@ -36,10 +36,8 @@ ALLOWED_HOSTS = [
 # Browsers block responses when:
 #   request uses credentials mode "include" AND
 #   Access-Control-Allow-Origin is "*".
-CORS_ALLOW_ALL_ORIGINS = False
+CORS_ALLOW_ALL_ORIGINS = True
 
-# Capacitor (mobile) must always be allowed, even if you override
-# CORS_ALLOWED_ORIGINS via environment variables.
 CAPACITOR_ORIGINS = [
     "capacitor://localhost",
     "capacitor://localhost:80",
@@ -47,7 +45,6 @@ CAPACITOR_ORIGINS = [
     "capacitor://localhost:9000",
 ]
 
-# Default web origins for this project (used only when env var is not set).
 DEFAULT_WEB_ORIGINS = [
     "https://www.recordinvoice.com",
     "https://recordinvoice.com",
@@ -60,19 +57,19 @@ env_origins = [
 ]
 web_origins = env_origins or DEFAULT_WEB_ORIGINS
 
-# Always allow Capacitor origins; keep order and dedupe.
 CORS_ALLOWED_ORIGINS = list(dict.fromkeys(web_origins + CAPACITOR_ORIGINS))
 
-# Keep this broad enough for common DRF/JWT usage.
 from corsheaders.defaults import default_headers
 
 CORS_ALLOW_HEADERS = list(default_headers) + [
     "x-organization-id",
     "x-orginazation-id",
+    "x-portfolio-id",
 ]
 CORS_EXPOSE_HEADERS = [
     "x-organization-id",
     "x-orginazation-id",
+    "x-portfolio-id",
 ]
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_ALLOW_CREDENTIALS = True
