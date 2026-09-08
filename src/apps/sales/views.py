@@ -2384,12 +2384,13 @@ class PortfolioSwitchView(APIView):
                 )
             return Response(
                 {
+                    "message": f"Verification code sent to {target_email}",
                     "error": f"Verification code sent to {target_email}",
                     "otp_required": True,
                     "email": target_email,
                     "otp_sent": bool(success),
                 },
-                status=status.HTTP_400_BAD_REQUEST,
+                status=status.HTTP_200_OK,
             )
         else:
             from apps.account.models import OTP
@@ -2523,24 +2524,59 @@ class PortfolioListCreateView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from apps.account.models import Organization
+        from apps.account.models import Organization, OrganizationMember
 
-        portfolios = Organization.objects.filter(user=request.user, archive=False)
+        user = request.user
+        # Auto-bind legacy owned portfolios
+        owned_ports = Organization.objects.filter(user=user, archive=False)
+        for port in owned_ports:
+            OrganizationMember.objects.get_or_create(
+                organization=port, user=user, defaults={"role": "OWNER"}
+            )
+
+        # Get all memberships
+        memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+        active_memberships = [m for m in memberships if not m.organization.archive]
+
+        # If user has no active organization at all, auto-create a default one
+        if not active_memberships:
+            default_name = f"{user.name or user.username}'s Organization" if (user.name or user.username) else "My Organization"
+            org = Organization.objects.create(
+                user=user,
+                created_by=user,
+                name=default_name,
+                organization_name=default_name,
+                email=user.email or "",
+                is_initial_default=True,
+                is_default=True,
+                is_varified=user.is_varified,
+            )
+            OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
+            if not getattr(user, "active_organization", None):
+                user.active_organization = org
+                user.save(update_fields=["active_organization"])
+            memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+
         data = []
-        for p in portfolios:
-            is_verified = bool(p.is_varified)
+        for m in memberships:
+            p = m.organization
+            if p.archive:
+                continue
+            is_verified = bool(getattr(p, "is_varified", False) or getattr(p, "is_verified", False))
             data.append(
                 {
                     "id": p.id,
                     "name": p.name,
-                    "organization_name": p.organization_name,
-                    "business_category": p.business_category,
+                    "organization_name": p.organization_name or p.name,
+                    "business_category": p.business_category or "",
                     "email": p.email,
                     "is_varified": is_verified,
                     "is_verified": is_verified,
-                    "is_default": p.is_default,
-                    "is_initial_default": p.is_initial_default,
+                    "is_default": bool(p.is_default),
+                    "is_initial_default": bool(p.is_initial_default),
                     "has_pin": bool(p.pin),
+                    "role": m.role,
+                    "is_owner": m.role == "OWNER",
                 }
             )
         return Response(data, status=status.HTTP_200_OK)

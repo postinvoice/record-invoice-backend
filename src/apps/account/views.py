@@ -1393,11 +1393,33 @@ class MyOrganizationsView(APIView):
             )
 
         memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+
+        # If user has no active organizations at all, create an initial default one
+        active_memberships = [m for m in memberships if not m.organization.archive]
+        if not active_memberships:
+            default_name = f"{user.name or user.username}'s Organization" if (user.name or user.username) else "My Organization"
+            org = Organization.objects.create(
+                user=user,
+                created_by=user,
+                name=default_name,
+                organization_name=default_name,
+                email=user.email or "",
+                is_initial_default=True,
+                is_default=True,
+                is_varified=user.is_varified,
+            )
+            OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
+            if not getattr(user, "active_organization", None):
+                user.active_organization = org
+                user.save(update_fields=["active_organization"])
+            memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+
         data = []
         for m in memberships:
             org = m.organization
             if org.archive:
                 continue
+            is_ver = bool(getattr(org, "is_varified", False) or getattr(org, "is_verified", False))
             data.append({
                 "id": org.id,
                 "name": org.name,
@@ -1410,8 +1432,9 @@ class MyOrganizationsView(APIView):
                 "is_owner": m.role == "OWNER",
                 "member_count": OrganizationMember.objects.filter(organization=org).count(),
                 "email": org.email,
-                "is_verified": org.is_varified,
-                "is_varified": org.is_varified,
+                "is_verified": is_ver,
+                "is_varified": is_ver,
+                "is_default": bool(getattr(org, "is_default", False)),
             })
         return Response(data, status=status.HTTP_200_OK)
 
@@ -1518,12 +1541,13 @@ class SwitchOrganizationView(APIView):
                 )
             return Response(
                 {
+                    "message": f"Verification code sent to {target_email}",
                     "error": f"Verification code sent to {target_email}",
                     "otp_required": True,
                     "email": target_email,
                     "otp_sent": bool(success),
                 },
-                status=status.HTTP_400_BAD_REQUEST,
+                status=status.HTTP_200_OK,
             )
         else:
             from apps.account.models import OTP
