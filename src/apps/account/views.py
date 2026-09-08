@@ -1928,6 +1928,36 @@ class GoogleAuthUrlView(APIView):
         )
 
 
+def _process_post_oauth_tasks(user_id, email, needs_verification_update=False):
+    """
+    Background worker thread to handle non-blocking DB operations after OAuth login,
+    such as persisting user.is_varified status and auto-claiming pending organization invites.
+    """
+    try:
+        from apps.account.models import User, OrganizationInvite, OrganizationMember
+        from django.utils import timezone
+
+        if needs_verification_update:
+            User.objects.filter(id=user_id, is_varified=False).update(is_varified=True)
+
+        # Auto-claim any pending organization invites for this email
+        pending_invites = OrganizationInvite.objects.filter(email__iexact=email, accepted_at__isnull=True)
+        for inv in pending_invites:
+            if not inv.is_expired():
+                user = User.objects.filter(id=user_id).first()
+                if user:
+                    OrganizationMember.objects.get_or_create(
+                        organization=inv.organization,
+                        user=user,
+                        defaults={"role": inv.role},
+                    )
+                    inv.accepted_at = timezone.now()
+                    inv.save(update_fields=["accepted_at"])
+    except Exception as e:
+        import logging
+        logging.getLogger(__name__).error(f"Error in post-OAuth background task: {e}")
+
+
 class GoogleCallbackView(APIView):
     permission_classes = [AllowAny]
 
@@ -1998,6 +2028,7 @@ class GoogleCallbackView(APIView):
             user = User.objects.filter(username__iexact=email).first()
 
         existing_account = user is not None
+        needs_verification_update = False
 
         if not user:
             username = email
@@ -2024,19 +2055,15 @@ class GoogleCallbackView(APIView):
             # Google OAuth login automatically verifies existing account email
             if not user.is_varified:
                 user.is_varified = True
-                user.save(update_fields=["is_varified"])
+                needs_verification_update = True
 
-        # Auto-claim any pending organization invites for this email
-        pending_invites = OrganizationInvite.objects.filter(email__iexact=email, accepted_at__isnull=True)
-        for inv in pending_invites:
-            if not inv.is_expired():
-                OrganizationMember.objects.get_or_create(
-                    organization=inv.organization,
-                    user=user,
-                    defaults={"role": inv.role},
-                )
-                inv.accepted_at = timezone.now()
-                inv.save(update_fields=["accepted_at"])
+        # Dispatch background thread for DB persistence & pending invites so OAuth login API returns fast
+        import threading
+        threading.Thread(
+            target=_process_post_oauth_tasks,
+            args=(user.id, email, needs_verification_update),
+            daemon=True,
+        ).start()
 
         active_org = get_active_organization(user, request=request)
 
