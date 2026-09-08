@@ -10,6 +10,8 @@ urlpatterns = [
     path("api/unlock-session/", UnlockSessionView.as_view(), name="unlock-session"),
     path("api/account/", include("apps.account.urls")),
     path("api/auth/", include("apps.account.urls")),
+    path("api/organizations/", include("apps.account.urls")),
+    path("api/portfolios/", include("apps.account.urls")),
     path("api/purchase/", include("apps.purchase.urls")),
     path("api/expense/", include("apps.expense.urls")),
     path("api/finance/", include("apps.finance.urls")),

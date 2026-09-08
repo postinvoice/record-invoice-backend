@@ -2,7 +2,7 @@ from django.db import models
 from django.utils.translation import gettext as _
 from django.template.defaultfilters import slugify
 
-from apps.account.models import UserPortfolio
+from apps.account.models import Organization
 from django.conf import settings
 
 from django.utils.text import slugify
@@ -73,12 +73,13 @@ def get_nepal_fiscal_year():
 
 
 class Product(models.Model):
-    port = models.ForeignKey(
-        UserPortfolio,
+    organization = models.ForeignKey(
+        Organization,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
-        help_text="user portfolio id",
+        help_text="user organization",
+        related_name="sales_products",
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -137,12 +138,12 @@ class Product(models.Model):
 
 
 class Client(models.Model):
-    port = models.ForeignKey(
-        UserPortfolio,
+    organization = models.ForeignKey(
+        Organization,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
-        related_name="sales_client_port",
+        related_name="sales_clients",
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -322,11 +323,12 @@ class Client(models.Model):
 
 
 class Invoice(models.Model):
-    port = models.ForeignKey(
-        UserPortfolio,
+    organization = models.ForeignKey(
+        Organization,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
+        related_name="invoices",
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -448,8 +450,8 @@ class Invoice(models.Model):
 
 
 class InvoiceProduct(models.Model):
-    port = models.ForeignKey(
-        UserPortfolio, on_delete=models.CASCADE, null=True, blank=True
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, null=True, blank=True
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True
@@ -514,12 +516,12 @@ class CreditNote(models.Model):
         ("issued", "Issued"),
         ("cancelled", "Cancelled"),
     )
-    port = models.ForeignKey(
-        UserPortfolio,
+    organization = models.ForeignKey(
+        Organization,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
-        related_name="credit_note_port",
+        related_name="credit_notes",
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,

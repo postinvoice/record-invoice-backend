@@ -1,6 +1,9 @@
 import os
 import base64
 import jwt
+import json
+import urllib.parse
+import urllib.request
 
 from datetime import datetime, timedelta, timezone as dt_timezone
 from django.conf import settings
@@ -20,8 +23,21 @@ from rest_framework_simplejwt.token_blacklist.models import BlacklistedToken
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework_simplejwt.views import TokenRefreshView
 
-from apps.account.email import send_otp, forgot_password_send_otp, send_forgot_username_email
-from apps.account.models import User, OTP, UserToken, BlacklistedToken, Draft, Feedback
+import uuid
+
+from apps.account.email import send_otp, forgot_password_send_otp, send_forgot_username_email, send_organization_invitation_email
+from apps.account.models import (
+    User,
+    OTP,
+    UserToken,
+    BlacklistedToken,
+    Draft,
+    Feedback,
+    Organization,
+    OrganizationMember,
+    OrganizationInvite,
+    get_active_organization,
+)
 from apps.account.renderers import UserRenderer
 from apps.account.serializers import (
     UserRegistationSerializer,
@@ -181,8 +197,8 @@ class UserLoginView(APIView):
                     expiry_time=expiry_time,
                 )
 
-            from apps.account.models import get_active_portfolio
-            active_port = get_active_portfolio(user)
+            from apps.account.models import get_active_organization
+            active_port = get_active_organization(user)
             prompt_pin_creation = False
 
             return Response(
@@ -238,6 +254,7 @@ class CheckPasswordView(APIView):
 
 
 class UserProfileView(APIView):
+    permission_classes = [IsAuthenticated]
     renderer_classes = [UserRenderer]
 
     def get(self, request, format=None):
@@ -246,10 +263,16 @@ class UserProfileView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request, format=None):
+        return self._update_profile(request)
+
+    def put(self, request, format=None):
+        return self._update_profile(request)
+
+    def patch(self, request, format=None):
+        return self._update_profile(request)
+
+    def _update_profile(self, request):
         user = request.user
-        if not user or not user.is_authenticated:
-            return Response({"error": "Not authenticated"}, status=status.HTTP_401_UNAUTHORIZED)
-        
         serializer = UserProfileViewSerializer(user, data=request.data, partial=True)
         if serializer.is_valid():
             serializer.save()
@@ -415,81 +438,139 @@ class CustomRefreshTokenView(TokenRefreshView):
             )
 
 
-@api_view(["POST"])
-def reset_profile(request):
-    user = request.user
-    if not user or not user.is_authenticated:
-        return Response({"error": "Authentication required"}, status=status.HTTP_401_UNAUTHORIZED)
+class DeleteOrganizationView(APIView):
+    """
+    Deletes (archives) an organization.
+    If org_id is provided in URL or body, deletes that specific organization.
+    Otherwise, deletes the user's currently active organization.
+    """
+    permission_classes = [IsAuthenticated]
 
-    from apps.account.models import get_active_portfolio
-    active_port = get_active_portfolio(user)
-    email = (active_port.email if active_port and active_port.email else user.email)
+    def post(self, request, org_id=None):
+        return self._delete_org(request, org_id)
 
-    otp = request.data.get("otp") if isinstance(request.data, dict) else None
+    def delete(self, request, org_id=None):
+        return self._delete_org(request, org_id)
 
-    if not otp:
-        if not email:
+    def _delete_org(self, request, org_id=None):
+        user = request.user
+        from apps.account.models import Organization, OrganizationMember, get_active_organization
+        from django.db.models import Q
+
+        # 1. Determine target organization
+        target_org_id = org_id
+        if not target_org_id and isinstance(request.data, dict):
+            target_org_id = request.data.get("organization_id") or request.data.get("portfolio_id") or request.data.get("id")
+
+        if target_org_id:
+            try:
+                target_org_id = int(target_org_id)
+                target_org = Organization.objects.filter(
+                    id=target_org_id,
+                    archive=False,
+                ).filter(
+                    Q(user=user) | Q(created_by=user) | Q(members__user=user)
+                ).distinct().first()
+            except (ValueError, TypeError):
+                return Response({"error": "Invalid organization ID"}, status=status.HTTP_400_BAD_REQUEST)
+        else:
+            target_org = get_active_organization(user, request=request)
+
+        if not target_org:
             return Response(
-                {"error": "No email found associated with this account or portfolio."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        from apps.account.email import send_otp
-        success, error = send_otp(email, user)
-        if error:
-            return Response(
-                {"error": "Failed to send verification code to email", "detail": str(error)},
-                status=status.HTTP_503_SERVICE_UNAVAILABLE,
-            )
-        return Response(
-            {
-                "message": f"Verification code sent to {email}",
-                "otp_required": True,
-                "email": email,
-                "portfolio_name": active_port.name if active_port else "Active Portfolio",
-            },
-            status=status.HTTP_200_OK,
-        )
-    else:
-        from apps.account.models import OTP
-        from django.utils import timezone
-        from datetime import timedelta
-        user_otp = OTP.objects.filter(user=user).order_by("created_at").last()
-        if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
-            return Response(
-                {"error": "OTP expired. Please request a new code.", "otp_required": True},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if str(user_otp.otp) != str(otp):
-            return Response(
-                {"error": "Invalid OTP code", "otp_required": True},
-                status=status.HTTP_400_BAD_REQUEST,
+                {"error": "Organization not found or already deleted."},
+                status=status.HTTP_404_NOT_FOUND,
             )
 
-        try:
-            from apps.account.models import UserPortfolio
+        def _perform_archive():
             with transaction.atomic():
-                if active_port:
-                    active_port.archive = True
-                    active_port.is_default = False
-                    active_port.save()
+                target_org.archive = True
+                target_org.is_default = False
+                target_org.save(update_fields=["archive", "is_default"])
 
-                    next_port = UserPortfolio.objects.filter(user=user, archive=False).first()
-                    if next_port:
-                        next_port.is_default = True
-                        next_port.save()
+                # Find next active organization for user
+                next_org = Organization.objects.filter(
+                    Q(user=user) | Q(created_by=user) | Q(members__user=user),
+                    archive=False,
+                ).exclude(id=target_org.id).distinct().first()
 
-                return Response(
-                    {
-                        "detail": "Active portfolio deleted successfully.",
-                        "portfolio_archived": True,
-                    },
-                    status=status.HTTP_200_OK,
-                )
-        except Exception as e:
+                if next_org:
+                    next_org.is_default = True
+                    next_org.save(update_fields=["is_default"])
+                    user.active_organization = next_org
+                else:
+                    user.active_organization = None
+                user.save(update_fields=["active_organization"])
+
+            next_id = user.active_organization_id
+            next_name = user.active_organization.name if user.active_organization else None
             return Response(
-                {"error": f"Reset failed: {e}"},
-                status=status.HTTP_400_BAD_REQUEST,
+                {
+                    "message": f"Organization '{target_org.name}' deleted successfully.",
+                    "detail": f"Organization '{target_org.name}' deleted successfully.",
+                    "organization_archived": True,
+                    "portfolio_archived": True,
+                    "deleted_organization_id": target_org.id,
+                    "active_organization_id": next_id,
+                    "next_organization_id": next_id,
+                    "next_organization_name": next_name,
+                },
+                status=status.HTTP_200_OK,
             )
+
+        # If organization has no email or is unverified, delete directly without OTP
+        if not target_org.email or not target_org.is_varified:
+            try:
+                return _perform_archive()
+            except Exception as e:
+                return Response({"error": f"Failed to delete organization: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+
+        # OTP flow for verified organization email
+        email = target_org.email
+        otp = request.data.get("otp") if isinstance(request.data, dict) else None
+
+        if not otp:
+            from apps.account.email import send_otp
+            success, error = send_otp(email, user)
+            if error:
+                return Response(
+                    {"error": error, "detail": str(error)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return Response(
+                {
+                    "message": f"Verification code sent to {email}",
+                    "otp_required": True,
+                    "email": email,
+                    "organization_name": target_org.name,
+                    "organization_id": target_org.id,
+                },
+                status=status.HTTP_200_OK,
+            )
+        else:
+            from apps.account.models import OTP
+            from django.utils import timezone
+            from datetime import timedelta
+            user_otp = OTP.objects.filter(user=user).order_by("created_at").last()
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                return Response(
+                    {"error": "OTP expired. Please request a new code.", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if str(user_otp.otp) != str(otp):
+                return Response(
+                    {"error": "Invalid OTP code", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            try:
+                return _perform_archive()
+            except Exception as e:
+                return Response({"error": f"Failed to delete organization: {str(e)}"}, status=status.HTTP_400_BAD_REQUEST)
+
+
+# Legacy functional view alias
+reset_profile = DeleteOrganizationView.as_view()
 
 
 class UserChangePasswordView(APIView):
@@ -568,8 +649,8 @@ class SendOtpView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        from apps.account.models import get_active_portfolio
-        active_port = get_active_portfolio(request.user)
+        from apps.account.models import get_active_organization
+        active_port = get_active_organization(request.user)
 
         registered_email = active_port.email if (active_port and active_port.email) else request.user.email
 
@@ -704,12 +785,15 @@ class VerifyOtpView(APIView):
             if int(last_otp.otp) == int(otp):
                 submitted_email = request.data.get("email") if isinstance(request.data, dict) else None
                 if submitted_email and str(submitted_email).strip():
-                    user.email = str(submitted_email).strip()
+                    clean_email = str(submitted_email).strip()
+                    if User.objects.filter(email__iexact=clean_email).exclude(id=user.id).exists():
+                        return Response({"error": "A user with this email already exists."}, status=400)
+                    user.email = clean_email
                 user.is_varified = True
                 user.save()
 
-                from apps.account.models import get_active_portfolio
-                active_port = get_active_portfolio(user)
+                from apps.account.models import get_active_organization
+                active_port = get_active_organization(user)
                 if active_port:
                     if submitted_email and str(submitted_email).strip():
                         active_port.email = str(submitted_email).strip()
@@ -956,18 +1040,18 @@ class DraftView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        from apps.account.models import get_active_portfolio
-        active_port = get_active_portfolio(request.user)
+        from apps.account.models import get_active_organization
+        active_port = get_active_organization(request.user)
         form_type = request.query_params.get('form_type')
-        qs = Draft.objects.filter(user=request.user, port=active_port)
+        qs = Draft.objects.filter(user=request.user, organization=active_port)
         if form_type:
             qs = qs.filter(form_type=form_type)
         serializer = DraftSerializer(qs, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        from apps.account.models import get_active_portfolio
-        active_port = get_active_portfolio(request.user)
+        from apps.account.models import get_active_organization
+        active_port = get_active_organization(request.user)
         form_type = request.data.get('form_type')
         form_data = request.data.get('form_data')
 
@@ -984,22 +1068,22 @@ class DraftView(APIView):
 
         draft, _ = Draft.objects.update_or_create(
             user=request.user,
-            port=active_port,
+            organization=active_port,
             form_type=form_type,
             defaults={'form_data': form_data},
         )
         return Response(DraftSerializer(draft).data, status=status.HTTP_200_OK)
 
     def delete(self, request):
-        from apps.account.models import get_active_portfolio
-        active_port = get_active_portfolio(request.user)
+        from apps.account.models import get_active_organization
+        active_port = get_active_organization(request.user)
         form_type = request.query_params.get('form_type')
         if not form_type:
             return Response(
                 {'detail': 'form_type query param is required.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        Draft.objects.filter(user=request.user, port=active_port, form_type=form_type).delete()
+        Draft.objects.filter(user=request.user, organization=active_port, form_type=form_type).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -1050,13 +1134,13 @@ class GrowthMetricsAPIView(APIView):
         previous_end = current_start - timedelta(days=1)
 
         from django.db.models import Q
-        from apps.account.models import get_active_portfolio
-        active_port = get_active_portfolio(request.user)
+        from apps.account.models import get_active_organization
+        active_port = get_active_organization(request.user)
         client_id = request.query_params.get("client")
 
         # Sales (Invoice)
-        sales_filter_curr = Q(user=request.user, port=active_port, date__date__gte=current_start, date__date__lte=current_end)
-        sales_filter_prev = Q(user=request.user, port=active_port, date__date__gte=previous_start, date__date__lte=previous_end)
+        sales_filter_curr = Q(user=request.user, organization=active_port, date__date__gte=current_start, date__date__lte=current_end)
+        sales_filter_prev = Q(user=request.user, organization=active_port, date__date__gte=previous_start, date__date__lte=previous_end)
         if client_id:
             sales_filter_curr &= Q(client_id=client_id)
             sales_filter_prev &= Q(client_id=client_id)
@@ -1070,11 +1154,11 @@ class GrowthMetricsAPIView(APIView):
             purchase_prev = 0.0
         else:
             purchase_curr = float(PurchaseOrder.objects.filter(
-                user=request.user, port=active_port, date__date__gte=current_start, date__date__lte=current_end
+                user=request.user, organization=active_port, date__date__gte=current_start, date__date__lte=current_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
             purchase_prev = float(PurchaseOrder.objects.filter(
-                user=request.user, port=active_port, date__date__gte=previous_start, date__date__lte=previous_end
+                user=request.user, organization=active_port, date__date__gte=previous_start, date__date__lte=previous_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         # Expense (Expense)
@@ -1083,11 +1167,11 @@ class GrowthMetricsAPIView(APIView):
             expense_prev = 0.0
         else:
             expense_curr = float(Expense.objects.filter(
-                user=request.user, port=active_port, date__date__gte=current_start, date__date__lte=current_end
+                user=request.user, organization=active_port, date__date__gte=current_start, date__date__lte=current_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
             expense_prev = float(Expense.objects.filter(
-                user=request.user, port=active_port, date__date__gte=previous_start, date__date__lte=previous_end
+                user=request.user, organization=active_port, date__date__gte=previous_start, date__date__lte=previous_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         def calc_growth(curr_val, prev_val):
@@ -1163,13 +1247,13 @@ class NetSummaryAPIView(APIView):
             end_date = today_ad
 
         from django.utils import timezone
-        from apps.account.models import get_active_portfolio
-        active_port = get_active_portfolio(request.user)
+        from apps.account.models import get_active_organization
+        active_port = get_active_organization(request.user)
         start_datetime = timezone.make_aware(datetime.combine(start_date, time.min))
         end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))
         client_id = request.query_params.get("client")
         
-        invoice_filter = Q(user=request.user, port=active_port, date__gte=start_datetime, date__lte=end_datetime)
+        invoice_filter = Q(user=request.user, organization=active_port, date__gte=start_datetime, date__lte=end_datetime)
         if client_id:
             invoice_filter &= Q(client_id=client_id)
 
@@ -1183,17 +1267,17 @@ class NetSummaryAPIView(APIView):
         else:
             purchase_total = float(
                 PurchaseOrder.objects.filter(
-                    user=request.user, port=active_port, date__gte=start_datetime, date__lte=end_datetime
+                    user=request.user, organization=active_port, date__gte=start_datetime, date__lte=end_datetime
                 ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
             )
 
             expense_total = float(
                 Expense.objects.filter(
-                    user=request.user, port=active_port, date__gte=start_datetime, date__lte=end_datetime
+                    user=request.user, organization=active_port, date__gte=start_datetime, date__lte=end_datetime
                 ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
             )
 
-        receipt_filter = Q(invoice__user=request.user, invoice__port=active_port, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
+        receipt_filter = Q(invoice__user=request.user, invoice__organization=active_port, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
         if client_id:
             receipt_filter &= Q(invoice__client_id=client_id)
             
@@ -1209,7 +1293,7 @@ class NetSummaryAPIView(APIView):
             Invoice.objects.filter(invoice_filter & Q(invoice_status="OVERDUE")).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
         )
 
-        credit_note_filter = Q(user=request.user, port=active_port, date_issued__gte=start_date, date_issued__lte=end_date)
+        credit_note_filter = Q(user=request.user, organization=active_port, date_issued__gte=start_date, date_issued__lte=end_date)
         if client_id:
             credit_note_filter &= Q(client_id=client_id)
 
@@ -1225,7 +1309,7 @@ class NetSummaryAPIView(APIView):
 
         prev_sales_total = float(
             Invoice.objects.filter(
-                user=request.user, port=active_port, date__gte=prev_start_dt, date__lte=prev_end_dt
+                user=request.user, organization=active_port, date__gte=prev_start_dt, date__lte=prev_end_dt
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
@@ -1274,5 +1358,693 @@ class FeedbackView(APIView):
             serializer.save(user=request.user)
             return Response(serializer.data, status=status.HTTP_201_CREATED)
         return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+
+# ---------------------------------------------------------------------------
+# Organization / Portfolio RBAC & Invites Views
+# ---------------------------------------------------------------------------
+
+import uuid
+
+
+class MyOrganizationsView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+        # Auto-bind legacy owned portfolios
+        owned_ports = Organization.objects.filter(user=user, archive=False)
+        for port in owned_ports:
+            OrganizationMember.objects.get_or_create(
+                organization=port, user=user, defaults={"role": "OWNER"}
+            )
+
+        memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+        data = []
+        for m in memberships:
+            org = m.organization
+            if org.archive:
+                continue
+            data.append({
+                "id": org.id,
+                "name": org.name,
+                "organization_name": org.organization_name or org.name,
+                "business_category": org.business_category or "",
+                "created_by": org.created_by_id or org.user_id or user.id,
+                "created_at": org.created_at.isoformat() if org.created_at else timezone.now().isoformat(),
+                "updated_at": org.updated_at.isoformat() if org.updated_at else timezone.now().isoformat(),
+                "role": m.role,
+                "is_owner": m.role == "OWNER",
+                "member_count": OrganizationMember.objects.filter(organization=org).count(),
+                "email": org.email,
+                "is_verified": org.is_varified,
+                "is_varified": org.is_varified,
+            })
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class CreateOrganizationView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        name = request.data.get("name") or request.data.get("organization_name")
+        if not name:
+            return Response({"error": "Organization name is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        org_name = request.data.get("organization_name", name)
+        business_category = request.data.get("business_category", "Services")
+
+        org = Organization.objects.create(
+            user=request.user,
+            created_by=request.user,
+            name=name,
+            organization_name=org_name,
+            business_category=business_category,
+            email=request.user.email,
+        )
+
+        member = OrganizationMember.objects.create(
+            organization=org,
+            user=request.user,
+            role="OWNER",
+        )
+
+        request.user.active_organization = org
+        request.user.save(update_fields=["active_organization"])
+
+        data = {
+            "id": org.id,
+            "name": org.name,
+            "organization_name": org.organization_name,
+            "business_category": org.business_category,
+            "created_by": request.user.id,
+            "created_at": org.created_at.isoformat() if org.created_at else timezone.now().isoformat(),
+            "updated_at": org.updated_at.isoformat() if org.updated_at else timezone.now().isoformat(),
+            "role": member.role,
+            "is_owner": True,
+            "member_count": 1,
+            "email": org.email,
+            "is_verified": org.is_varified,
+            "is_varified": org.is_varified,
+        }
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class SwitchOrganizationView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        org_id = request.data.get("organization_id") or request.data.get("portfolio_id")
+        if not org_id:
+            return Response({"error": "organization_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            org_id = int(org_id)
+        except (ValueError, TypeError):
+            return Response({"error": "Invalid organization_id"}, status=status.HTTP_400_BAD_REQUEST)
+
+        member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        if not member:
+            org = Organization.objects.filter(id=org_id, user=request.user).first()
+            if org:
+                member, _ = OrganizationMember.objects.get_or_create(
+                    organization=org, user=request.user, defaults={"role": "OWNER"}
+                )
+            else:
+                return Response({"error": "Not a member of this organization"}, status=status.HTTP_403_FORBIDDEN)
+
+        target_org = member.organization
+        if request.user.active_organization_id == target_org.id or (target_org.is_default and target_org.user_id == request.user.id):
+            return Response({
+                "message": "Already active on this organization",
+                "organization_id": target_org.id,
+                "organization_name": target_org.name,
+                "role": member.role,
+            }, status=status.HTTP_200_OK)
+
+        target_email = None
+        if target_org.email and "@" in str(target_org.email):
+            target_email = target_org.email
+        elif request.user.email and "@" in str(request.user.email):
+            target_email = request.user.email
+
+        if not target_email:
+            return Response(
+                {"error": "No valid email address found for OTP verification."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        otp = request.data.get("otp")
+        if not otp:
+            from apps.account.email import send_otp
+            success, error = send_otp(target_email, request.user)
+            if error:
+                return Response(
+                    {"error": f"Failed to send verification code to {target_email}", "detail": str(error)},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response(
+                {
+                    "error": f"Verification code sent to {target_email}",
+                    "otp_required": True,
+                    "email": target_email,
+                    "otp_sent": bool(success),
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        else:
+            from apps.account.models import OTP
+            from django.utils import timezone
+            from datetime import timedelta
+            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                return Response(
+                    {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": target_email},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if str(user_otp.otp) != str(otp):
+                return Response(
+                    {"error": "Invalid OTP code", "otp_required": True, "email": target_email},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        from django.db import transaction
+        with transaction.atomic():
+            Organization.objects.filter(user=request.user).update(is_default=False)
+            target_org.is_default = True
+            target_org.save()
+            request.user.active_organization = target_org
+            request.user.save(update_fields=["active_organization"])
+
+        return Response({
+            "message": "Switched organization successfully",
+            "organization_id": member.organization_id,
+            "organization_name": member.organization.name,
+            "role": member.role,
+        }, status=status.HTTP_200_OK)
+
+
+class OrganizationMembersView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, org_id):
+        user_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        is_owner_or_creator = Organization.objects.filter(id=org_id, archive=False).filter(
+            models.Q(user=request.user) | models.Q(created_by=request.user)
+        ).exists() if hasattr(models, "Q") else False
+
+        if not user_member:
+            from django.db.models import Q
+            is_owner_or_creator = Organization.objects.filter(id=org_id, archive=False).filter(
+                Q(user=request.user) | Q(created_by=request.user)
+            ).exists()
+
+        if not user_member and not is_owner_or_creator:
+            return Response({"error": "Permission denied"}, status=status.HTTP_403_FORBIDDEN)
+
+        members = OrganizationMember.objects.filter(organization_id=org_id).select_related("user")
+        data = [
+            {
+                "id": m.id,
+                "user_id": m.user.id,
+                "username": m.user.username,
+                "name": m.user.name or m.user.username,
+                "email": m.user.email or m.user.username,
+                "role": m.role,
+                "joined_at": m.created_at.isoformat(),
+                "updated_at": m.updated_at.isoformat(),
+            }
+            for m in members
+        ]
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class OrganizationMemberDetailView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, org_id, member_id):
+        requester_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        is_org_owner = Organization.objects.filter(id=org_id, user=request.user).exists()
+        
+        if not is_org_owner and (not requester_member or requester_member.role not in ["OWNER", "ADMIN"]):
+            return Response({"error": "OWNER or ADMIN role required to manage member roles"}, status=status.HTTP_403_FORBIDDEN)
+
+        target_member = OrganizationMember.objects.filter(id=member_id, organization_id=org_id).first()
+        if not target_member:
+            return Response({"error": "Member not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        new_role = request.data.get("role")
+        if not new_role or new_role not in ["OWNER", "ADMIN", "EDITOR", "VIEWER"]:
+            return Response({"error": "Role must be OWNER, ADMIN, EDITOR, or VIEWER"}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Non-owners (admins) cannot demote or promote to OWNER, and cannot modify other owners
+        requester_is_owner = is_org_owner or (requester_member and requester_member.role == "OWNER")
+        if not requester_is_owner:
+            if target_member.role == "OWNER" or new_role == "OWNER":
+                return Response({"error": "Only organization OWNER can manage OWNER roles"}, status=status.HTTP_403_FORBIDDEN)
+
+        # If demoting an OWNER, ensure at least one OWNER remains
+        if target_member.role == "OWNER" and new_role != "OWNER":
+            owner_count = OrganizationMember.objects.filter(organization_id=org_id, role="OWNER").count()
+            if owner_count <= 1:
+                return Response({"error": "Cannot demote the only owner of the organization"}, status=status.HTTP_400_BAD_REQUEST)
+
+        target_member.role = new_role
+        target_member.save(update_fields=["role"])
+
+        return Response({
+            "message": f"Member role updated to {new_role}",
+            "id": target_member.id,
+            "user_id": target_member.user_id,
+            "username": target_member.user.username,
+            "role": target_member.role,
+        }, status=status.HTTP_200_OK)
+
+    def put(self, request, org_id, member_id):
+        return self.patch(request, org_id, member_id)
+
+    def delete(self, request, org_id, member_id):
+        requester_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        is_org_owner = Organization.objects.filter(id=org_id, user=request.user).exists()
+        
+        target_member = OrganizationMember.objects.filter(id=member_id, organization_id=org_id).first()
+        if not target_member:
+            return Response({"error": "Member not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        # Allow member self-removal OR removal by OWNER/ADMIN
+        is_self_removal = (target_member.user_id == request.user.id)
+        requester_is_admin_or_owner = is_org_owner or (requester_member and requester_member.role in ["OWNER", "ADMIN"])
+
+        if not is_self_removal and not requester_is_admin_or_owner:
+            return Response({"error": "OWNER or ADMIN role required to remove members"}, status=status.HTTP_403_FORBIDDEN)
+
+        requester_is_owner = is_org_owner or (requester_member and requester_member.role == "OWNER")
+        if not is_self_removal and not requester_is_owner and target_member.role == "OWNER":
+            return Response({"error": "Only organization OWNER can remove an OWNER"}, status=status.HTTP_403_FORBIDDEN)
+
+        if target_member.role == "OWNER":
+            owner_count = OrganizationMember.objects.filter(organization_id=org_id, role="OWNER").count()
+            if owner_count <= 1:
+                return Response({"error": "Cannot remove the only owner of the organization"}, status=status.HTTP_400_BAD_REQUEST)
+
+        target_user = target_member.user
+        target_member.delete()
+
+        # If active org was this one, clear it
+        if target_user.active_organization_id == org_id:
+            target_user.active_organization = None
+            target_user.save(update_fields=["active_organization"])
+
+        return Response({"message": "Member removed successfully"}, status=status.HTTP_200_OK)
+
+
+class CreateInviteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, org_id):
+        requester_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        is_org_owner = Organization.objects.filter(id=org_id, user=request.user).exists()
+
+        if not is_org_owner and (not requester_member or requester_member.role not in ["OWNER", "ADMIN"]):
+            return Response({"error": "OWNER or ADMIN role required to send invites"}, status=status.HTTP_403_FORBIDDEN)
+
+        email = request.data.get("email", "").strip().lower()
+        role = request.data.get("role", "EDITOR").upper()
+
+        if not email or "@" not in email:
+            return Response({"error": "A valid email address is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        if role not in ["ADMIN", "EDITOR", "VIEWER"]:
+            return Response({"error": "Role must be ADMIN, EDITOR, or VIEWER"}, status=status.HTTP_400_BAD_REQUEST)
+
+        org = Organization.objects.filter(id=org_id, archive=False).first()
+        if not org:
+            return Response({"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        # Check if a user with this email is already a member
+        existing_member = OrganizationMember.objects.filter(
+            organization=org,
+            user__email__iexact=email,
+        ).first()
+        if existing_member:
+            return Response(
+                {"error": f"User with email {email} is already a member of this organization ({existing_member.role})"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        token = uuid.uuid4().hex
+        expires_at = timezone.now() + timedelta(days=7)
+
+        # Re-use or update existing pending invite
+        invite = OrganizationInvite.objects.filter(organization=org, email__iexact=email, accepted_at__isnull=True).first()
+        if invite:
+            invite.role = role
+            invite.token = token
+            invite.invited_by = request.user
+            invite.expires_at = expires_at
+            invite.save()
+        else:
+            invite = OrganizationInvite.objects.create(
+                organization=org,
+                email=email,
+                role=role,
+                token=token,
+                invited_by=request.user,
+                expires_at=expires_at,
+            )
+
+        # Send invitation email
+        email_sent, email_err = send_organization_invitation_email(invite)
+
+        data = {
+            "id": invite.id,
+            "email": invite.email,
+            "organization": org.id,
+            "organization_name": org.name,
+            "role": invite.role,
+            "token": invite.token,
+            "invited_by": request.user.id,
+            "invited_by_name": request.user.name or request.user.username,
+            "expires_at": invite.expires_at.isoformat(),
+            "created_at": invite.created_at.isoformat(),
+            "accepted_at": None,
+            "is_expired": invite.is_expired(),
+            "is_pending": invite.is_pending(),
+            "email_sent": bool(email_sent),
+            "email_error": email_err,
+        }
+        return Response(data, status=status.HTTP_201_CREATED)
+
+
+class ResendInviteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, org_id, invite_id):
+        requester_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        is_org_owner = Organization.objects.filter(id=org_id, user=request.user).exists()
+
+        if not is_org_owner and (not requester_member or requester_member.role not in ["OWNER", "ADMIN"]):
+            return Response({"error": "OWNER or ADMIN role required to resend invites"}, status=status.HTTP_403_FORBIDDEN)
+
+        invite = OrganizationInvite.objects.filter(id=invite_id, organization_id=org_id, accepted_at__isnull=True).first()
+        if not invite:
+            return Response({"error": "Pending invite not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        invite.expires_at = timezone.now() + timedelta(days=7)
+        invite.save(update_fields=["expires_at"])
+
+        email_sent, email_err = send_organization_invitation_email(invite)
+        if not email_sent:
+            return Response(
+                {"error": f"Failed to send invitation email: {email_err}", "detail": str(email_err)},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+
+        return Response({"message": f"Invitation email resent successfully to {invite.email}"}, status=status.HTTP_200_OK)
+
+
+class OrganizationInvitesView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, org_id):
+        member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        is_org_owner = Organization.objects.filter(id=org_id, user=request.user).exists()
+        if not member and not is_org_owner:
+            return Response({"error": "Permission denied"}, status=status.HTTP_403_FORBIDDEN)
+
+        invites = OrganizationInvite.objects.filter(organization_id=org_id, accepted_at__isnull=True).select_related("invited_by", "organization")
+        data = [
+            {
+                "id": inv.id,
+                "email": inv.email,
+                "organization": inv.organization_id,
+                "organization_name": inv.organization.name,
+                "role": inv.role,
+                "token": inv.token,
+                "invited_by": inv.invited_by_id,
+                "invited_by_name": inv.invited_by.name or inv.invited_by.username,
+                "expires_at": inv.expires_at.isoformat(),
+                "created_at": inv.created_at.isoformat(),
+                "accepted_at": None,
+                "is_expired": inv.is_expired(),
+                "is_pending": inv.is_pending(),
+            }
+            for inv in invites if not inv.is_expired()
+        ]
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class RevokeInviteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def delete(self, request, org_id, invite_id):
+        member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        is_org_owner = Organization.objects.filter(id=org_id, user=request.user).exists()
+        if not is_org_owner and (not member or member.role not in ["OWNER", "ADMIN"]):
+            return Response({"error": "OWNER or ADMIN role required to revoke invites"}, status=status.HTTP_403_FORBIDDEN)
+
+        invite = OrganizationInvite.objects.filter(id=invite_id, organization_id=org_id).first()
+        if not invite:
+            return Response({"error": "Invite not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        invite.delete()
+        return Response({"message": "Invite revoked successfully"}, status=status.HTTP_200_OK)
+
+
+class MyInvitesView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user_email = request.user.email or request.user.username
+        invites = OrganizationInvite.objects.filter(
+            email__iexact=user_email, accepted_at__isnull=True
+        ).select_related("organization", "invited_by")
+
+        data = [
+            {
+                "id": inv.id,
+                "email": inv.email,
+                "organization": inv.organization_id,
+                "organization_name": inv.organization.name,
+                "role": inv.role,
+                "token": inv.token,
+                "invited_by": inv.invited_by_id,
+                "invited_by_name": inv.invited_by.name or inv.invited_by.username,
+                "expires_at": inv.expires_at.isoformat(),
+                "created_at": inv.created_at.isoformat(),
+                "accepted_at": None,
+                "is_expired": inv.is_expired(),
+                "is_pending": inv.is_pending(),
+            }
+            for inv in invites if not inv.is_expired()
+        ]
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class AcceptInviteView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        token = request.data.get("token")
+        if not token:
+            return Response({"error": "Token is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        invite = OrganizationInvite.objects.filter(token=token).select_related("organization").first()
+        if not invite:
+            return Response({"error": "Invalid invitation token"}, status=status.HTTP_404_NOT_FOUND)
+
+        if invite.is_expired():
+            return Response({"error": "Invitation token has expired"}, status=status.HTTP_400_BAD_REQUEST)
+
+        if invite.accepted_at:
+            return Response({"error": "Invitation already accepted"}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            member, created = OrganizationMember.objects.get_or_create(
+                organization=invite.organization,
+                user=request.user,
+                defaults={"role": invite.role},
+            )
+            if not created and member.role != "OWNER":
+                member.role = invite.role
+                member.save(update_fields=["role"])
+
+            invite.accepted_at = timezone.now()
+            invite.save(update_fields=["accepted_at"])
+
+            request.user.active_organization = invite.organization
+            request.user.save(update_fields=["active_organization"])
+
+        return Response({
+            "message": "Invite accepted successfully",
+            "organization_id": invite.organization_id,
+            "organization_name": invite.organization.name,
+            "role": member.role,
+        }, status=status.HTTP_200_OK)
+
+
+
+# ---------------------------------------------------------------------------
+# Google OAuth Views
+# ---------------------------------------------------------------------------
+
+class GoogleAuthUrlView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        client_id = os.environ.get("GOOGLE_CLIENT_ID", "demo-google-client-id")
+        raw_redirect = (
+            request.query_params.get("redirect_uri")
+            or os.environ.get("GOOGLE_REDIRECT_URI")
+            or "http://localhost:9000/auth/google/callback"
+        )
+        # Strip hash fragment if present (supporting clean History Routing)
+        redirect_uri = raw_redirect.split("#")[0]
+        params = {
+            "client_id": client_id,
+            "redirect_uri": redirect_uri,
+            "response_type": "code",
+            "scope": "email profile",
+            "prompt": "select_account",
+            "access_type": "offline",
+        }
+        url = f"https://accounts.google.com/o/oauth2/v2/auth?{urllib.parse.urlencode(params, quote_via=urllib.parse.quote)}"
+        return Response(
+            {"url": url, "redirect_uri_used": redirect_uri},
+            status=status.HTTP_200_OK,
+        )
+
+
+class GoogleCallbackView(APIView):
+    permission_classes = [AllowAny]
+
+    def post(self, request):
+        code = request.data.get("code")
+        id_token = request.data.get("id_token")
+        email = request.data.get("email")
+        name = request.data.get("name")
+
+        if not email and not code and not id_token:
+            return Response(
+                {"error": "Code, ID token, or email is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Exchange authorization code for Google profile data if code provided
+        if code and not email:
+            try:
+                client_id = os.environ.get("GOOGLE_CLIENT_ID", "")
+                client_secret = os.environ.get("GOOGLE_CLIENT_SECRET", "")
+                raw_redirect = (
+                    request.data.get("redirect_uri")
+                    or request.query_params.get("redirect_uri")
+                    or os.environ.get("GOOGLE_REDIRECT_URI")
+                    or "http://localhost:9000/auth/google/callback"
+                )
+                redirect_uri = raw_redirect.split("#")[0]
+
+                token_data = urllib.parse.urlencode({
+                    "code": code,
+                    "client_id": client_id,
+                    "client_secret": client_secret,
+                    "redirect_uri": redirect_uri,
+                    "grant_type": "authorization_code",
+                }).encode("utf-8")
+
+                req = urllib.request.Request(
+                    "https://oauth2.googleapis.com/token",
+                    data=token_data,
+                    headers={"Content-Type": "application/x-www-form-urlencoded"},
+                )
+                with urllib.request.urlopen(req) as resp:
+                    resp_json = json.loads(resp.read().decode("utf-8"))
+                    id_token = resp_json.get("id_token")
+            except Exception as e:
+                pass
+
+        # Extract email and profile info from ID token if available
+        if id_token and not email:
+            try:
+                info_url = f"https://oauth2.googleapis.com/tokeninfo?id_token={id_token}"
+                with urllib.request.urlopen(info_url) as resp:
+                    user_info = json.loads(resp.read().decode("utf-8"))
+                    email = user_info.get("email")
+                    name = user_info.get("name") or user_info.get("email", "").split("@")[0]
+            except Exception as e:
+                pass
+
+        if not email:
+            return Response(
+                {"error": "Unable to verify email from Google authentication"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Check if user already exists by registered email or username
+        user = User.objects.filter(email__iexact=email).first()
+        if not user:
+            user = User.objects.filter(username__iexact=email).first()
+
+        existing_account = user is not None
+
+        if not user:
+            username = email
+            name = name or email.split("@")[0]
+            user = User.objects.create_user(
+                username=username,
+                email=email,
+                name=name,
+            )
+            # Create initial default organization for newly registered user
+            org = Organization.objects.create(
+                user=user,
+                created_by=user,
+                name=f"{user.username}'s Organization",
+                is_initial_default=True,
+                is_default=True,
+            )
+            OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
+            user.active_organization = org
+            user.save(update_fields=["active_organization"])
+
+        # Auto-claim any pending organization invites for this email
+        pending_invites = OrganizationInvite.objects.filter(email__iexact=email, accepted_at__isnull=True)
+        for inv in pending_invites:
+            if not inv.is_expired():
+                OrganizationMember.objects.get_or_create(
+                    organization=inv.organization,
+                    user=user,
+                    defaults={"role": inv.role},
+                )
+                inv.accepted_at = timezone.now()
+                inv.save(update_fields=["accepted_at"])
+
+        active_org = get_active_organization(user)
+
+        refresh = RefreshToken.for_user(user)
+        access_token = str(refresh.access_token)
+        refresh_token = str(refresh)
+
+        return Response({
+            "token": {
+                "access": access_token,
+                "refresh": refresh_token,
+            },
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+                "name": user.name or user.username,
+            },
+            "message": "Google login successful",
+            "existing_account": existing_account,
+            "organization_id": active_org.id if active_org else None,
+            "organization_name": active_org.name if active_org else None,
+            "portfolio_id": active_org.id if active_org else None,
+        }, status=status.HTTP_200_OK)
+
+
+class GoogleLoginView(GoogleCallbackView):
+    pass
+
 
 

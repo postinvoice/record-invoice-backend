@@ -89,11 +89,17 @@ class User(AbstractBaseUser):
         null=True,
         blank=True,
     )
+    active_organization = models.ForeignKey(
+        "Organization",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="active_users",
+    )
     is_active = models.BooleanField(default=True)
     is_admin = models.BooleanField(default=False)
     created_at = models.DateField(auto_now_add=True)
     is_varified = models.BooleanField(default=False)
-    otp = models.IntegerField(null=True)
     updated_at = models.DateField(auto_now=True)
 
     objects = UserManager()
@@ -134,7 +140,11 @@ class User(AbstractBaseUser):
     class Meta:
         db_table = '"account_data"."user"'
         constraints = [
-            models.UniqueConstraint(fields=["email", "username"], name="unique_email_username")
+            models.UniqueConstraint(
+                fields=["email"],
+                name="unique_user_email",
+                condition=models.Q(email__isnull=False) & ~models.Q(email=""),
+            )
         ]
 
 
@@ -187,13 +197,22 @@ class BlacklistedToken(models.Model):
         db_table = '"account_data"."blacklisted_token"'
 
 
-class UserPortfolio(models.Model):
+class Organization(models.Model):
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name="portfolios",
+        related_name="organizations",
+        null=True,
+        blank=True,
     )
-    name = models.CharField(max_length=255, default="Default Portfolio")
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="created_organizations",
+        null=True,
+        blank=True,
+    )
+    name = models.CharField(max_length=255, default="Default Organization")
     organization_name = models.TextField(null=True, blank=True)
     business_category = models.CharField(
         max_length=50,
@@ -207,24 +226,156 @@ class UserPortfolio(models.Model):
     is_initial_default = models.BooleanField(default=False)
     is_varified = models.BooleanField(default=False)
     archive = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
+    updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
 
     class Meta:
-        db_table = '"account_data"."user_protfolio"'
+        db_table = '"account_data"."organization"'
 
     def __str__(self):
-        return f"{self.name} ({self.user.username})"
+        return f"{self.name} ({self.user.username if self.user else 'No Owner'})"
 
 
-def get_active_portfolio(user):
-    portfolio = UserPortfolio.objects.filter(user=user, is_default=True, archive=False).first()
-    if not portfolio:
-        portfolio = UserPortfolio.objects.filter(user=user, archive=False).first()
-        if portfolio:
-            portfolio.is_default = True
-            portfolio.save()
-        else:
-            portfolio = None
-    return portfolio
+
+class OrganizationMember(models.Model):
+    ROLE_CHOICES = [
+        ("OWNER", "Owner"),
+        ("ADMIN", "Admin"),
+        ("EDITOR", "Editor"),
+        ("VIEWER", "Viewer"),
+    ]
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="members"
+    )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="organization_memberships",
+    )
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default="OWNER")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"account_data"."organization_member"'
+        unique_together = [("organization", "user")]
+
+    def __str__(self):
+        return f"{self.user.username} ({self.role}) - {self.organization.name}"
+
+
+PortfolioMember = OrganizationMember
+
+
+class OrganizationInvite(models.Model):
+    ROLE_CHOICES = [
+        ("OWNER", "Owner"),
+        ("ADMIN", "Admin"),
+        ("EDITOR", "Editor"),
+        ("VIEWER", "Viewer"),
+    ]
+
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, related_name="invites"
+    )
+    email = models.EmailField()
+    role = models.CharField(max_length=20, choices=ROLE_CHOICES, default="EDITOR")
+    token = models.CharField(max_length=64, unique=True)
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="sent_invites",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    accepted_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"account_data"."organization_invite"'
+
+    def is_expired(self):
+        return timezone.now() > self.expires_at
+
+    def is_pending(self):
+        return self.accepted_at is None and not self.is_expired()
+
+    def __str__(self):
+        return f"Invite for {self.email} to {self.organization.name} ({self.role})"
+
+
+PortfolioInvite = OrganizationInvite
+
+
+def get_active_organization(user, request=None):
+    if not user or not user.is_authenticated:
+        return None
+
+    from django.db.models import Q
+
+    # 1. Header or query param lookup
+    org_id = None
+    if request:
+        org_id = request.META.get("HTTP_X_ORGANIZATION_ID") or request.META.get("HTTP_X_PORTFOLIO_ID")
+        if not org_id and hasattr(request, "query_params"):
+            org_id = request.query_params.get("organization_id") or request.query_params.get("portfolio_id")
+
+    if org_id:
+        try:
+            org_id_int = int(org_id)
+            member = OrganizationMember.objects.filter(
+                organization_id=org_id_int,
+                organization__archive=False,
+                user=user,
+            ).select_related("organization").first()
+            if member:
+                return member.organization
+        except (ValueError, TypeError):
+            pass
+
+    # 2. Check user.active_organization (must NOT be archived)
+    if getattr(user, "active_organization", None) and not user.active_organization.archive:
+        if OrganizationMember.objects.filter(organization=user.active_organization, user=user).exists():
+            return user.active_organization
+        if user.active_organization.user_id == user.id or user.active_organization.created_by_id == user.id:
+            OrganizationMember.objects.get_or_create(
+                organization=user.active_organization, user=user, defaults={"role": "OWNER"}
+            )
+            return user.active_organization
+
+    # 3. Check membership records with non-archived organizations
+    membership = OrganizationMember.objects.filter(
+        user=user,
+        organization__archive=False,
+    ).select_related("organization").first()
+    if membership:
+        user.active_organization = membership.organization
+        user.save(update_fields=["active_organization"])
+        return membership.organization
+
+    # 4. Check owned / created non-archived organizations
+    org = Organization.objects.filter(
+        Q(user=user) | Q(created_by=user),
+        archive=False,
+    ).first()
+    if org:
+        OrganizationMember.objects.get_or_create(
+            organization=org, user=user, defaults={"role": "OWNER"}
+        )
+        user.active_organization = org
+        user.save(update_fields=["active_organization"])
+        return org
+
+    # If all organizations are archived / none exist
+    if getattr(user, "active_organization", None):
+        user.active_organization = None
+        user.save(update_fields=["active_organization"])
+    return None
+
+    return None
+
+
+get_active_portfolio = get_active_organization
 
 
 
@@ -241,8 +392,8 @@ class Draft(models.Model):
         on_delete=models.CASCADE,
         related_name='drafts',
     )
-    port = models.ForeignKey(
-        "UserPortfolio",
+    organization = models.ForeignKey(
+        "Organization",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -255,7 +406,7 @@ class Draft(models.Model):
 
     class Meta:
         db_table = '"account_data"."draft"'
-        unique_together = [('user', 'port', 'form_type')]
+        unique_together = [('user', 'organization', 'form_type')]
 
     def __str__(self):
         return f"Draft({self.form_type}) - {self.user}"

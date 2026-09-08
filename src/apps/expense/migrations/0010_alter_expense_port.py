@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('account', '0006_userportfolio_alter_draft_unique_together_and_more'),
+        ('account', '0013_rename_userportfolio_to_organization'),
         ('expense', '0009_expense_port'),
     ]
 
@@ -18,7 +18,7 @@ class Migration(migrations.Migration):
                 migrations.AlterField(
                     model_name='expense',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='expense_port', to='account.userportfolio'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='expense_port', to='account.organization'),
                 ),
             ]
         )

@@ -14,8 +14,8 @@ class Party(models.Model):
         on_delete=models.DO_NOTHING,
         related_name="finance_party",
     )
-    port = models.ForeignKey(
-        "account.UserPortfolio",
+    organization = models.ForeignKey(
+        "account.Organization",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -33,7 +33,7 @@ class Party(models.Model):
         db_table = '"finance_data"."party"'
         constraints = [
             models.UniqueConstraint(
-                fields=["name", "email", "phone", "address", "port"],
+                fields=["name", "email", "phone", "address", "organization"],
                 name="unique_party",
             )
         ]
@@ -54,8 +54,8 @@ class LiabilityCategory(models.Model):
         on_delete=models.CASCADE,
         related_name="liability_categories",
     )
-    port = models.ForeignKey(
-        "account.UserPortfolio",
+    organization = models.ForeignKey(
+        "account.Organization",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -70,7 +70,7 @@ class LiabilityCategory(models.Model):
         db_table = '"finance_data"."liability_category"'
         constraints = [
             models.UniqueConstraint(
-                fields=["user", "port", "name"],
+                fields=["user", "organization", "name"],
                 name="unique_liability_category_per_port",
             )
         ]
@@ -122,8 +122,8 @@ class Liability(models.Model):
         on_delete=models.DO_NOTHING,
         related_name="finance_liability",
     )
-    port = models.ForeignKey(
-        "account.UserPortfolio",
+    organization = models.ForeignKey(
+        "account.Organization",
         on_delete=models.CASCADE,
         null=True,
         blank=True,

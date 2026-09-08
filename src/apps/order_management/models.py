@@ -83,8 +83,8 @@ class Order(models.Model):
         related_name="orders",
         help_text="Staff member who created this order.",
     )
-    port = models.ForeignKey(
-        "account.UserPortfolio",
+    organization = models.ForeignKey(
+        "account.Organization",
         on_delete=models.CASCADE,
         null=True,
         blank=True,

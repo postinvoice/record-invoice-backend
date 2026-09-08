@@ -12,6 +12,7 @@ from apps.account.views import (
     SendResetPasswordOtpView,
     UserLogoutView,
     CustomRefreshTokenView,
+    DeleteOrganizationView,
     reset_profile,
     CheckPasswordView,
     DraftView,
@@ -20,6 +21,20 @@ from apps.account.views import (
     TriggerInvoiceDueStatusView,
     FeedbackView,
     ForgotUsernameView,
+    MyOrganizationsView,
+    CreateOrganizationView,
+    SwitchOrganizationView,
+    OrganizationMembersView,
+    OrganizationMemberDetailView,
+    CreateInviteView,
+    OrganizationInvitesView,
+    RevokeInviteView,
+    ResendInviteView,
+    MyInvitesView,
+    AcceptInviteView,
+    GoogleAuthUrlView,
+    GoogleCallbackView,
+    GoogleLoginView,
 )
 # from .views import UserProfileView
 
@@ -41,10 +56,34 @@ urlpatterns = [
     path("change-password/", UserChangePasswordView.as_view()),
     path("sendresetpasswordemail/", SendResetPasswordEmailView.as_view()),
     path("resetpassword/<uid>/<token>/", UserPasswordResetView.as_view()),
-    path("reset-profile/", reset_profile),
+    path("reset-profile/", DeleteOrganizationView.as_view(), name="reset-profile"),
+    path("delete-organization/", DeleteOrganizationView.as_view(), name="delete-organization"),
+    path("delete-active-organization/", DeleteOrganizationView.as_view(), name="delete-active-organization"),
     path("drafts/", DraftView.as_view(), name="drafts"),
     path("growth-metrics/", GrowthMetricsAPIView.as_view(), name="growth-metrics"),
     path("net-summary/", NetSummaryAPIView.as_view(), name="net-summary"),
     path("trigger-invoice-due-status/", TriggerInvoiceDueStatusView.as_view(), name="trigger-invoice-due-status"),
     path("feedback/", FeedbackView.as_view(), name="feedback"),
+
+    # Organizations / Portfolios
+    path("", CreateOrganizationView.as_view()),
+    path("my-organizations/", MyOrganizationsView.as_view()),
+    path("my-portfolios/", MyOrganizationsView.as_view()),
+    path("switch/", SwitchOrganizationView.as_view()),
+    path("<int:org_id>/delete/", DeleteOrganizationView.as_view(), name="delete-organization-by-id"),
+    path("<int:org_id>/members/", OrganizationMembersView.as_view()),
+    path("<int:org_id>/members/<int:member_id>/", OrganizationMemberDetailView.as_view()),
+    path("<int:org_id>/invite/", CreateInviteView.as_view()),
+    path("<int:org_id>/invites/", OrganizationInvitesView.as_view()),
+    path("<int:org_id>/invites/<int:invite_id>/", RevokeInviteView.as_view()),
+    path("<int:org_id>/invites/<int:invite_id>/resend/", ResendInviteView.as_view()),
+    path("my-invites/", MyInvitesView.as_view()),
+    path("accept-invite/", AcceptInviteView.as_view()),
+
+    # Google OAuth
+    path("google-login/", GoogleLoginView.as_view()),
+    path("google/url/", GoogleAuthUrlView.as_view()),
+    path("google/callback/", GoogleCallbackView.as_view()),
 ]
+
+

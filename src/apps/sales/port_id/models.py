@@ -1,32 +1,8 @@
-from django.db import models
-from django.conf import settings
+# Historical compatibility shim — kept for any third-party consumers.
+# All internal code now imports Organization / get_active_organization directly.
+# The underlying DB table was renamed from "account_data"."user_protfolio"
+# to "account_data"."organization" via migration account.0013.
 
-class UserPortfolio(models.Model):
-    user = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="portfolios",
-    )
-    name = models.CharField(max_length=255, default="Default Portfolio")
-    email = models.EmailField(null=True, blank=True)
-    pin = models.CharField(max_length=4, null=True, blank=True)
-    is_default = models.BooleanField(default=False)
-    is_initial_default = models.BooleanField(default=False)
-    archive = models.BooleanField(default=False)
+from apps.account.models import Organization, get_active_organization
 
-    class Meta:
-        db_table = '"account_data"."user_protfolio"'
-
-    def __str__(self):
-        return f"{self.name} ({self.user.username})"
-
-def get_active_portfolio(user):
-    portfolio = UserPortfolio.objects.filter(user=user, is_default=True, archive=False).first()
-    if not portfolio:
-        portfolio = UserPortfolio.objects.filter(user=user, archive=False).first()
-        if portfolio:
-            portfolio.is_default = True
-            portfolio.save()
-        else:
-            portfolio = None
-    return portfolio
+__all__ = ["Organization", "get_active_organization"]

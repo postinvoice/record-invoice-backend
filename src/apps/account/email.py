@@ -2,9 +2,7 @@ from django.core.mail import send_mail
 from django.conf import settings
 import random
 from apps.account.models import User, OTP
-from rest_framework.exceptions import ValidationError
-from apps.account.tasks import send_email_task
-from rest_framework.exceptions import APIException
+from rest_framework.exceptions import ValidationError, APIException
 
 
 def send_otp(email, user):
@@ -12,34 +10,32 @@ def send_otp(email, user):
         otp = random.randint(1000, 9999)
         OTP.objects.create(user=user, otp=otp)
 
-        otp = OTP.objects.filter(user=user).last().otp
-        user.otp = otp
-        user.save()
-
         subject = "Record Invoice"
         message = f"Your otp is {otp}. Do not share this otp."
 
-        send_email_task.delay(subject, message, [email])
+        sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
+        send_mail(
+            subject,
+            message,
+            sender,
+            [email],
+        )
 
         return True, None
 
     except Exception as e:
-        # return safe message + actual error (optional)
-        return False, str(e)
+        error_msg = str(e)
+        if "API key is invalid" in error_msg or "401" in error_msg:
+            error_msg = "Email service configuration error (Invalid API Key). Please contact the administrator."
+        return False, error_msg
 
 
 def forgot_password_send_otp(email, username):
     import urllib.parse
     try:
-        print("email", email)
-        print("username", username)
         user = User.objects.get(email=email, username=username)
         otp = random.randint(1000, 9999)
         OTP.objects.create(user=user, otp=otp)
-        otp = OTP.objects.filter(user=user).last()
-        otp = otp.otp
-        user.otp = otp
-        user.save()
 
         frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:9200")
         params = urllib.parse.urlencode({
@@ -61,9 +57,15 @@ def forgot_password_send_otp(email, username):
             f"Kind regards,\n"
             f"Record Invoice\n"
         )
-        send_email_task.delay(subject, message, [email])
+        sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
+        send_mail(subject, message, sender, [email])
     except User.DoesNotExist as e:
         raise ValidationError(f"{e}")
+    except Exception as e:
+        error_msg = str(e)
+        if "API key is invalid" in error_msg or "401" in error_msg:
+            error_msg = "Email service configuration error (Invalid API Key). Please contact the administrator."
+        raise ValidationError(f"Failed to send password reset email: {error_msg}")
 
 
 def send_forgot_username_email(email):
@@ -116,6 +118,80 @@ def send_forgot_username_email(email):
     </div>
     """
 
-    send_email_task.delay(subject, message, [email], html_message=html_message)
+    try:
+        sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
+        send_mail(subject, message, sender, [email], html_message=html_message)
+    except Exception as e:
+        error_msg = str(e)
+        if "API key is invalid" in error_msg or "401" in error_msg:
+            error_msg = "Email service configuration error (Invalid API Key). Please contact the administrator."
+        raise ValidationError(f"Failed to send username retrieval email: {error_msg}")
+
     return usernames
+
+
+def send_organization_invitation_email(invite):
+    from django.utils.html import escape
+    import urllib.parse
+
+    email = invite.email.strip()
+    org_name = invite.organization.name
+    inviter_name = invite.invited_by.name or invite.invited_by.username or "A team member"
+    role_name = dict(invite.ROLE_CHOICES).get(invite.role, invite.role)
+    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:9200").rstrip("/")
+
+    params = urllib.parse.urlencode({
+        "token": invite.token,
+        "org_id": invite.organization_id,
+        "org_name": org_name,
+        "email": email,
+        "role": invite.role,
+    })
+    accept_link = f"{frontend_url}/#/accept-invite?{params}"
+
+    subject = f"Invitation to join {org_name} on Record Invoice"
+    message = (
+        f"Hello,\n\n"
+        f"{inviter_name} has invited you to join the organization \"{org_name}\" on Record Invoice as a {role_name}.\n\n"
+        f"Click the link below to accept the invitation and access the organization:\n"
+        f"{accept_link}\n\n"
+        f"Your invitation token: {invite.token}\n"
+        f"This invitation will expire in 7 days.\n\n"
+        f"If you did not expect this invitation, you can safely ignore this email.\n\n"
+        f"Kind regards,\n"
+        f"Record Invoice\n"
+    )
+
+    html_message = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 8px; background-color: #ffffff;">
+        <h2 style="color: #111827; margin-top: 0;">Record Invoice</h2>
+        <p style="color: #4b5563; font-size: 15px;">Hello,</p>
+        <p style="color: #4b5563; font-size: 15px;">
+            <strong>{escape(inviter_name)}</strong> has invited you to join <strong>{escape(org_name)}</strong> on Record Invoice as an <strong>{escape(role_name)}</strong>.
+        </p>
+        <div style="background-color: #f3f4f6; padding: 16px 20px; border-radius: 6px; margin: 20px 0;">
+            <p style="margin: 0 0 8px 0; font-size: 14px; color: #374151;"><strong>Organization:</strong> {escape(org_name)}</p>
+            <p style="margin: 0 0 8px 0; font-size: 14px; color: #374151;"><strong>Assigned Role:</strong> {escape(role_name)}</p>
+            <p style="margin: 0; font-size: 13px; color: #6b7280;">Expires in 7 days</p>
+        </div>
+        <p style="margin: 24px 0;">
+            <a href="{accept_link}" style="display: inline-block; padding: 12px 24px; background-color: #2563eb; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 15px;">Accept Invitation</a>
+        </p>
+        <p style="color: #6b7280; font-size: 13px;">Or copy and paste this token into your dashboard: <code style="background: #e5e7eb; padding: 2px 6px; border-radius: 4px; font-weight: bold;">{escape(invite.token)}</code></p>
+        <p style="color: #6b7280; font-size: 13px; margin-top: 24px;">If you did not expect this invitation, you can safely ignore this email.</p>
+        <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;" />
+        <p style="color: #9ca3af; font-size: 12px; margin-bottom: 0;">Kind regards,<br>Record Invoice Team</p>
+    </div>
+    """
+
+    try:
+        sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
+        send_mail(subject, message, sender, [email], html_message=html_message)
+        return True, None
+    except Exception as e:
+        error_msg = str(e)
+        if "API key is invalid" in error_msg or "401" in error_msg:
+            error_msg = "Email service configuration error (Invalid API Key). Please contact the administrator."
+        return False, error_msg
+
 

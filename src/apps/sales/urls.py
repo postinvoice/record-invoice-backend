@@ -55,6 +55,14 @@ urlpatterns = [
     path("portfolio/", PortfolioListCreateView.as_view()),
     path("portfolio/<int:pk>/switch/", PortfolioSwitchView.as_view()),
     path("portfolio/<int:pk>/archive/", PortfolioArchiveView.as_view()),
+    path("portfolio/<int:pk>/delete/", PortfolioArchiveView.as_view()),
     path("portfolio/<int:pk>/set-pin/", PortfolioSetPinView.as_view()),
     path("portfolio/<int:pk>/email/", PortfolioEmailUpdateView.as_view()),
+
+    path("organization/", PortfolioListCreateView.as_view()),
+    path("organization/<int:pk>/switch/", PortfolioSwitchView.as_view()),
+    path("organization/<int:pk>/archive/", PortfolioArchiveView.as_view()),
+    path("organization/<int:pk>/delete/", PortfolioArchiveView.as_view()),
+    path("organization/<int:pk>/set-pin/", PortfolioSetPinView.as_view()),
+    path("organization/<int:pk>/email/", PortfolioEmailUpdateView.as_view()),
 ]

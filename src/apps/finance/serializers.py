@@ -6,7 +6,7 @@ class PartySerializer(serializers.ModelSerializer):
     class Meta:
         model = Party
         fields = "__all__"
-        read_only_fields = ["user", "port"]
+        read_only_fields = ["user", "organization"]
 
 
 class LiabilityCategorySerializer(serializers.ModelSerializer):
@@ -18,7 +18,7 @@ class LiabilityCategorySerializer(serializers.ModelSerializer):
             "id", "name", "description", "color", "created_at",
             "liabilities_count",
         ]
-        read_only_fields = ["id", "created_at", "user", "port"]
+        read_only_fields = ["id", "created_at", "user", "organization"]
 
     def get_liabilities_count(self, obj):
         return obj.liabilities.count()

@@ -1,4 +1,6 @@
-CREATE OR REPLACE FUNCTION sales_data.top_clients(p_user_id integer, p_port_id integer, p_fiscal_year text)
+DROP FUNCTION IF EXISTS sales_data.top_clients(integer, integer, text);
+
+CREATE OR REPLACE FUNCTION sales_data.top_clients(p_user_id integer, p_organization_id integer, p_fiscal_year text)
  RETURNS TABLE(fiscal_year text, client_id integer, client_name text, total_sales numeric)
  LANGUAGE sql
 AS $function$
@@ -10,10 +12,11 @@ AS $function$
   FROM sales_data.client c
   JOIN sales_data.invoice inv ON c.id = inv.client_id
   WHERE c.user_id = p_user_id
-    AND inv.port_id = p_port_id
+    AND inv.organization_id = p_organization_id
     AND inv.fiscal_year = p_fiscal_year
   GROUP BY c.id, c.client_name, inv.fiscal_year
   ORDER BY total_sales DESC;
 $function$
 ;
+
 

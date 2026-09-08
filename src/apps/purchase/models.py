@@ -8,7 +8,7 @@ from django.db import models
 from django.db.models import Sum
 from django.utils import timezone
 
-from apps.account.models import UserPortfolio
+from apps.account.models import Organization
 
 
 def get_fiscal_year():
@@ -39,8 +39,8 @@ class Product(models.Model):
         blank=True,
         related_name="purchase_product",
     )
-    port = models.ForeignKey(
-        "account.UserPortfolio",
+    organization = models.ForeignKey(
+        "account.Organization",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -60,7 +60,7 @@ class Product(models.Model):
         verbose_name = "Purchase Products"
         constraints = [
             models.UniqueConstraint(
-                fields=["name", "user", "port", "category", "color"],
+                fields=["name", "user", "organization", "category", "color"],
                 name="unique_purchase_product_per_user",
             )
         ]
@@ -74,8 +74,8 @@ class Supplier(models.Model):
         blank=True,
         related_name="purchase_supplier",
     )
-    port = models.ForeignKey(
-        "account.UserPortfolio",
+    organization = models.ForeignKey(
+        "account.Organization",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
@@ -171,11 +171,12 @@ class Supplier(models.Model):
 
 
 class PurchaseOrder(models.Model):
-    port = models.ForeignKey(
-        UserPortfolio,
+    organization = models.ForeignKey(
+        Organization,
         on_delete=models.CASCADE,
         null=True,
         blank=True,
+        related_name="purchase_orders",
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -265,8 +266,8 @@ class PurchaseOrder(models.Model):
 
 
 class PurchaseOrderProduct(models.Model):
-    port = models.ForeignKey(
-        UserPortfolio, on_delete=models.CASCADE, null=True, blank=True
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, null=True, blank=True
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL, on_delete=models.CASCADE, null=True, blank=True
@@ -303,8 +304,8 @@ PAYMENT_TYPE_CHOICES = [
 
 
 class Payment(models.Model):
-    port = models.ForeignKey(
-        UserPortfolio, on_delete=models.CASCADE, null=True, blank=True
+    organization = models.ForeignKey(
+        Organization, on_delete=models.CASCADE, null=True, blank=True
     )
     purchase = models.ForeignKey(
         PurchaseOrder, on_delete=models.CASCADE, related_name="payment"

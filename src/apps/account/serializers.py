@@ -48,13 +48,22 @@ class UserRegistationSerializer(serializers.ModelSerializer):
 
         if password != password2:
             raise serializers.ValidationError(
-                "Password and Confirm password does not match"
+                {"password": "Password and Confirm password do not match."}
             )
 
-        if email and username:
-            if User.objects.filter(email__iexact=email, username=username).exists():
+        if username:
+            username = username.strip()
+            if User.objects.filter(username__iexact=username).exists():
                 raise serializers.ValidationError(
-                    "A user with this email and username already exists."
+                    {"username": "A user with this username already exists."}
+                )
+
+        if email:
+            email = email.strip()
+            attrs["email"] = email
+            if User.objects.filter(email__iexact=email).exists():
+                raise serializers.ValidationError(
+                    {"email": "A user with this email already exists."}
                 )
 
         return attrs
@@ -264,6 +273,10 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     portfolio_id = serializers.SerializerMethodField()
     portfolio_name = serializers.SerializerMethodField()
     portfolio_email = serializers.SerializerMethodField()
+    organization_id = serializers.SerializerMethodField()
+    organization_email = serializers.SerializerMethodField()
+    organization_email_verified = serializers.SerializerMethodField()
+    user_email_verified = serializers.SerializerMethodField()
     prompt_pin_creation = serializers.SerializerMethodField()
     port_set = serializers.SerializerMethodField()
     email_verified = serializers.SerializerMethodField()
@@ -281,40 +294,69 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "portfolio_id",
             "portfolio_name",
             "portfolio_email",
+            "organization_id",
+            "organization_email",
+            "organization_email_verified",
+            "user_email_verified",
             "prompt_pin_creation",
             "port_set",
             "email_verified",
             "is_varified",
         ]
 
+    def validate_email(self, value):
+        if value:
+            value = value.strip()
+            user = self.instance
+            qs = User.objects.filter(email__iexact=value)
+            if user:
+                qs = qs.exclude(id=user.id)
+            if qs.exists():
+                raise serializers.ValidationError("A user with this email already exists.")
+        return value
+
     def get_portfolio_id(self, obj):
-        from apps.account.models import get_active_portfolio
-        port = get_active_portfolio(obj)
+        from apps.account.models import get_active_organization
+        port = get_active_organization(obj)
         return port.id if port else None
 
     def get_portfolio_name(self, obj):
-        from apps.account.models import get_active_portfolio
-        port = get_active_portfolio(obj)
+        from apps.account.models import get_active_organization
+        port = get_active_organization(obj)
         return port.name if port else None
 
     def get_portfolio_email(self, obj):
-        from apps.account.models import get_active_portfolio
-        port = get_active_portfolio(obj)
+        from apps.account.models import get_active_organization
+        port = get_active_organization(obj)
         return port.email if (port and port.email) else None
 
+    def get_organization_id(self, obj):
+        return self.get_portfolio_id(obj)
+
+    def get_organization_email(self, obj):
+        return self.get_portfolio_email(obj)
+
+    def get_organization_email_verified(self, obj):
+        from apps.account.models import get_active_organization
+        port = get_active_organization(obj)
+        return bool(port.is_varified and port.email) if port else False
+
+    def get_user_email_verified(self, obj):
+        return bool(obj.is_varified and obj.email)
+
     def get_email_verified(self, obj):
-        from apps.account.models import get_active_portfolio
-        port = get_active_portfolio(obj)
-        if port:
-            return bool(port.is_varified and port.email)
+        from apps.account.models import get_active_organization
+        port = get_active_organization(obj)
+        if port and port.email:
+            return bool(port.is_varified)
         return bool(obj.is_varified and obj.email)
 
     def get_prompt_pin_creation(self, obj):
         return False
 
     def get_port_set(self, obj):
-        from apps.account.models import UserPortfolio
-        return UserPortfolio.objects.filter(user=obj, archive=False).exists()
+        from apps.account.models import Organization
+        return Organization.objects.filter(user=obj, archive=False).exists()
 
 
 class UserChangePasswordViewSerializer(serializers.Serializer):

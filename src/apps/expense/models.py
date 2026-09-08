@@ -27,12 +27,12 @@ class Category(models.Model):
 
 
 class Expense(models.Model):
-    port = models.ForeignKey(
-        "account.UserPortfolio",
+    organization = models.ForeignKey(
+        "account.Organization",
         on_delete=models.CASCADE,
         null=True,
         blank=True,
-        related_name="expense_port",
+        related_name="expenses",
     )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
