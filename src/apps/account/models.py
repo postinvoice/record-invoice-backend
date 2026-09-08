@@ -317,18 +317,16 @@ def get_active_organization(user, request=None, require_header=False):
     org_id = None
     if request:
         org_id = (
-            request.META.get("HTTP_X_ORGANIZATION_ID")
-            or request.META.get("HTTP_X_ORGINAZATION_ID")
-            or request.META.get("HTTP_X_PORTFOLIO_ID")
+            request.META.get("HTTP_X_ORGINAZATION_ID")
+            or request.META.get("HTTP_X_ORGANIZATION_ID")
         )
         if not org_id and hasattr(request, "headers"):
             org_id = (
-                request.headers.get("x-organization-id")
-                or request.headers.get("x-orginazation-id")
-                or request.headers.get("x-portfolio-id")
+                request.headers.get("x-orginazation-id")
+                or request.headers.get("x-organization-id")
             )
         if not org_id and hasattr(request, "query_params"):
-            org_id = request.query_params.get("organization_id") or request.query_params.get("portfolio_id")
+            org_id = request.query_params.get("organization_id")
 
     if org_id:
         try:
