@@ -44,6 +44,26 @@ class Migration(migrations.Migration):
             new_name='organization',
         ),
         migrations.AlterField(
+            model_name='payment',
+            name='organization',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.organization'),
+        ),
+        migrations.AlterField(
+            model_name='product',
+            name='organization',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_products', to='account.organization'),
+        ),
+        migrations.AlterField(
+            model_name='purchaseorderproduct',
+            name='organization',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.organization'),
+        ),
+        migrations.AlterField(
+            model_name='supplier',
+            name='organization',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_suppliers', to='account.organization'),
+        ),
+        migrations.AlterField(
             model_name='purchaseorder',
             name='organization',
             field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_orders', to='account.organization'),

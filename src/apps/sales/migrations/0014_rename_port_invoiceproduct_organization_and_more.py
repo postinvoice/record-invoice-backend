@@ -38,6 +38,11 @@ class Migration(migrations.Migration):
             new_name='organization',
         ),
         migrations.AlterField(
+            model_name='invoiceproduct',
+            name='organization',
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.organization'),
+        ),
+        migrations.AlterField(
             model_name='client',
             name='organization',
             field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='sales_clients', to='account.organization'),
