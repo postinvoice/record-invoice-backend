@@ -291,6 +291,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     user_email_verified = serializers.SerializerMethodField()
     prompt_pin_creation = serializers.SerializerMethodField()
     port_set = serializers.SerializerMethodField()
+    organization_set = serializers.SerializerMethodField()
     email_verified = serializers.SerializerMethodField()
 
     class Meta:
@@ -312,6 +313,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "user_email_verified",
             "prompt_pin_creation",
             "port_set",
+            "organization_set",
             "email_verified",
             "is_varified",
         ]
@@ -329,18 +331,18 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
 
     def get_portfolio_id(self, obj):
         from apps.account.models import get_active_organization
-        port = get_active_organization(obj)
-        return port.id if port else None
+        org = get_active_organization(obj)
+        return org.id if org else None
 
     def get_portfolio_name(self, obj):
         from apps.account.models import get_active_organization
-        port = get_active_organization(obj)
-        return port.name if port else None
+        org = get_active_organization(obj)
+        return org.name if org else None
 
     def get_portfolio_email(self, obj):
         from apps.account.models import get_active_organization
-        port = get_active_organization(obj)
-        return port.email if (port and port.email) else None
+        org = get_active_organization(obj)
+        return org.email if (org and org.email) else None
 
     def get_organization_id(self, obj):
         return self.get_portfolio_id(obj)
@@ -350,17 +352,17 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
 
     def get_organization_email_verified(self, obj):
         from apps.account.models import get_active_organization
-        port = get_active_organization(obj)
-        return bool(port.is_varified and port.email) if port else False
+        org = get_active_organization(obj)
+        return bool(org.is_varified and org.email) if org else False
 
     def get_user_email_verified(self, obj):
         return bool(obj.is_varified and obj.email)
 
     def get_email_verified(self, obj):
         from apps.account.models import get_active_organization
-        port = get_active_organization(obj)
-        if port and port.email:
-            return bool(port.is_varified)
+        org = get_active_organization(obj)
+        if org and org.email:
+            return bool(org.is_varified)
         return bool(obj.is_varified and obj.email)
 
     def get_prompt_pin_creation(self, obj):
@@ -369,6 +371,9 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_port_set(self, obj):
         from apps.account.models import Organization
         return Organization.objects.filter(user=obj, archive=False).exists()
+
+    def get_organization_set(self, obj):
+        return self.get_port_set(obj)
 
 
 class UserChangePasswordViewSerializer(serializers.Serializer):

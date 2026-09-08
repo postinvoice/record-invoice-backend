@@ -72,10 +72,10 @@ class salesCount(ReadOnlyModelViewSet):
         from_date = request.query_params.get("from_date", None)
         to_date = request.query_params.get("to_date", None)
 
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
 
         def get_sales_data(filter_kwargs):
-            qs = Invoice.objects.filter(Q(**filter_kwargs) & Q(user=request.user, organization=active_port))
+            qs = Invoice.objects.filter(Q(**filter_kwargs) & Q(user=request.user, organization=active_org))
 
             return {
                 "sales": qs.aggregate(Sum("total_amount"))["total_amount__sum"],
@@ -89,7 +89,7 @@ class salesCount(ReadOnlyModelViewSet):
                 filter_kwargs_copy["invoice__client_id"] = client
 
             qs = Payment.objects.filter(
-                Q(**filter_kwargs_copy) & Q(invoice__user=request.user, invoice__organization=active_port)
+                Q(**filter_kwargs_copy) & Q(invoice__user=request.user, invoice__organization=active_org)
             )
 
             return {
@@ -111,7 +111,7 @@ class salesCount(ReadOnlyModelViewSet):
 
         def get_sales_dues_data(filter_kwargs):
             qs = Invoice.objects.filter(
-                Q(**filter_kwargs) & Q(invoice_status="DUE") & Q(user=request.user, organization=active_port)
+                Q(**filter_kwargs) & Q(invoice_status="DUE") & Q(user=request.user, organization=active_org)
             )
             return {
                 "dues": qs.aggregate(Sum("due_amount"))["due_amount__sum"],
@@ -120,7 +120,7 @@ class salesCount(ReadOnlyModelViewSet):
 
         def get_sales_over_dues_data(filter_kwargs):
             qs = Invoice.objects.filter(
-                Q(**filter_kwargs) & Q(invoice_status="OVERDUE") & Q(user=request.user, organization=active_port)
+                Q(**filter_kwargs) & Q(invoice_status="OVERDUE") & Q(user=request.user, organization=active_org)
             )
             return {
                 "over_dues": qs.aggregate(Sum("due_amount"))["due_amount__sum"],
@@ -177,7 +177,7 @@ class salesCount(ReadOnlyModelViewSet):
                     fy_start, fy_end = get_nepali_fiscal_year_bounds()
                     filter_kwargs_copy["date__date__gte"] = fy_start
                     filter_kwargs_copy["date__date__lte"] = fy_end
-            qs = Expense.objects.filter(Q(**filter_kwargs_copy) & Q(user=request.user, organization=active_port))
+            qs = Expense.objects.filter(Q(**filter_kwargs_copy) & Q(user=request.user, organization=active_org))
             return {
                 "expenses": qs.aggregate(Sum("total_amount"))["total_amount__sum"],
                 "expenses_count": qs.count(),
@@ -506,10 +506,10 @@ class ClientView(APIView):
                 )
 
         try:
-            active_port = get_active_organization(request.user, request=request)
+            active_org = get_active_organization(request.user, request=request)
             if pk:
                 # Get single client
-                client = Client.objects.get(id=pk, user=request.user, organization=active_port)
+                client = Client.objects.get(id=pk, user=request.user, organization=active_org)
                 # Decrypt the data
                 decrypted_data = client.decrypt_for_user(request.user, request=request)
                 return Response(
@@ -518,7 +518,7 @@ class ClientView(APIView):
                 )
             else:
                 # Get all clients for user
-                clients = Client.objects.filter(user=request.user, organization=active_port)
+                clients = Client.objects.filter(user=request.user, organization=active_org)
                 serializers = ClientSerializer(clients, many=True)
                 print(clients, "clients queryset")
                 if settings.ENABLE_ENCRYPTION:
@@ -576,11 +576,11 @@ class ClientView(APIView):
             instances = []
 
             try:
-                active_port = get_active_organization(request.user, request=request)
+                active_org = get_active_organization(request.user, request=request)
                 with transaction.atomic():
                     for item_data in serializer.validated_data:
                         item_data["user"] = request.user
-                        item_data["organization"] = active_port
+                        item_data["organization"] = active_org
                         instance = Client(**item_data)
                         # Pass request instead of password
                         instance.save(request=request)
@@ -618,8 +618,8 @@ class ClientView(APIView):
             if pk is None:
                 raise ValidationError("client_id must be provided to update")
 
-            active_port = get_active_organization(request.user, request=request)
-            client = Client.objects.get(id=pk, user=request.user, organization=active_port)
+            active_org = get_active_organization(request.user, request=request)
+            client = Client.objects.get(id=pk, user=request.user, organization=active_org)
             serializer = ClientSerializer(client, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save(user=request.user)
@@ -647,8 +647,8 @@ class ClientView(APIView):
             )
 
     def delete(self, request, pk=None):
-        active_port = get_active_organization(request.user, request=request)
-        client = Client.objects.get(id=pk, user=request.user, organization=active_port)
+        active_org = get_active_organization(request.user, request=request)
+        client = Client.objects.get(id=pk, user=request.user, organization=active_org)
         try:
             client.delete()
         except IntegrityError:
@@ -695,9 +695,9 @@ class ProductView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, pk=None):
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
         if pk is None:
-            units = Product.objects.filter(user=request.user, organization=active_port)
+            units = Product.objects.filter(user=request.user, organization=active_org)
             if units:
                 serializer = ProductSerializer(units, many=True)
                 return Response(
@@ -711,7 +711,7 @@ class ProductView(APIView):
                 )
         else:
             try:
-                unit = Product.objects.get(id=pk, user=request.user, organization=active_port)
+                unit = Product.objects.get(id=pk, user=request.user, organization=active_org)
                 serializer = ProductSerializer(unit)
                 return Response(
                     serializer.data,
@@ -725,9 +725,9 @@ class ProductView(APIView):
         serializer = ProductSerializer(data=request.data, many=True)
         if serializer.is_valid():
             try:
-                active_port = get_active_organization(request.user, request=request)
+                active_org = get_active_organization(request.user, request=request)
                 with transaction.atomic():
-                    serializer.save(user=request.user, organization=active_port)
+                    serializer.save(user=request.user, organization=active_org)
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response(
@@ -743,8 +743,8 @@ class ProductView(APIView):
         if pk is None:
             raise ValidationError("Id is required")
 
-        active_port = get_active_organization(request.user, request=request)
-        product = Product.objects.get(id=pk, user=request.user, organization=active_port)
+        active_org = get_active_organization(request.user, request=request)
+        product = Product.objects.get(id=pk, user=request.user, organization=active_org)
         serializer = ProductSerializer(product, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save(user=request.user)
@@ -758,8 +758,8 @@ class ProductView(APIView):
         if pk is None:
             raise ValidationError("Product Id is required")
 
-        active_port = get_active_organization(request.user, request=request)
-        product = Product.objects.get(id=pk, user=request.user, organization=active_port)
+        active_org = get_active_organization(request.user, request=request)
+        product = Product.objects.get(id=pk, user=request.user, organization=active_org)
         product.delete()
         return Response(
             "Deleted",
@@ -805,8 +805,8 @@ class InvoiceAPIView(APIView):
                 except IntegrityError as e:
                     raise IntegrityError(e)
 
-                active_port = get_active_organization(request.user, request=request)
-                invoice = serializer.save(user=request.user, organization=active_port)
+                active_org = get_active_organization(request.user, request=request)
+                invoice = serializer.save(user=request.user, organization=active_org)
                 products = request.data.get("products", None)
 
                 if products is None:
@@ -816,7 +816,7 @@ class InvoiceAPIView(APIView):
                     product_data["invoice"] = invoice.id
                     product_serializer = InvoiceProductSerializer(data=product_data)
                     product_serializer.is_valid(raise_exception=True)
-                    product_serializer.save(user=request.user, organization=active_port)
+                    product_serializer.save(user=request.user, organization=active_org)
 
                 if request.data["payment_status"] == "PAID":
                     payment = Payment(
@@ -967,9 +967,9 @@ class InvoiceAPIView(APIView):
         if from_date and to_date is None:
             raise ValidationError({"detail": "From date and To date is required"})
             
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
         if pk is not None:
-            filters = {"bill_number": pk, "user": request.user, "organization": active_port}
+            filters = {"bill_number": pk, "user": request.user, "organization": active_org}
             if start_datetime and end_datetime:
                 filters["date__gte"] = start_datetime
                 filters["date__lte"] = end_datetime
@@ -995,13 +995,13 @@ class InvoiceAPIView(APIView):
             if start_datetime and end_datetime:
                 invoices = Invoice.objects.filter(
                     user=request.user,
-                    organization=active_port,
+                    organization=active_org,
                     date__gte=start_datetime,
                     date__lte=end_datetime,
                 ).select_related("client")
             else:
                 fiscal_year = request.query_params.get("fiscal_year")
-                invoices = Invoice.objects.filter(user=request.user, organization=active_port).select_related("client")
+                invoices = Invoice.objects.filter(user=request.user, organization=active_org).select_related("client")
                 if fiscal_year:
                     if fiscal_year.lower() != "all":
                         invoices = invoices.filter(fiscal_year=fiscal_year)
@@ -1206,14 +1206,14 @@ class InvoiceAPIView(APIView):
                     today_str = request_data.get("date")
                     now = datetime.now().time().strftime("%H:%M:%S")
                     request_data["date"] = f"{today_str}T{now}"
-                active_port = get_active_organization(request.user, request=request)
-                invoice = Invoice.objects.get(id=pk, user=request.user, organization=active_port)
+                active_org = get_active_organization(request.user, request=request)
+                invoice = Invoice.objects.get(id=pk, user=request.user, organization=active_org)
                 serializer = InvoiceSerializer(invoice, data=request_data, partial=True)
                 try:
                     serializer.is_valid(raise_exception=True)
                 except IntegrityError as e:
                     raise IntegrityError(e)
-                invoice = serializer.save(user=request.user, organization=active_port)
+                invoice = serializer.save(user=request.user, organization=active_org)
 
                 for product_data in request.data["products"]:
                     product_id = product_data.get("product_id", None)
@@ -1234,7 +1234,7 @@ class InvoiceAPIView(APIView):
                     else:
                         product_serializer = InvoiceProductSerializer(data=product_data)
                     product_serializer.is_valid(raise_exception=True)
-                    product_serializer.save(user=request.user, organization=active_port)
+                    product_serializer.save(user=request.user, organization=active_org)
 
                 for inv_payent in request.data["payment"]:
                     payment_id = inv_payent.get("id", None)
@@ -1421,8 +1421,8 @@ class InvoiceAPIView(APIView):
             )
 
         try:
-            active_port = get_active_organization(request.user, request=request)
-            invoice = Invoice.objects.get(id=pk, user=request.user, organization=active_port)
+            active_org = get_active_organization(request.user, request=request)
+            invoice = Invoice.objects.get(id=pk, user=request.user, organization=active_org)
             invoice.delete()
             return Response("Deleted", status=status.HTTP_200_OK)
         
@@ -1701,10 +1701,10 @@ class SalesPurchaseChartViewSet(ReadOnlyModelViewSet):
         trunc = TruncDate if period == "daily" else TruncMonth
         client = request.query_params.get("client")
 
-        active_port = get_active_organization(request.user, request=request)
-        invoice_filters = {"user": request.user, "organization": active_port}
-        purchase_filters = {"user": request.user, "organization": active_port}
-        expense_filters = {"user": request.user, "organization": active_port}
+        active_org = get_active_organization(request.user, request=request)
+        invoice_filters = {"user": request.user, "organization": active_org}
+        purchase_filters = {"user": request.user, "organization": active_org}
+        expense_filters = {"user": request.user, "organization": active_org}
 
         if client:
             invoice_filters["client"] = client
@@ -1749,29 +1749,29 @@ class LedgerViewSet(ReadOnlyModelViewSet):
         client_id = request.query_params.get("client_id", None)
         from_date = request.query_params.get("from_date").replace("/", "-")
         to_date = request.query_params.get("to_date").replace("/", "-")
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
 
         if client_id:
             invoice_qs = Invoice.objects.filter(
-                client_id=client_id, organization=active_port, date__range=[from_date, to_date]
+                client_id=client_id, organization=active_org, date__range=[from_date, to_date]
             )
             payment_qs = Payment.objects.filter(
-                invoice__client_id=client_id, invoice__organization=active_port, payment_date__range=[from_date, to_date]
+                invoice__client_id=client_id, invoice__organization=active_org, payment_date__range=[from_date, to_date]
             )
             credit_note_qs = CreditNote.objects.filter(
-                client_id=client_id, organization=active_port, date_issued__range=[from_date, to_date]
+                client_id=client_id, organization=active_org, date_issued__range=[from_date, to_date]
             )
         else:
             invoice_qs = Invoice.objects.filter(
-                user=request.user, organization=active_port, date__date__range=[from_date, to_date]
+                user=request.user, organization=active_org, date__date__range=[from_date, to_date]
             )
             payment_qs = Payment.objects.filter(
                 invoice__user=request.user,
-                invoice__organization=active_port,
+                invoice__organization=active_org,
                 payment_date__date__range=[from_date, to_date],
             )
             credit_note_qs = CreditNote.objects.filter(
-                user=request.user, organization=active_port, date_issued__range=[from_date, to_date]
+                user=request.user, organization=active_org, date_issued__range=[from_date, to_date]
             )
 
         # Assign ledger type
@@ -1893,10 +1893,10 @@ class LedgerViewSet(ReadOnlyModelViewSet):
 class SalesProductView(APIView):
     def get(self, request):
         client = request.query_params.get("client", None)
-        active_port = get_active_organization(request.user, request=request)
-        filter_kwargs = {"user": request.user, "invoice__organization": active_port}
+        active_org = get_active_organization(request.user, request=request)
+        filter_kwargs = {"user": request.user, "invoice__organization": active_org}
         if client:
-            filter_kwargs = {"user": request.user, "invoice__client__id": client, "invoice__organization": active_port}
+            filter_kwargs = {"user": request.user, "invoice__client__id": client, "invoice__organization": active_org}
         queryset = InvoiceProduct.objects.filter(**filter_kwargs)
 
         # values(product__name).anno... In response, product__name aaucha
@@ -1932,8 +1932,8 @@ class CreditNoteAPIView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        active_port = get_active_organization(request.user, request=request)
-        credit_notes = CreditNote.objects.filter(user=request.user, organization=active_port)
+        active_org = get_active_organization(request.user, request=request)
+        credit_notes = CreditNote.objects.filter(user=request.user, organization=active_org)
         serializer = CreditNoteSerializer(
             credit_notes, many=True, context={"request": request}
         )
@@ -1987,8 +1987,8 @@ class CreditNoteAPIView(APIView):
                 )
                 serializer.is_valid(raise_exception=True)
 
-                active_port = get_active_organization(request.user, request=request)
-                credit_note = serializer.save(user=request.user, organization=active_port)
+                active_org = get_active_organization(request.user, request=request)
+                credit_note = serializer.save(user=request.user, organization=active_org)
 
                 for product_data in request.data["products"]:
                     product_data["credit_note"] = credit_note.id
@@ -2050,16 +2050,16 @@ class CreditNoteAPIView(APIView):
 
 class YtoClaimAPIView(APIView):
     def get(self, request):
-        active_port = get_active_organization(request.user, request=request)
-        credit_notes = YtoClaim.objects.filter(user=request.user, invoice__organization=active_port)
+        active_org = get_active_organization(request.user, request=request)
+        credit_notes = YtoClaim.objects.filter(user=request.user, invoice__organization=active_org)
         serializer = YTOSerializer(credit_notes, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
 class ClientSupprtAPIView(APIView):
     def get(self, request):
-        active_port = get_active_organization(request.user, request=request)
-        credit_notes = Support.objects.filter(user=request.user, invoice__organization=active_port)
+        active_org = get_active_organization(request.user, request=request)
+        credit_notes = Support.objects.filter(user=request.user, invoice__organization=active_org)
         serializer = SupportSerializer(credit_notes, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -2080,8 +2080,8 @@ def get_top_clients(user_id, organization_id, fiscal_year=None):
 class TopClientsApiView(APIView):
     def get(self, request):
         fiscal_year = request.query_params.get("fiscal_year")
-        active_port = get_active_organization(request.user, request=request)
-        clients = get_top_clients(request.user.id, active_port.id, fiscal_year)
+        active_org = get_active_organization(request.user, request=request)
+        clients = get_top_clients(request.user.id, active_org.id, fiscal_year)
         return Response(clients, status=status.HTTP_200_OK)
 
 
@@ -2205,7 +2205,7 @@ class MonthlySalesDuesOverDues(APIView):
         from_date = request.query_params.get("from_date")
         to_date = request.query_params.get("to_date")
         client_id = request.query_params.get("client", None)
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
 
         if from_date and to_date:
             from_date_cleaned = from_date.replace("/", "-")
@@ -2246,7 +2246,7 @@ class MonthlySalesDuesOverDues(APIView):
                   AND i.date >= %s
                   AND i.date <= %s
             """
-            params = [request.user.id, active_port.id, start_datetime, end_datetime]
+            params = [request.user.id, active_org.id, start_datetime, end_datetime]
             if client_id:
                 query += " AND i.client_id = %s"
                 params.append(client_id)
@@ -2262,10 +2262,10 @@ class MonthlySalesDuesOverDues(APIView):
         fiscal_year = request.query_params.get("fiscal_year", self.get_fiscal_year())
         if client_id:
             result = self.monthly_sales_dues_overdues_client_wise(
-                fiscal_year, request.user.id, client_id, active_port.id
+                fiscal_year, request.user.id, client_id, active_org.id
             )
         else:
-            result = self.monthly_sales_dues_overdues(fiscal_year, request.user.id, active_port.id)
+            result = self.monthly_sales_dues_overdues(fiscal_year, request.user.id, active_org.id)
 
         print("HERE I AM ARE RESULT")
         return Response(result, status=status.HTTP_200_OK)
@@ -2318,8 +2318,8 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
         user_id = request.user.id
         client = request.query_params.get("client", None)
         try:
-            active_port = get_active_organization(request.user, request=request)
-            data = self.sales_product_monthly(user_id, client, active_port.id)
+            active_org = get_active_organization(request.user, request=request)
+            data = self.sales_product_monthly(user_id, client, active_org.id)
             return Response(data)
         except Exception as e:
             raise APIException(f"Failed to fetch monthly product sales: {str(e)}")

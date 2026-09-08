@@ -25,10 +25,10 @@ class ExpenseView(APIView):
         from datetime import datetime, timedelta
         from apps.utils import parse_date_range_bs_to_ad
         
-        active_port = get_active_organization(request.user, request=request)
-        if not active_port:
+        active_org = get_active_organization(request.user, request=request)
+        if not active_org:
             return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
-        queryset = Expense.objects.filter(user=request.user, organization=active_port)
+        queryset = Expense.objects.filter(user=request.user, organization=active_org)
         
         from_date_str = request.query_params.get("from_date")
         to_date_str = request.query_params.get("to_date")
@@ -67,8 +67,8 @@ class ExpenseView(APIView):
         from django.db import transaction
 
         try:
-            active_port = get_active_organization(request.user, request=request)
-            if not active_port:
+            active_org = get_active_organization(request.user, request=request)
+            if not active_org:
                 return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
             with transaction.atomic():
                 for item in items:
@@ -82,7 +82,7 @@ class ExpenseView(APIView):
                         **item,
                         "price": item_price,
                         "user": request.user.id,  # Dictionary ho, So, id is required
-                        "organization": active_port.id,   # Organization id is required
+                        "organization": active_org.id,   # Organization id is required
                         "date": date_,
                         "bs_date": bs_date,
                         "title": title,
@@ -107,11 +107,11 @@ class ExpenseView(APIView):
     def patch(self, request, pk):
         if pk is None:
             raise ValidationError("Expense Id is required")
-        active_port = get_active_organization(request.user, request=request)
-        if not active_port:
+        active_org = get_active_organization(request.user, request=request)
+        if not active_org:
             return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            expense = Expense.objects.get(id=pk, user=request.user, organization=active_port)
+            expense = Expense.objects.get(id=pk, user=request.user, organization=active_org)
         except Expense.DoesNotExist:
             return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         if "price" in request.data:
@@ -131,11 +131,11 @@ class ExpenseView(APIView):
         if pk is None:
             raise ValidationError("Expense Id is required")
 
-        active_port = get_active_organization(request.user, request=request)
-        if not active_port:
+        active_org = get_active_organization(request.user, request=request)
+        if not active_org:
             return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            expense = Expense.objects.get(id=pk, user=request.user, organization=active_port)
+            expense = Expense.objects.get(id=pk, user=request.user, organization=active_org)
         except Expense.DoesNotExist:
             return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         expense.delete()

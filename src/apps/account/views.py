@@ -198,7 +198,7 @@ class UserLoginView(APIView):
                 )
 
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(user)
+            active_org = get_active_organization(user)
             prompt_pin_creation = False
 
             return Response(
@@ -215,14 +215,14 @@ class UserLoginView(APIView):
                         "is_varified": user.is_varified,
                     },
                     "organization": {
-                        "id": active_port.id if active_port else None,
-                        "name": active_port.name if active_port else None,
+                        "id": active_org.id if active_org else None,
+                        "name": active_org.name if active_org else None,
                     },
                     "message": "Login Successful",
-                    "organization_id": active_port.id if active_port else None,
-                    "organization_name": active_port.name if active_port else None,
-                    "portfolio_id": active_port.id if active_port else None,
-                    "portfolio_name": active_port.name if active_port else None,
+                    "organization_id": active_org.id if active_org else None,
+                    "organization_name": active_org.name if active_org else None,
+                    "portfolio_id": active_org.id if active_org else None,
+                    "portfolio_name": active_org.name if active_org else None,
                     "prompt_pin_creation": prompt_pin_creation,
                 },
                 status=status.HTTP_200_OK,
@@ -663,14 +663,14 @@ class SendOtpView(APIView):
 
     def post(self, request):
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
 
-        registered_email = active_port.email if (active_port and active_port.email) else request.user.email
+        registered_email = active_org.email if (active_org and active_org.email) else request.user.email
 
-        # Check if the registered email of that portfolio is verified
+        # Check if the registered email of that organization is verified
         is_registered_verified = False
-        if active_port:
-            is_registered_verified = bool(active_port.is_varified)
+        if active_org:
+            is_registered_verified = bool(active_org.is_varified)
         else:
             is_registered_verified = bool(request.user.is_varified)
 
@@ -806,12 +806,12 @@ class VerifyOtpView(APIView):
                 user.save()
 
                 from apps.account.models import get_active_organization
-                active_port = get_active_organization(user)
-                if active_port:
+                active_org = get_active_organization(user)
+                if active_org:
                     if submitted_email and str(submitted_email).strip():
-                        active_port.email = str(submitted_email).strip()
-                    active_port.is_varified = True
-                    active_port.save()
+                        active_org.email = str(submitted_email).strip()
+                    active_org.is_varified = True
+                    active_org.save()
 
                 active_tokens_count = UserToken.objects.filter(user=user).count()
 
@@ -1054,9 +1054,9 @@ class DraftView(APIView):
 
     def get(self, request):
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
         form_type = request.query_params.get('form_type')
-        qs = Draft.objects.filter(user=request.user, organization=active_port)
+        qs = Draft.objects.filter(user=request.user, organization=active_org)
         if form_type:
             qs = qs.filter(form_type=form_type)
         serializer = DraftSerializer(qs, many=True)
@@ -1064,7 +1064,7 @@ class DraftView(APIView):
 
     def post(self, request):
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
         form_type = request.data.get('form_type')
         form_data = request.data.get('form_data')
 
@@ -1081,7 +1081,7 @@ class DraftView(APIView):
 
         draft, _ = Draft.objects.update_or_create(
             user=request.user,
-            organization=active_port,
+            organization=active_org,
             form_type=form_type,
             defaults={'form_data': form_data},
         )
@@ -1089,14 +1089,14 @@ class DraftView(APIView):
 
     def delete(self, request):
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
         form_type = request.query_params.get('form_type')
         if not form_type:
             return Response(
                 {'detail': 'form_type query param is required.'},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-        Draft.objects.filter(user=request.user, organization=active_port, form_type=form_type).delete()
+        Draft.objects.filter(user=request.user, organization=active_org, form_type=form_type).delete()
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 
@@ -1148,12 +1148,12 @@ class GrowthMetricsAPIView(APIView):
 
         from django.db.models import Q
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
         client_id = request.query_params.get("client")
 
         # Sales (Invoice)
-        sales_filter_curr = Q(user=request.user, organization=active_port, date__date__gte=current_start, date__date__lte=current_end)
-        sales_filter_prev = Q(user=request.user, organization=active_port, date__date__gte=previous_start, date__date__lte=previous_end)
+        sales_filter_curr = Q(user=request.user, organization=active_org, date__date__gte=current_start, date__date__lte=current_end)
+        sales_filter_prev = Q(user=request.user, organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end)
         if client_id:
             sales_filter_curr &= Q(client_id=client_id)
             sales_filter_prev &= Q(client_id=client_id)
@@ -1167,11 +1167,11 @@ class GrowthMetricsAPIView(APIView):
             purchase_prev = 0.0
         else:
             purchase_curr = float(PurchaseOrder.objects.filter(
-                user=request.user, organization=active_port, date__date__gte=current_start, date__date__lte=current_end
+                user=request.user, organization=active_org, date__date__gte=current_start, date__date__lte=current_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
             purchase_prev = float(PurchaseOrder.objects.filter(
-                user=request.user, organization=active_port, date__date__gte=previous_start, date__date__lte=previous_end
+                user=request.user, organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         # Expense (Expense)
@@ -1180,11 +1180,11 @@ class GrowthMetricsAPIView(APIView):
             expense_prev = 0.0
         else:
             expense_curr = float(Expense.objects.filter(
-                user=request.user, organization=active_port, date__date__gte=current_start, date__date__lte=current_end
+                user=request.user, organization=active_org, date__date__gte=current_start, date__date__lte=current_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
             expense_prev = float(Expense.objects.filter(
-                user=request.user, organization=active_port, date__date__gte=previous_start, date__date__lte=previous_end
+                user=request.user, organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         def calc_growth(curr_val, prev_val):
@@ -1261,12 +1261,12 @@ class NetSummaryAPIView(APIView):
 
         from django.utils import timezone
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user, request=request)
+        active_org = get_active_organization(request.user, request=request)
         start_datetime = timezone.make_aware(datetime.combine(start_date, time.min))
         end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))
         client_id = request.query_params.get("client")
         
-        invoice_filter = Q(user=request.user, organization=active_port, date__gte=start_datetime, date__lte=end_datetime)
+        invoice_filter = Q(user=request.user, organization=active_org, date__gte=start_datetime, date__lte=end_datetime)
         if client_id:
             invoice_filter &= Q(client_id=client_id)
 
@@ -1280,17 +1280,17 @@ class NetSummaryAPIView(APIView):
         else:
             purchase_total = float(
                 PurchaseOrder.objects.filter(
-                    user=request.user, organization=active_port, date__gte=start_datetime, date__lte=end_datetime
+                    user=request.user, organization=active_org, date__gte=start_datetime, date__lte=end_datetime
                 ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
             )
 
             expense_total = float(
                 Expense.objects.filter(
-                    user=request.user, organization=active_port, date__gte=start_datetime, date__lte=end_datetime
+                    user=request.user, organization=active_org, date__gte=start_datetime, date__lte=end_datetime
                 ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
             )
 
-        receipt_filter = Q(invoice__user=request.user, invoice__organization=active_port, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
+        receipt_filter = Q(invoice__user=request.user, invoice__organization=active_org, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
         if client_id:
             receipt_filter &= Q(invoice__client_id=client_id)
             
@@ -1306,7 +1306,7 @@ class NetSummaryAPIView(APIView):
             Invoice.objects.filter(invoice_filter & Q(invoice_status="OVERDUE")).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
         )
 
-        credit_note_filter = Q(user=request.user, organization=active_port, date_issued__gte=start_date, date_issued__lte=end_date)
+        credit_note_filter = Q(user=request.user, organization=active_org, date_issued__gte=start_date, date_issued__lte=end_date)
         if client_id:
             credit_note_filter &= Q(client_id=client_id)
 
@@ -1322,7 +1322,7 @@ class NetSummaryAPIView(APIView):
 
         prev_sales_total = float(
             Invoice.objects.filter(
-                user=request.user, organization=active_port, date__gte=prev_start_dt, date__lte=prev_end_dt
+                user=request.user, organization=active_org, date__gte=prev_start_dt, date__lte=prev_end_dt
             ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 

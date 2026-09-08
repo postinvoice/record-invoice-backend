@@ -33,8 +33,8 @@ class OrderListCreateView(APIView):
     def get(self, request):
         try:
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(request.user, request=request)
-            queryset = Order.objects.filter(user=request.user, organization=active_port).select_related(
+            active_org = get_active_organization(request.user, request=request)
+            queryset = Order.objects.filter(user=request.user, organization=active_org).select_related(
                 "client"
             ).prefetch_related("items__product")
 
@@ -125,10 +125,10 @@ class OrderDetailView(APIView):
     def _get_order(self, pk, user, request=None):
         try:
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(user, request=request)
+            active_org = get_active_organization(user, request=request)
             return Order.objects.select_related("client").prefetch_related(
                 "items__product"
-            ).get(pk=pk, user=user, organization=active_port)
+            ).get(pk=pk, user=user, organization=active_org)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={pk} not found.")
 
@@ -187,8 +187,8 @@ class OrderStatusUpdateView(APIView):
     def patch(self, request, pk):
         try:
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(request.user, request=request)
-            order = Order.objects.get(pk=pk, user=request.user, organization=active_port)
+            active_org = get_active_organization(request.user, request=request)
+            order = Order.objects.get(pk=pk, user=request.user, organization=active_org)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={pk} not found.")
 
