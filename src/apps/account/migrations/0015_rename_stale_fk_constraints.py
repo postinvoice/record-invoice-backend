@@ -23,14 +23,24 @@ class Migration(migrations.Migration):
         #    old: user_protfolio_created_by_id_4717dc05_fk_user_id
         migrations.RunSQL(
             sql="""
-                ALTER TABLE "account_data"."organization"
-                    RENAME CONSTRAINT "user_protfolio_created_by_id_4717dc05_fk_user_id"
-                    TO "organization_created_by_id_fk_user_id";
+                DO $$
+                BEGIN
+                    ALTER TABLE "account_data"."organization"
+                        RENAME CONSTRAINT "user_protfolio_created_by_id_4717dc05_fk_user_id"
+                        TO "organization_created_by_id_fk_user_id";
+                EXCEPTION
+                    WHEN undefined_object THEN NULL;
+                END $$;
             """,
             reverse_sql="""
-                ALTER TABLE "account_data"."organization"
-                    RENAME CONSTRAINT "organization_created_by_id_fk_user_id"
-                    TO "user_protfolio_created_by_id_4717dc05_fk_user_id";
+                DO $$
+                BEGIN
+                    ALTER TABLE "account_data"."organization"
+                        RENAME CONSTRAINT "organization_created_by_id_fk_user_id"
+                        TO "user_protfolio_created_by_id_4717dc05_fk_user_id";
+                EXCEPTION
+                    WHEN undefined_object THEN NULL;
+                END $$;
             """,
         ),
 
@@ -38,14 +48,24 @@ class Migration(migrations.Migration):
         #    old: organization_invite_organization_id_7524c85c_fk_user_prot
         migrations.RunSQL(
             sql="""
-                ALTER TABLE "account_data"."organization_invite"
-                    RENAME CONSTRAINT "organization_invite_organization_id_7524c85c_fk_user_prot"
-                    TO "organization_invite_organization_id_fk_organization_id";
+                DO $$
+                BEGIN
+                    ALTER TABLE "account_data"."organization_invite"
+                        RENAME CONSTRAINT "organization_invite_organization_id_7524c85c_fk_user_prot"
+                        TO "organization_invite_organization_id_fk_organization_id";
+                EXCEPTION
+                    WHEN undefined_object THEN NULL;
+                END $$;
             """,
             reverse_sql="""
-                ALTER TABLE "account_data"."organization_invite"
-                    RENAME CONSTRAINT "organization_invite_organization_id_fk_organization_id"
-                    TO "organization_invite_organization_id_7524c85c_fk_user_prot";
+                DO $$
+                BEGIN
+                    ALTER TABLE "account_data"."organization_invite"
+                        RENAME CONSTRAINT "organization_invite_organization_id_fk_organization_id"
+                        TO "organization_invite_organization_id_7524c85c_fk_user_prot";
+                EXCEPTION
+                    WHEN undefined_object THEN NULL;
+                END $$;
             """,
         ),
 
@@ -53,14 +73,24 @@ class Migration(migrations.Migration):
         #    old: organization_member_organization_id_ca7d3ea8_fk_user_prot
         migrations.RunSQL(
             sql="""
-                ALTER TABLE "account_data"."organization_member"
-                    RENAME CONSTRAINT "organization_member_organization_id_ca7d3ea8_fk_user_prot"
-                    TO "organization_member_organization_id_fk_organization_id";
+                DO $$
+                BEGIN
+                    ALTER TABLE "account_data"."organization_member"
+                        RENAME CONSTRAINT "organization_member_organization_id_ca7d3ea8_fk_user_prot"
+                        TO "organization_member_organization_id_fk_organization_id";
+                EXCEPTION
+                    WHEN undefined_object THEN NULL;
+                END $$;
             """,
             reverse_sql="""
-                ALTER TABLE "account_data"."organization_member"
-                    RENAME CONSTRAINT "organization_member_organization_id_fk_organization_id"
-                    TO "organization_member_organization_id_ca7d3ea8_fk_user_prot";
+                DO $$
+                BEGIN
+                    ALTER TABLE "account_data"."organization_member"
+                        RENAME CONSTRAINT "organization_member_organization_id_fk_organization_id"
+                        TO "organization_member_organization_id_ca7d3ea8_fk_user_prot";
+                EXCEPTION
+                    WHEN undefined_object THEN NULL;
+                END $$;
             """,
         ),
     ]
