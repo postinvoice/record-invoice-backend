@@ -64,13 +64,15 @@ web_origins = env_origins or DEFAULT_WEB_ORIGINS
 CORS_ALLOWED_ORIGINS = list(dict.fromkeys(web_origins + CAPACITOR_ORIGINS))
 
 # Keep this broad enough for common DRF/JWT usage.
-CORS_ALLOW_HEADERS = [
-    "authorization",
-    "content-type",
-    "accept",
-    "x-csrftoken",
-    "x-xsrf-token",
-    "x-requested-with",
+from corsheaders.defaults import default_headers
+
+CORS_ALLOW_HEADERS = list(default_headers) + [
+    "x-organization-id",
+    "x-orginazation-id",
+]
+CORS_EXPOSE_HEADERS = [
+    "x-organization-id",
+    "x-orginazation-id",
 ]
 CORS_ALLOW_METHODS = ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]
 CORS_ALLOW_CREDENTIALS = True
