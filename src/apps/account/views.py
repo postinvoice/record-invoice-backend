@@ -198,7 +198,7 @@ class UserLoginView(APIView):
                 )
 
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(user, request=request)
+            active_port = get_active_organization(user)
             prompt_pin_creation = False
 
             return Response(
@@ -2081,7 +2081,7 @@ class GoogleCallbackView(APIView):
             daemon=True,
         ).start()
 
-        active_org = get_active_organization(user, request=request)
+        active_org = get_active_organization(user)
         if active_org:
             if not active_org.is_varified:
                 active_org.is_varified = True
