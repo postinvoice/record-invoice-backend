@@ -198,7 +198,7 @@ class UserLoginView(APIView):
                 )
 
             from apps.account.models import get_active_organization
-            active_port = get_active_organization(user)
+            active_port = get_active_organization(user, request=request)
             prompt_pin_creation = False
 
             return Response(
@@ -207,7 +207,20 @@ class UserLoginView(APIView):
                         "refresh": refresh_token,
                         "access": access_token,
                     },
+                    "user": {
+                        "id": user.id,
+                        "username": user.username,
+                        "email": user.email,
+                        "name": user.name or user.username,
+                        "is_varified": user.is_varified,
+                    },
+                    "organization": {
+                        "id": active_port.id if active_port else None,
+                        "name": active_port.name if active_port else None,
+                    },
                     "message": "Login Successful",
+                    "organization_id": active_port.id if active_port else None,
+                    "organization_name": active_port.name if active_port else None,
                     "portfolio_id": active_port.id if active_port else None,
                     "portfolio_name": active_port.name if active_port else None,
                     "prompt_pin_creation": prompt_pin_creation,
@@ -650,7 +663,7 @@ class SendOtpView(APIView):
 
     def post(self, request):
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
 
         registered_email = active_port.email if (active_port and active_port.email) else request.user.email
 
@@ -1041,7 +1054,7 @@ class DraftView(APIView):
 
     def get(self, request):
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         form_type = request.query_params.get('form_type')
         qs = Draft.objects.filter(user=request.user, organization=active_port)
         if form_type:
@@ -1051,7 +1064,7 @@ class DraftView(APIView):
 
     def post(self, request):
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         form_type = request.data.get('form_type')
         form_data = request.data.get('form_data')
 
@@ -1076,7 +1089,7 @@ class DraftView(APIView):
 
     def delete(self, request):
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         form_type = request.query_params.get('form_type')
         if not form_type:
             return Response(
@@ -1135,7 +1148,7 @@ class GrowthMetricsAPIView(APIView):
 
         from django.db.models import Q
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         client_id = request.query_params.get("client")
 
         # Sales (Invoice)
@@ -1248,7 +1261,7 @@ class NetSummaryAPIView(APIView):
 
         from django.utils import timezone
         from apps.account.models import get_active_organization
-        active_port = get_active_organization(request.user)
+        active_port = get_active_organization(request.user, request=request)
         start_datetime = timezone.make_aware(datetime.combine(start_date, time.min))
         end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))
         client_id = request.query_params.get("client")
@@ -1989,22 +2002,29 @@ class GoogleCallbackView(APIView):
         if not user:
             username = email
             name = name or email.split("@")[0]
+            # Google OAuth registration automatically verifies email
             user = User.objects.create_user(
                 username=username,
                 email=email,
                 name=name,
+                is_varified=True,
             )
             # Create initial default organization for newly registered user
             org = Organization.objects.create(
                 user=user,
                 created_by=user,
-                name=f"{user.username}'s Organization",
+                name=f"{name}'s Organization",
                 is_initial_default=True,
                 is_default=True,
             )
             OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
             user.active_organization = org
             user.save(update_fields=["active_organization"])
+        else:
+            # Google OAuth login automatically verifies existing account email
+            if not user.is_varified:
+                user.is_varified = True
+                user.save(update_fields=["is_varified"])
 
         # Auto-claim any pending organization invites for this email
         pending_invites = OrganizationInvite.objects.filter(email__iexact=email, accepted_at__isnull=True)
@@ -2018,7 +2038,7 @@ class GoogleCallbackView(APIView):
                 inv.accepted_at = timezone.now()
                 inv.save(update_fields=["accepted_at"])
 
-        active_org = get_active_organization(user)
+        active_org = get_active_organization(user, request=request)
 
         refresh = RefreshToken.for_user(user)
         access_token = str(refresh.access_token)
@@ -2034,12 +2054,18 @@ class GoogleCallbackView(APIView):
                 "username": user.username,
                 "email": user.email,
                 "name": user.name or user.username,
+                "is_varified": user.is_varified,
+            },
+            "organization": {
+                "id": active_org.id if active_org else None,
+                "name": active_org.name if active_org else None,
             },
             "message": "Google login successful",
             "existing_account": existing_account,
             "organization_id": active_org.id if active_org else None,
             "organization_name": active_org.name if active_org else None,
             "portfolio_id": active_org.id if active_org else None,
+            "portfolio_name": active_org.name if active_org else None,
         }, status=status.HTTP_200_OK)
 
 

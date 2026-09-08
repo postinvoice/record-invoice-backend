@@ -307,7 +307,7 @@ class OrganizationInvite(models.Model):
 PortfolioInvite = OrganizationInvite
 
 
-def get_active_organization(user, request=None):
+def get_active_organization(user, request=None, require_header=False):
     if not user or not user.is_authenticated:
         return None
 
@@ -316,7 +316,17 @@ def get_active_organization(user, request=None):
     # 1. Header or query param lookup
     org_id = None
     if request:
-        org_id = request.META.get("HTTP_X_ORGANIZATION_ID") or request.META.get("HTTP_X_PORTFOLIO_ID")
+        org_id = (
+            request.META.get("HTTP_X_ORGANIZATION_ID")
+            or request.META.get("HTTP_X_ORGINAZATION_ID")
+            or request.META.get("HTTP_X_PORTFOLIO_ID")
+        )
+        if not org_id and hasattr(request, "headers"):
+            org_id = (
+                request.headers.get("x-organization-id")
+                or request.headers.get("x-orginazation-id")
+                or request.headers.get("x-portfolio-id")
+            )
         if not org_id and hasattr(request, "query_params"):
             org_id = request.query_params.get("organization_id") or request.query_params.get("portfolio_id")
 
@@ -330,8 +340,12 @@ def get_active_organization(user, request=None):
             ).select_related("organization").first()
             if member:
                 return member.organization
+            return None
         except (ValueError, TypeError):
-            pass
+            return None
+
+    if require_header:
+        return None
 
     # 2. Check user.active_organization (must NOT be archived)
     if getattr(user, "active_organization", None) and not user.active_organization.archive:
@@ -370,8 +384,6 @@ def get_active_organization(user, request=None):
     if getattr(user, "active_organization", None):
         user.active_organization = None
         user.save(update_fields=["active_organization"])
-    return None
-
     return None
 
 

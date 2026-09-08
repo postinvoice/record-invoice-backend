@@ -6,17 +6,19 @@ class HasOrganizationPermission(BasePermission):
     """
     Enforces Organization RBAC:
     - User must be authenticated.
+    - x-organization-id header is mandatory.
     - User must be an OrganizationMember of the active organization.
     - Safe methods (GET, HEAD, OPTIONS) allowed for OWNER, ADMIN, EDITOR, VIEWER.
     - Mutating methods (POST, PUT, PATCH, DELETE) allowed for OWNER, ADMIN, and EDITOR.
     - VIEWER has read-only access.
     """
+    message = "x-organization-id header is required for CRUD operations."
 
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
 
-        active_org = get_active_organization(request.user, request)
+        active_org = get_active_organization(request.user, request, require_header=True)
         if not active_org:
             return False
 
@@ -43,7 +45,7 @@ class HasOrganizationPermission(BasePermission):
 
     def has_object_permission(self, request, view, obj):
         active_org = getattr(request, "active_organization", None) or get_active_organization(
-            request.user, request
+            request.user, request, require_header=True
         )
         if not active_org:
             return False
@@ -71,12 +73,13 @@ class IsOrgAdminOrOwner(BasePermission):
     """
     Allows access only to Organization Owners or Admins.
     """
+    message = "x-organization-id header is required and user must be Org Admin/Owner."
 
     def has_permission(self, request, view):
         if not request.user or not request.user.is_authenticated:
             return False
 
-        active_org = get_active_organization(request.user, request)
+        active_org = get_active_organization(request.user, request, require_header=True)
         if not active_org:
             return False
 

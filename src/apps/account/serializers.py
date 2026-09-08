@@ -69,19 +69,31 @@ class UserRegistationSerializer(serializers.ModelSerializer):
         return attrs
 
     def create(self, validated_data):
-        # Remove password2 from validated_data, it was use to validate password1 and passord2
         validated_data.pop("password2", None)
+        org_name = validated_data.pop("organization_name", None)
 
-        # Create user using the manager method
-        # calling creat_user method! not create method, using create method will save raw password which is insecure and incorrect.
+        # Create user with is_varified=False (email verification required for manual registration)
         user = User.objects.create_user(
             username=validated_data.get("username"),
             password=validated_data.get("password"),
             email=validated_data.get("email"),
             name=validated_data.get("name"),
-            organization_name=validated_data.get("organization_name"),
             business_category=validated_data.get("business_category"),
+            is_varified=False,
         )
+
+        from apps.account.models import Organization, OrganizationMember
+        org_name = org_name or f"{user.username}'s Organization"
+        org = Organization.objects.create(
+            user=user,
+            created_by=user,
+            name=org_name,
+            is_initial_default=True,
+            is_default=True,
+        )
+        OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
+        user.active_organization = org
+        user.save(update_fields=["active_organization"])
         return user
 
 
