@@ -292,7 +292,8 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     prompt_pin_creation = serializers.SerializerMethodField()
     port_set = serializers.SerializerMethodField()
     organization_set = serializers.SerializerMethodField()
-    email_verified = serializers.SerializerMethodField()
+    active_organization_role = serializers.SerializerMethodField()
+    organizations = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -316,6 +317,8 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "organization_set",
             "email_verified",
             "is_varified",
+            "active_organization_role",
+            "organizations",
         ]
 
     def validate_email(self, value):
@@ -374,6 +377,39 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
 
     def get_organization_set(self, obj):
         return self.get_port_set(obj)
+
+    def get_active_organization_role(self, obj):
+        from apps.account.models import get_active_organization, OrganizationMember
+        org = get_active_organization(obj)
+        if not org:
+            return "OWNER"
+        member = OrganizationMember.objects.filter(organization=org, user=obj).first()
+        return member.role if member else ("OWNER" if org.user_id == obj.id else "VIEWER")
+
+    def get_organizations(self, obj):
+        from apps.account.models import OrganizationMember, Organization
+        # Auto-bind owned organizations
+        owned_orgs = Organization.objects.filter(user=obj, archive=False)
+        for org in owned_orgs:
+            OrganizationMember.objects.get_or_create(organization=org, user=obj, defaults={"role": "OWNER"})
+
+        memberships = OrganizationMember.objects.filter(user=obj).select_related("organization")
+        active_org_id = obj.active_organization_id or self.get_portfolio_id(obj)
+
+        result = []
+        for m in memberships:
+            org = m.organization
+            if org.archive:
+                continue
+            result.append({
+                "id": org.id,
+                "name": org.name,
+                "role": m.role,
+                "is_active": org.id == active_org_id,
+                "is_default": org.is_default,
+                "member_count": OrganizationMember.objects.filter(organization=org).count(),
+            })
+        return result
 
 
 class UserChangePasswordViewSerializer(serializers.Serializer):

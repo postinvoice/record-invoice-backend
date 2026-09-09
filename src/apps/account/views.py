@@ -1490,7 +1490,7 @@ class SwitchOrganizationView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        org_id = request.data.get("organization_id") or request.data.get("portfolio_id")
+        org_id = request.data.get("organization_id") or request.data.get("portfolio_id") or request.data.get("org_id")
         if not org_id:
             return Response({"error": "organization_id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1510,60 +1510,6 @@ class SwitchOrganizationView(APIView):
                 return Response({"error": "Not a member of this organization"}, status=status.HTTP_403_FORBIDDEN)
 
         target_org = member.organization
-        if request.user.active_organization_id == target_org.id or (target_org.is_default and target_org.user_id == request.user.id):
-            return Response({
-                "message": "Already active on this organization",
-                "organization_id": target_org.id,
-                "organization_name": target_org.name,
-                "role": member.role,
-            }, status=status.HTTP_200_OK)
-
-        target_email = None
-        if target_org.email and "@" in str(target_org.email):
-            target_email = target_org.email
-        elif request.user.email and "@" in str(request.user.email):
-            target_email = request.user.email
-
-        if not target_email:
-            return Response(
-                {"error": "No valid email address found for OTP verification."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        otp = request.data.get("otp")
-        if not otp:
-            from apps.account.email import send_otp
-            success, error = send_otp(target_email, request.user)
-            if error:
-                return Response(
-                    {"error": f"Failed to send verification code to {target_email}", "detail": str(error)},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
-            return Response(
-                {
-                    "message": f"Verification code sent to {target_email}",
-                    "error": f"Verification code sent to {target_email}",
-                    "otp_required": True,
-                    "email": target_email,
-                    "otp_sent": bool(success),
-                },
-                status=status.HTTP_200_OK,
-            )
-        else:
-            from apps.account.models import OTP
-            from django.utils import timezone
-            from datetime import timedelta
-            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
-            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
-                return Response(
-                    {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": target_email},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-            if str(user_otp.otp) != str(otp):
-                return Response(
-                    {"error": "Invalid OTP code", "otp_required": True, "email": target_email},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
 
         from django.db import transaction
         with transaction.atomic():
@@ -1573,28 +1519,55 @@ class SwitchOrganizationView(APIView):
             request.user.active_organization = target_org
             request.user.save(update_fields=["active_organization"])
 
+        members_qs = OrganizationMember.objects.filter(organization=target_org).select_related("user")
+        members_data = []
+        for m in members_qs:
+            members_data.append({
+                "id": m.id,
+                "user_id": m.user_id,
+                "username": m.user.username,
+                "name": m.user.name or m.user.username,
+                "email": m.user.email,
+                "role": m.role,
+                "joined_at": m.created_at,
+                "is_current_user": m.user_id == request.user.id,
+            })
+
         return Response({
             "message": "Switched organization successfully",
-            "organization_id": member.organization_id,
-            "organization_name": member.organization.name,
+            "organization": {
+                "id": target_org.id,
+                "name": target_org.name,
+                "email": target_org.email,
+                "is_default": target_org.is_default,
+            },
+            "organization_id": target_org.id,
+            "organization_name": target_org.name,
             "role": member.role,
+            "members": members_data,
         }, status=status.HTTP_200_OK)
 
 
 class OrganizationMembersView(APIView):
     permission_classes = [IsAuthenticated]
 
-    def get(self, request, org_id):
-        user_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
-        is_owner_or_creator = Organization.objects.filter(id=org_id, archive=False).filter(
-            models.Q(user=request.user) | models.Q(created_by=request.user)
-        ).exists() if hasattr(models, "Q") else False
+    def get(self, request, org_id=None):
+        if not org_id:
+            if request.user.active_organization_id:
+                org_id = request.user.active_organization_id
+            else:
+                default_org = Organization.objects.filter(user=request.user, archive=False, is_default=True).first()
+                if default_org:
+                    org_id = default_org.id
 
-        if not user_member:
-            from django.db.models import Q
-            is_owner_or_creator = Organization.objects.filter(id=org_id, archive=False).filter(
-                Q(user=request.user) | Q(created_by=request.user)
-            ).exists()
+        if not org_id:
+            return Response([], status=status.HTTP_200_OK)
+
+        user_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+        from django.db.models import Q
+        is_owner_or_creator = Organization.objects.filter(id=org_id, archive=False).filter(
+            Q(user=request.user) | Q(created_by=request.user)
+        ).exists()
 
         if not user_member and not is_owner_or_creator:
             return Response({"error": "Permission denied"}, status=status.HTTP_403_FORBIDDEN)
@@ -1610,6 +1583,7 @@ class OrganizationMembersView(APIView):
                 "role": m.role,
                 "joined_at": m.created_at.isoformat(),
                 "updated_at": m.updated_at.isoformat(),
+                "is_current_user": m.user_id == request.user.id,
             }
             for m in members
         ]
@@ -1912,11 +1886,32 @@ class AcceptInviteView(APIView):
             request.user.active_organization = invite.organization
             request.user.save(update_fields=["active_organization"])
 
+        members_qs = OrganizationMember.objects.filter(organization=invite.organization).select_related("user")
+        members_data = []
+        for m in members_qs:
+            members_data.append({
+                "id": m.id,
+                "user_id": m.user_id,
+                "username": m.user.username,
+                "name": m.user.name or m.user.username,
+                "email": m.user.email,
+                "role": m.role,
+                "joined_at": m.created_at,
+                "is_current_user": m.user_id == request.user.id,
+            })
+
         return Response({
             "message": "Invite accepted successfully",
+            "organization": {
+                "id": invite.organization.id,
+                "name": invite.organization.name,
+                "email": invite.organization.email,
+                "is_default": invite.organization.is_default,
+            },
             "organization_id": invite.organization_id,
             "organization_name": invite.organization.name,
             "role": member.role,
+            "members": members_data,
         }, status=status.HTTP_200_OK)
 
 
