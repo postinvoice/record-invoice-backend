@@ -2059,30 +2059,48 @@ class GoogleCallbackView(APIView):
                 name=name,
                 is_varified=True,
             )
-            # Create initial default organization for newly registered user (unverified by default)
+            if not user.is_varified:
+                user.is_varified = True
+                user.save(update_fields=["is_varified"])
+
+            # Create initial default organization for newly registered user (verified by default for Google OAuth)
             org = Organization.objects.create(
                 user=user,
                 created_by=user,
                 name=f"{name}'s Organization",
+                organization_name=f"{name}'s Organization",
                 email=email,
                 is_initial_default=True,
                 is_default=True,
-                is_varified=False,
+                is_varified=True,
             )
             OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
             user.active_organization = org
             user.save(update_fields=["active_organization"])
         else:
             # Google OAuth login automatically verifies existing account email in users table
+            user_updated = False
             if not user.is_varified:
                 user.is_varified = True
-                needs_verification_update = True
+                user_updated = True
+            if not user.email and email:
+                user.email = email
+                user_updated = True
+            if user_updated:
+                user.save()
 
-        # Dispatch background thread for DB persistence & pending invites so OAuth login API returns fast
+            active_org = get_active_organization(user)
+            if active_org and not active_org.is_varified:
+                active_org.is_varified = True
+                if not active_org.email and email:
+                    active_org.email = email
+                active_org.save()
+
+        # Dispatch background thread for pending invites so OAuth login API returns fast
         import threading
         threading.Thread(
             target=_process_post_oauth_tasks,
-            args=(user.id, email, needs_verification_update),
+            args=(user.id, email, False),
             daemon=True,
         ).start()
 
@@ -2092,7 +2110,7 @@ class GoogleCallbackView(APIView):
         access_token = str(refresh.access_token)
         refresh_token = str(refresh)
 
-        org_verified = bool(active_org.is_varified) if active_org else False
+        org_verified = bool(active_org.is_varified) if active_org else True
 
         return Response({
             "token": {
