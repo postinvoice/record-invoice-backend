@@ -2089,7 +2089,7 @@ class GoogleCallbackView(APIView):
             if user_updated:
                 user.save()
 
-            # Automatically verify all organizations owned by this user
+            # Ensure owned organization exists if user has none
             owned_orgs = Organization.objects.filter(user=user, archive=False)
             if not owned_orgs.exists():
                 org_name = f"{user.name or user.username}'s Organization"
@@ -2101,22 +2101,11 @@ class GoogleCallbackView(APIView):
                     email=email,
                     is_initial_default=True,
                     is_default=True,
-                    is_varified=True,
+                    is_varified=False,
                 )
                 OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
                 user.active_organization = org
                 user.save(update_fields=["active_organization"])
-            else:
-                for org in owned_orgs:
-                    org_updated = False
-                    if not org.is_varified:
-                        org.is_varified = True
-                        org_updated = True
-                    if not org.email and email:
-                        org.email = email
-                        org_updated = True
-                    if org_updated:
-                        org.save()
 
         # Dispatch background thread for pending invites so OAuth login API returns fast
         import threading
@@ -2133,7 +2122,7 @@ class GoogleCallbackView(APIView):
         refresh_token = str(refresh)
 
         org_email = active_org.email if (active_org and active_org.email) else user.email
-        org_verified = True
+        org_verified = bool(active_org.is_varified) if active_org else False
 
         return Response({
             "token": {
