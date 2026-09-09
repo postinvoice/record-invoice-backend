@@ -345,7 +345,9 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_portfolio_email(self, obj):
         from apps.account.models import get_active_organization
         org = get_active_organization(obj)
-        return org.email if (org and org.email) else None
+        if org and org.email:
+            return org.email
+        return obj.email if obj.email else None
 
     def get_organization_id(self, obj):
         return self.get_portfolio_id(obj)
@@ -356,7 +358,9 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_organization_email_verified(self, obj):
         from apps.account.models import get_active_organization
         org = get_active_organization(obj)
-        return bool(org.is_varified and org.email) if org else False
+        if org and org.email:
+            return bool(org.is_varified)
+        return bool(obj.is_varified)
 
     def get_user_email_verified(self, obj):
         return bool(obj.is_varified and obj.email)
