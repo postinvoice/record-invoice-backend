@@ -2570,6 +2570,8 @@ class PortfolioListCreateView(APIView):
                     "organization_name": p.organization_name or p.name,
                     "business_category": p.business_category or "",
                     "email": p.email,
+                    "country": getattr(p, "country", "Nepal") or "Nepal",
+                    "fiscal_year_start_month": getattr(p, "fiscal_year_start_month", 4) or 4,
                     "is_varified": is_verified,
                     "is_verified": is_verified,
                     "is_default": bool(p.is_default),
@@ -2586,6 +2588,8 @@ class PortfolioListCreateView(APIView):
         organization_name = request.data.get("organization_name")
         business_category = request.data.get("business_category")
         email = request.data.get("email")
+        country = request.data.get("country", "Nepal")
+        fiscal_year_start_month = request.data.get("fiscal_year_start_month", 4)
 
         if not name:
             return Response(
@@ -2604,6 +2608,8 @@ class PortfolioListCreateView(APIView):
                 organization_name=organization_name,
                 business_category=business_category,
                 email=email,
+                country=country,
+                fiscal_year_start_month=fiscal_year_start_month,
                 pin=None,
                 is_default=is_first,
                 is_initial_default=is_first,
@@ -2670,6 +2676,55 @@ class PortfolioListCreateView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
+
+
+    def patch(self, request, pk=None):
+        from apps.account.models import Organization, OrganizationMember
+        org_id = pk or request.data.get("id") or request.data.get("organization_id")
+        if not org_id:
+            return Response({"error": "Organization ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            org = Organization.objects.get(id=org_id, archive=False)
+        except Organization.DoesNotExist:
+            return Response({"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        membership = OrganizationMember.objects.filter(organization=org, user=request.user).first()
+        if not membership or membership.role not in ["OWNER", "ADMIN"]:
+            return Response({"error": "You do not have permission to edit this organization"}, status=status.HTTP_403_FORBIDDEN)
+
+        update_fields = []
+        if "name" in request.data:
+            org.name = request.data["name"]
+            update_fields.append("name")
+        if "organization_name" in request.data:
+            org.organization_name = request.data["organization_name"]
+            update_fields.append("organization_name")
+        if "business_category" in request.data:
+            org.business_category = request.data["business_category"]
+            update_fields.append("business_category")
+        if "country" in request.data:
+            org.country = request.data["country"]
+            update_fields.append("country")
+        if "fiscal_year_start_month" in request.data:
+            try:
+                org.fiscal_year_start_month = int(request.data["fiscal_year_start_month"])
+                update_fields.append("fiscal_year_start_month")
+            except (ValueError, TypeError):
+                pass
+
+        if update_fields:
+            org.save(update_fields=update_fields)
+
+        return Response({
+            "message": "Organization updated successfully",
+            "id": org.id,
+            "name": org.name,
+            "organization_name": org.organization_name,
+            "business_category": org.business_category,
+            "country": org.country,
+            "fiscal_year_start_month": org.fiscal_year_start_month,
+        }, status=status.HTTP_200_OK)
 
 class PortfolioSetPinView(APIView):
     permission_classes = [IsAuthenticated]

@@ -351,3 +351,7 @@ STATIC_ROOT = os.path.join(BASE_DIR, "staticfiles")
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
 ENABLE_ENCRYPTION = False
+
+# Default fiscal year settings
+NEPAL_FISCAL_YEAR_START_BS_MONTH = 4  # Shrawan
+DEFAULT_COUNTRY = "Nepal"

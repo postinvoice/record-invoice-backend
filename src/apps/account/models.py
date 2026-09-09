@@ -225,6 +225,8 @@ class Organization(models.Model):
     is_default = models.BooleanField(default=False)
     is_initial_default = models.BooleanField(default=False)
     is_varified = models.BooleanField(default=False)
+    country = models.CharField(max_length=100, default="Nepal", null=True, blank=True)
+    fiscal_year_start_month = models.IntegerField(default=4, null=True, blank=True)
     archive = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
