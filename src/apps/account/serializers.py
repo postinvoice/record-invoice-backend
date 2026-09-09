@@ -405,15 +405,25 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             org = m.organization
             if org.archive:
                 continue
+            org_email = org.email if org.email else obj.email
+            org_verified = bool(org.is_varified) if org.email else bool(obj.is_varified)
             result.append({
                 "id": org.id,
                 "name": org.name,
+                "email": org_email,
+                "is_varified": org_verified,
+                "is_verified": org_verified,
                 "role": m.role,
                 "is_active": org.id == active_org_id,
                 "is_default": org.is_default,
                 "member_count": OrganizationMember.objects.filter(organization=org).count(),
             })
         return result
+
+    def to_representation(self, instance):
+        data = super().to_representation(instance)
+        data["is_verified"] = bool(instance.is_varified)
+        return data
 
 
 class UserChangePasswordViewSerializer(serializers.Serializer):

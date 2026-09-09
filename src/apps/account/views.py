@@ -1953,11 +1953,11 @@ def _process_post_oauth_tasks(user_id, email, needs_verification_update=False):
     such as persisting user.is_varified status and auto-claiming pending organization invites.
     """
     try:
-        from apps.account.models import User, OrganizationInvite, OrganizationMember
+        from apps.account.models import User, Organization, OrganizationInvite, OrganizationMember
         from django.utils import timezone
 
-        if needs_verification_update:
-            User.objects.filter(id=user_id, is_varified=False).update(is_varified=True)
+        User.objects.filter(id=user_id, is_varified=False).update(is_varified=True)
+        Organization.objects.filter(user_id=user_id, archive=False, is_varified=False).update(is_varified=True)
 
         # Auto-claim any pending organization invites for this email
         pending_invites = OrganizationInvite.objects.filter(email__iexact=email, accepted_at__isnull=True)
@@ -2089,8 +2089,9 @@ class GoogleCallbackView(APIView):
             if user_updated:
                 user.save()
 
-            active_org = get_active_organization(user)
-            if not active_org:
+            # Automatically verify all organizations owned by this user
+            owned_orgs = Organization.objects.filter(user=user, archive=False)
+            if not owned_orgs.exists():
                 org_name = f"{user.name or user.username}'s Organization"
                 org = Organization.objects.create(
                     user=user,
@@ -2105,17 +2106,17 @@ class GoogleCallbackView(APIView):
                 OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
                 user.active_organization = org
                 user.save(update_fields=["active_organization"])
-                active_org = org
             else:
-                org_updated = False
-                if not active_org.is_varified:
-                    active_org.is_varified = True
-                    org_updated = True
-                if not active_org.email and email:
-                    active_org.email = email
-                    org_updated = True
-                if org_updated:
-                    active_org.save()
+                for org in owned_orgs:
+                    org_updated = False
+                    if not org.is_varified:
+                        org.is_varified = True
+                        org_updated = True
+                    if not org.email and email:
+                        org.email = email
+                        org_updated = True
+                    if org_updated:
+                        org.save()
 
         # Dispatch background thread for pending invites so OAuth login API returns fast
         import threading
