@@ -1955,28 +1955,14 @@ class GoogleAuthUrlView(APIView):
 def _process_post_oauth_tasks(user_id, email, needs_verification_update=False):
     """
     Background worker thread to handle non-blocking DB operations after OAuth login,
-    such as persisting user.is_varified and organization.is_varified status,
-    and auto-claiming pending organization invites.
+    such as persisting user.is_varified status and auto-claiming pending organization invites.
     """
     try:
-        from apps.account.models import User, Organization, OrganizationInvite, OrganizationMember
+        from apps.account.models import User, OrganizationInvite, OrganizationMember
         from django.utils import timezone
 
         if needs_verification_update:
             User.objects.filter(id=user_id, is_varified=False).update(is_varified=True)
-
-        # Ensure organizations associated with user are also marked verified & email populated
-        orgs = Organization.objects.filter(user_id=user_id)
-        for org in orgs:
-            updated = False
-            if not org.is_varified:
-                org.is_varified = True
-                updated = True
-            if not org.email:
-                org.email = email
-                updated = True
-            if updated:
-                org.save(update_fields=["is_varified", "email"])
 
         # Auto-claim any pending organization invites for this email
         pending_invites = OrganizationInvite.objects.filter(email__iexact=email, accepted_at__isnull=True)
@@ -2071,14 +2057,14 @@ class GoogleCallbackView(APIView):
         if not user:
             username = email
             name = name or email.split("@")[0]
-            # Google OAuth registration automatically verifies email
+            # Google OAuth registration automatically verifies email in users table
             user = User.objects.create_user(
                 username=username,
                 email=email,
                 name=name,
                 is_varified=True,
             )
-            # Create initial default organization for newly registered user
+            # Create initial default organization for newly registered user (unverified by default)
             org = Organization.objects.create(
                 user=user,
                 created_by=user,
@@ -2086,13 +2072,13 @@ class GoogleCallbackView(APIView):
                 email=email,
                 is_initial_default=True,
                 is_default=True,
-                is_varified=True,
+                is_varified=False,
             )
             OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
             user.active_organization = org
             user.save(update_fields=["active_organization"])
         else:
-            # Google OAuth login automatically verifies existing account email
+            # Google OAuth login automatically verifies existing account email in users table
             if not user.is_varified:
                 user.is_varified = True
                 needs_verification_update = True
@@ -2106,15 +2092,12 @@ class GoogleCallbackView(APIView):
         ).start()
 
         active_org = get_active_organization(user)
-        if active_org:
-            if not active_org.is_varified:
-                active_org.is_varified = True
-            if not active_org.email:
-                active_org.email = email
 
         refresh = RefreshToken.for_user(user)
         access_token = str(refresh.access_token)
         refresh_token = str(refresh)
+
+        org_verified = bool(active_org.is_varified) if active_org else False
 
         return Response({
             "token": {
@@ -2132,9 +2115,9 @@ class GoogleCallbackView(APIView):
             "organization": {
                 "id": active_org.id if active_org else None,
                 "name": active_org.name if active_org else None,
-                "email": active_org.email if active_org and active_org.email else email,
-                "is_varified": True,
-                "is_verified": True,
+                "email": active_org.email if active_org else None,
+                "is_varified": org_verified,
+                "is_verified": org_verified,
             },
             "message": "Google login successful",
             "existing_account": existing_account,

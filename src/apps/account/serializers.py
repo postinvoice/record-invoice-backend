@@ -475,7 +475,7 @@ class UserPasswordResetSerializer(serializers.Serializer):
 
 class OTPVerificationSerializer(serializers.Serializer):
     user_id = serializers.IntegerField()
-    otp = serializers.CharField(max_length=6)
+    otp = serializers.CharField(max_length=4)
     username = serializers.CharField()
     password = serializers.CharField()
     screen_size = serializers.CharField(required=False, allow_blank=True)
