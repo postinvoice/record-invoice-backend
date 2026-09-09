@@ -33,7 +33,8 @@ ENV_ROOT = Path(__file__).resolve().parent
 env_path = os.path.join(ENV_ROOT, ".env")
 if not os.path.exists(env_path):
     env_path = os.path.join(BASE_DIR, ".env")
-load_dotenv(env_path, override=True)
+load_dotenv(env_path, override=False)
+
 
 print("TEST from env:", os.environ.get("TEST"))
 
@@ -46,6 +47,18 @@ SECRET_KEY = os.environ.get(
 
 
 DATABASE_ROUTERS = ["config.routers.db_routers.Router"]
+
+DATABASES = {
+    "default": {
+        "ENGINE": os.environ.get("SQL_ENGINE") or "django.db.backends.postgresql",
+        "NAME": os.environ.get("SQL_DATABASE") or "recinv",
+        "USER": os.environ.get("SQL_USER") or "postgres",
+        "PASSWORD": os.environ.get("SQL_PASSWORD") or "macbookair",
+        "HOST": os.environ.get("SQL_HOST") or "127.0.0.1",
+        "PORT": os.environ.get("SQL_PORT") or "5433",
+    }
+}
+
 
 os.makedirs(os.path.join(BASE_DIR, "logs"), exist_ok=True)
 

@@ -9,7 +9,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('account', '0008_alter_user_email_user_unique_email_username'),
+        ('account', '0013_rename_userportfolio_to_organization'),
         ('finance', '0005_alter_liability_port_alter_party_port'),
         migrations.swappable_dependency(settings.AUTH_USER_MODEL),
     ]
@@ -105,7 +105,7 @@ class Migration(migrations.Migration):
                 ('description', models.TextField(blank=True)),
                 ('color', models.CharField(blank=True, default='#5C6BC0', max_length=20)),
                 ('created_at', models.DateTimeField(auto_now_add=True)),
-                ('port', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='liability_categories', to='account.userportfolio')),
+                ('port', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='liability_categories', to='account.Organization')),
                 ('user', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='liability_categories', to=settings.AUTH_USER_MODEL)),
             ],
             options={

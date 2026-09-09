@@ -14,22 +14,36 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveConstraint(
-            model_name='product',
-            name='unique_purchase_product_per_user',
-        ),
-        migrations.AddField(
-            model_name='product',
-            name='port',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_products', to='sales.userportfolio'),
-        ),
-        migrations.AddField(
-            model_name='supplier',
-            name='port',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_suppliers', to='sales.userportfolio'),
-        ),
-        migrations.AddConstraint(
-            model_name='product',
-            constraint=models.UniqueConstraint(fields=('name', 'user', 'port', 'category', 'color'), name='unique_purchase_product_per_user'),
-        ),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql="""
+                    ALTER TABLE "purchase_data"."product" DROP CONSTRAINT IF EXISTS "unique_purchase_product_per_user";
+                    ALTER TABLE "purchase_data"."product" ADD COLUMN IF NOT EXISTS "port_id" bigint NULL;
+                    ALTER TABLE "purchase_data"."supplier" ADD COLUMN IF NOT EXISTS "port_id" bigint NULL;
+                    """,
+                    reverse_sql=""
+                )
+            ],
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name='product',
+                    name='unique_purchase_product_per_user',
+                ),
+                migrations.AddField(
+                    model_name='product',
+                    name='port',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_products', to='sales.UserPortfolio'),
+                ),
+                migrations.AddField(
+                    model_name='supplier',
+                    name='port',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_suppliers', to='sales.UserPortfolio'),
+                ),
+                migrations.AddConstraint(
+                    model_name='product',
+                    constraint=models.UniqueConstraint(fields=('name', 'user', 'port', 'category', 'color'), name='unique_purchase_product_per_user'),
+                ),
+            ]
+        )
     ]

@@ -12,43 +12,63 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveConstraint(
-            model_name='liabilitycategory',
-            name='unique_liability_category_per_port',
-        ),
-        migrations.RemoveConstraint(
-            model_name='party',
-            name='unique_party',
-        ),
-        migrations.RenameField(
-            model_name='liability',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='liabilitycategory',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='party',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.AlterField(
-            model_name='liability',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_liabilities', to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='liabilitycategory',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='liability_categories', to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='party',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_parties', to='account.organization'),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql='''
+                    ALTER TABLE IF EXISTS "finance_data"."liability_category" DROP CONSTRAINT IF EXISTS "unique_liability_category_per_port";
+                    ALTER TABLE IF EXISTS "finance_data"."party" DROP CONSTRAINT IF EXISTS "unique_party";
+                    ALTER TABLE IF EXISTS "finance_data"."liability" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "finance_data"."liability_category" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "finance_data"."party" RENAME COLUMN "port_id" TO "organization_id";
+                    ''',
+                    reverse_sql='''
+                    ALTER TABLE IF EXISTS "finance_data"."liability" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "finance_data"."liability_category" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "finance_data"."party" RENAME COLUMN "organization_id" TO "port_id";
+                    ''',
+                ),
+            ],
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name='liabilitycategory',
+                    name='unique_liability_category_per_port',
+                ),
+                migrations.RemoveConstraint(
+                    model_name='party',
+                    name='unique_party',
+                ),
+                migrations.RenameField(
+                    model_name='liability',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='liabilitycategory',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='party',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.AlterField(
+                    model_name='liability',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_liabilities', to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='liabilitycategory',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='liability_categories', to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='party',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_parties', to='account.Organization'),
+                ),
+            ],
         ),
         migrations.AddConstraint(
             model_name='liabilitycategory',

@@ -12,54 +12,76 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RenameField(
-            model_name='invoiceproduct',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='client',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='creditnote',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='invoice',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='product',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.AlterField(
-            model_name='invoiceproduct',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='client',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='sales_clients', to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='creditnote',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='credit_notes', to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='invoice',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='invoices', to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='product',
-            name='organization',
-            field=models.ForeignKey(blank=True, help_text='user organization', null=True, on_delete=django.db.models.deletion.CASCADE, related_name='sales_products', to='account.organization'),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql='''
+                    ALTER TABLE IF EXISTS "sales_data"."invoice_product" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "sales_data"."client" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "sales_data"."credit_note" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "sales_data"."invoice" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "sales_data"."product" RENAME COLUMN "port_id" TO "organization_id";
+                    ''',
+                    reverse_sql='''
+                    ALTER TABLE IF EXISTS "sales_data"."invoice_product" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "sales_data"."client" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "sales_data"."credit_note" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "sales_data"."invoice" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "sales_data"."product" RENAME COLUMN "organization_id" TO "port_id";
+                    ''',
+                ),
+            ],
+            state_operations=[
+                migrations.RenameField(
+                    model_name='invoiceproduct',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='client',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='creditnote',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='invoice',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='product',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.AlterField(
+                    model_name='invoiceproduct',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='client',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='sales_clients', to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='creditnote',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='credit_notes', to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='invoice',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='invoices', to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='product',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, help_text='user organization', null=True, on_delete=django.db.models.deletion.CASCADE, related_name='sales_products', to='account.Organization'),
+                ),
+            ],
         ),
     ]

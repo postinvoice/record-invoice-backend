@@ -14,22 +14,36 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveConstraint(
-            model_name='party',
-            name='unique_party',
-        ),
-        migrations.AddField(
-            model_name='liability',
-            name='port',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_liabilities', to='sales.userportfolio'),
-        ),
-        migrations.AddField(
-            model_name='party',
-            name='port',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_parties', to='sales.userportfolio'),
-        ),
-        migrations.AddConstraint(
-            model_name='party',
-            constraint=models.UniqueConstraint(fields=('name', 'email', 'phone', 'address', 'port'), name='unique_party'),
-        ),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql="""
+                    ALTER TABLE "finance_data"."party" DROP CONSTRAINT IF EXISTS "unique_party";
+                    ALTER TABLE "finance_data"."liability" ADD COLUMN IF NOT EXISTS "port_id" bigint NULL;
+                    ALTER TABLE "finance_data"."party" ADD COLUMN IF NOT EXISTS "port_id" bigint NULL;
+                    """,
+                    reverse_sql=""
+                )
+            ],
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name='party',
+                    name='unique_party',
+                ),
+                migrations.AddField(
+                    model_name='liability',
+                    name='port',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_liabilities', to='sales.UserPortfolio'),
+                ),
+                migrations.AddField(
+                    model_name='party',
+                    name='port',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_parties', to='sales.UserPortfolio'),
+                ),
+                migrations.AddConstraint(
+                    model_name='party',
+                    constraint=models.UniqueConstraint(fields=('name', 'email', 'phone', 'address', 'port'), name='unique_party'),
+                ),
+            ]
+        )
     ]

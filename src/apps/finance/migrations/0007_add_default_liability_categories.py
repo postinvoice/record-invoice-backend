@@ -1,7 +1,10 @@
 from django.db import migrations
 
 def create_default_liability_categories(apps, schema_editor):
-    UserPortfolio = apps.get_model("account", "UserPortfolio")
+    try:
+        UserPortfolio = apps.get_model("account", "Organization")
+    except LookupError:
+        UserPortfolio = apps.get_model("account", "UserPortfolio")
     LiabilityCategory = apps.get_model("finance", "LiabilityCategory")
 
     default_categories = [

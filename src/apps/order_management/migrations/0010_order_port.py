@@ -12,9 +12,19 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.AddField(
-            model_name='order',
-            name='port',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='order_management_orders', to='sales.userportfolio'),
-        ),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql='ALTER TABLE "order_data"."order" ADD COLUMN IF NOT EXISTS "port_id" bigint NULL;',
+                    reverse_sql=""
+                )
+            ],
+            state_operations=[
+                migrations.AddField(
+                    model_name='order',
+                    name='port',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='order_management_orders', to='sales.UserPortfolio'),
+                ),
+            ]
+        )
     ]

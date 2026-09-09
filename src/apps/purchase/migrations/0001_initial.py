@@ -60,7 +60,7 @@ class Migration(migrations.Migration):
                 ('contact_person', models.CharField(blank=True, max_length=50, null=True)),
                 ('total_amount', models.FloatField()),
                 ('shipping_charge', models.FloatField(blank=True, null=True)),
-                ('port', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.uniqueuserid')),
+                ('port', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.UniqueUserId')),
                 ('user', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_order', to=settings.AUTH_USER_MODEL)),
             ],
             options={
@@ -96,7 +96,7 @@ class Migration(migrations.Migration):
                 ('quantity', models.PositiveIntegerField()),
                 ('rate', models.FloatField()),
                 ('row_total', models.FloatField()),
-                ('port', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.uniqueuserid')),
+                ('port', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.UniqueUserId')),
                 ('product', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.DO_NOTHING, to='purchase.product')),
                 ('purchase', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='products', to='purchase.purchaseorder')),
                 ('user', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL)),

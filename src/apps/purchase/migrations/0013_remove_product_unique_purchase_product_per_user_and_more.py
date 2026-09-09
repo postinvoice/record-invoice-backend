@@ -14,59 +14,82 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RemoveConstraint(
-            model_name='product',
-            name='unique_purchase_product_per_user',
-        ),
-        migrations.RenameField(
-            model_name='payment',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='product',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='purchaseorderproduct',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='supplier',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.RenameField(
-            model_name='purchaseorder',
-            old_name='port',
-            new_name='organization',
-        ),
-        migrations.AlterField(
-            model_name='payment',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='product',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_products', to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='purchaseorderproduct',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='supplier',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_suppliers', to='account.organization'),
-        ),
-        migrations.AlterField(
-            model_name='purchaseorder',
-            name='organization',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_orders', to='account.organization'),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunSQL(
+                    sql='''
+                    ALTER TABLE IF EXISTS "purchase_data"."product" DROP CONSTRAINT IF EXISTS "unique_purchase_product_per_user";
+                    ALTER TABLE IF EXISTS "purchase_data"."payment" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "purchase_data"."product" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "purchase_data"."purchase_order_product" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "purchase_data"."supplier" RENAME COLUMN "port_id" TO "organization_id";
+                    ALTER TABLE IF EXISTS "purchase_data"."purchase_order" RENAME COLUMN "port_id" TO "organization_id";
+                    ''',
+                    reverse_sql='''
+                    ALTER TABLE IF EXISTS "purchase_data"."payment" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "purchase_data"."product" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "purchase_data"."purchase_order_product" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "purchase_data"."supplier" RENAME COLUMN "organization_id" TO "port_id";
+                    ALTER TABLE IF EXISTS "purchase_data"."purchase_order" RENAME COLUMN "organization_id" TO "port_id";
+                    ''',
+                ),
+            ],
+            state_operations=[
+                migrations.RemoveConstraint(
+                    model_name='product',
+                    name='unique_purchase_product_per_user',
+                ),
+                migrations.RenameField(
+                    model_name='payment',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='product',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='purchaseorderproduct',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='supplier',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.RenameField(
+                    model_name='purchaseorder',
+                    old_name='port',
+                    new_name='organization',
+                ),
+                migrations.AlterField(
+                    model_name='payment',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='product',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_products', to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='purchaseorderproduct',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='supplier',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_suppliers', to='account.Organization'),
+                ),
+                migrations.AlterField(
+                    model_name='purchaseorder',
+                    name='organization',
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_orders', to='account.Organization'),
+                ),
+            ],
         ),
         migrations.AddConstraint(
             model_name='product',

@@ -183,7 +183,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='product',
             name='port',
-            field=models.ForeignKey(blank=True, help_text='user portfolio id', null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.uniqueuserid'),
+            field=models.ForeignKey(blank=True, help_text='user portfolio id', null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.UniqueUserId'),
         ),
         migrations.CreateModel(
             name='InvoiceProduct',
@@ -195,7 +195,7 @@ class Migration(migrations.Migration):
                 ('invoice', models.ForeignKey(on_delete=django.db.models.deletion.CASCADE, related_name='products', to='sales.invoice')),
                 ('user', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to=settings.AUTH_USER_MODEL)),
                 ('product', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.DO_NOTHING, to='sales.product')),
-                ('port', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.uniqueuserid')),
+                ('port', models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.UniqueUserId')),
             ],
             options={
                 'db_table': '"sales_data"."invoice_product"',
@@ -204,7 +204,7 @@ class Migration(migrations.Migration):
         migrations.AddField(
             model_name='invoice',
             name='port',
-            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.uniqueuserid'),
+            field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='sales.UniqueUserId'),
         ),
         migrations.CreateModel(
             name='YtoClaim',

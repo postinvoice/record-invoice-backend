@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('account', '0006_userportfolio_alter_draft_unique_together_and_more'),
+        ('account', '0013_rename_userportfolio_to_organization'),
         ('purchase', '0010_remove_product_unique_purchase_product_per_user_and_more'),
     ]
 
@@ -18,22 +18,22 @@ class Migration(migrations.Migration):
                 migrations.AlterField(
                     model_name='product',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_products', to='account.userportfolio'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_products', to='account.Organization'),
                 ),
                 migrations.AlterField(
                     model_name='purchaseorder',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.userportfolio'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.Organization'),
                 ),
                 migrations.AlterField(
                     model_name='purchaseorderproduct',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.userportfolio'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.Organization'),
                 ),
                 migrations.AlterField(
                     model_name='supplier',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_suppliers', to='account.userportfolio'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='purchase_suppliers', to='account.Organization'),
                 ),
             ]
         )
