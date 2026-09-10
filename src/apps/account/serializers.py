@@ -282,15 +282,12 @@ from django.db import transaction
 
 
 class UserProfileViewSerializer(serializers.ModelSerializer):
-    portfolio_id = serializers.SerializerMethodField()
-    portfolio_name = serializers.SerializerMethodField()
-    portfolio_email = serializers.SerializerMethodField()
     organization_id = serializers.SerializerMethodField()
+    organization_name = serializers.SerializerMethodField()
     organization_email = serializers.SerializerMethodField()
     organization_email_verified = serializers.SerializerMethodField()
     user_email_verified = serializers.SerializerMethodField()
     prompt_pin_creation = serializers.SerializerMethodField()
-    port_set = serializers.SerializerMethodField()
     organization_set = serializers.SerializerMethodField()
     active_organization_role = serializers.SerializerMethodField()
     organizations = serializers.SerializerMethodField()
@@ -305,15 +302,12 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "organization_name",
             "business_category",
             "address",
-            "portfolio_id",
-            "portfolio_name",
-            "portfolio_email",
             "organization_id",
+            "organization_name",
             "organization_email",
             "organization_email_verified",
             "user_email_verified",
             "prompt_pin_creation",
-            "port_set",
             "organization_set",
             "email_verified",
             "is_varified",
@@ -332,28 +326,22 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("A user with this email already exists.")
         return value
 
-    def get_portfolio_id(self, obj):
+    def get_organization_id(self, obj):
         from apps.account.models import get_active_organization
         org = get_active_organization(obj)
         return org.id if org else None
 
-    def get_portfolio_name(self, obj):
+    def get_organization_name(self, obj):
         from apps.account.models import get_active_organization
         org = get_active_organization(obj)
         return org.name if org else None
 
-    def get_portfolio_email(self, obj):
+    def get_organization_email(self, obj):
         from apps.account.models import get_active_organization
         org = get_active_organization(obj)
         if org and org.email:
             return org.email
         return obj.email if obj.email else None
-
-    def get_organization_id(self, obj):
-        return self.get_portfolio_id(obj)
-
-    def get_organization_email(self, obj):
-        return self.get_portfolio_email(obj)
 
     def get_organization_email_verified(self, obj):
         from apps.account.models import get_active_organization
@@ -375,12 +363,9 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_prompt_pin_creation(self, obj):
         return False
 
-    def get_port_set(self, obj):
+    def get_organization_set(self, obj):
         from apps.account.models import Organization
         return Organization.objects.filter(user=obj, archive=False).exists()
-
-    def get_organization_set(self, obj):
-        return self.get_port_set(obj)
 
     def get_active_organization_role(self, obj):
         from apps.account.models import get_active_organization, OrganizationMember
@@ -398,7 +383,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             OrganizationMember.objects.get_or_create(organization=org, user=obj, defaults={"role": "OWNER"})
 
         memberships = OrganizationMember.objects.filter(user=obj).select_related("organization")
-        active_org_id = obj.active_organization_id or self.get_portfolio_id(obj)
+        active_org_id = obj.active_organization_id or self.get_organization_id(obj)
 
         result = []
         for m in memberships:
@@ -415,7 +400,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
                 "is_verified": org_verified,
                 "role": m.role,
                 "is_active": org.id == active_org_id,
-                "is_default": org.is_default,
+                "is_default": bool(org.id == active_org_id),
                 "member_count": OrganizationMember.objects.filter(organization=org).count(),
             })
         return result

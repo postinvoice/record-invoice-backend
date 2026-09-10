@@ -26,7 +26,7 @@ class HasOrganizationPermission(BasePermission):
             organization=active_org, user=request.user
         ).first()
 
-        # Fallback for legacy owner portfolio
+        # Fallback for legacy owner organization
         if not member and (active_org.user_id == request.user.id or active_org.created_by_id == request.user.id):
             member, _ = OrganizationMember.objects.get_or_create(
                 organization=active_org, user=request.user, defaults={"role": "OWNER"}
@@ -94,6 +94,4 @@ class IsOrgAdminOrOwner(BasePermission):
 
         return bool(member and member.role in ["OWNER", "ADMIN"])
 
-
-HasPortfolioPermission = HasOrganizationPermission
 

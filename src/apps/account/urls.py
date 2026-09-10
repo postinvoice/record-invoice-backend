@@ -65,10 +65,9 @@ urlpatterns = [
     path("trigger-invoice-due-status/", TriggerInvoiceDueStatusView.as_view(), name="trigger-invoice-due-status"),
     path("feedback/", FeedbackView.as_view(), name="feedback"),
 
-    # Organizations / Portfolios
+    # Organizations
     path("", CreateOrganizationView.as_view()),
     path("my-organizations/", MyOrganizationsView.as_view()),
-    path("my-portfolios/", MyOrganizationsView.as_view()),
     path("switch/", SwitchOrganizationView.as_view()),
     path("switch-organization/", SwitchOrganizationView.as_view()),
     path("organizations/switch/", SwitchOrganizationView.as_view()),

@@ -35,7 +35,7 @@ class UserManager(BaseUserManager):
         # )
         # user = User(username=username)
         user = self.model(
-            username=username, password=password, email=email, name=name, **kwargs
+            username=username, password=password, email=email, name=name or username, **kwargs
         )
 
         # Best Practice
@@ -267,8 +267,6 @@ class OrganizationMember(models.Model):
         return f"{self.user.username} ({self.role}) - {self.organization.name}"
 
 
-PortfolioMember = OrganizationMember
-
 
 class OrganizationInvite(models.Model):
     ROLE_CHOICES = [
@@ -305,8 +303,6 @@ class OrganizationInvite(models.Model):
     def __str__(self):
         return f"Invite for {self.email} to {self.organization.name} ({self.role})"
 
-
-PortfolioInvite = OrganizationInvite
 
 
 def get_active_organization(user, request=None, require_header=False):
@@ -387,7 +383,60 @@ def get_active_organization(user, request=None, require_header=False):
     return None
 
 
-get_active_portfolio = get_active_organization
+def get_organization_associated_emails(organization):
+    """
+    Returns a deduplicated list of all valid email addresses associated with an organization:
+    - Organization's direct email (organization.email)
+    - Organization owner's account email (organization.user.email)
+    - Organization creator's account email (organization.created_by.email)
+    - All active organization members' account emails (member.user.email)
+    - All accepted invitation emails (invite.email for accepted invites)
+    """
+    emails = []
+    if not organization:
+        return emails
+
+    # 1. Direct email on Organization model
+    if organization.email and "@" in str(organization.email):
+        emails.append(str(organization.email).strip())
+
+    # 2. Organization owner's email
+    if organization.user and organization.user.email and "@" in str(organization.user.email):
+        emails.append(str(organization.user.email).strip())
+
+    # 3. Organization creator's email
+    if organization.created_by and organization.created_by.email and "@" in str(organization.created_by.email):
+        emails.append(str(organization.created_by.email).strip())
+
+    # 4. Organization members' emails
+    try:
+        members = organization.members.select_related("user").all()
+        for member in members:
+            if member.user and member.user.email and "@" in str(member.user.email):
+                emails.append(str(member.user.email).strip())
+    except Exception:
+        pass
+
+    # 5. Accepted invitation emails (specifically including invitation accepted emails)
+    try:
+        accepted_invites = organization.invites.filter(accepted_at__isnull=False)
+        for invite in accepted_invites:
+            if invite.email and "@" in str(invite.email):
+                emails.append(str(invite.email).strip())
+    except Exception:
+        pass
+
+    # Deduplicate while preserving case-insensitive uniqueness and original casing
+    seen = set()
+    unique_emails = []
+    for email in emails:
+        norm = email.lower()
+        if norm not in seen:
+            seen.add(norm)
+            unique_emails.append(email)
+
+    return unique_emails
+
 
 
 

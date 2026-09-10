@@ -52,9 +52,10 @@ class PartyView(APIView):
 
     def get(self, request):
         active_org = get_active_organization(request.user, request=request)
-        queryset = Party.objects.filter(user=request.user)
         if active_org:
-            queryset = queryset.filter(Q(organization=active_org) | Q(organization__isnull=True))
+            queryset = Party.objects.filter(organization=active_org)
+        else:
+            queryset = Party.objects.filter(user=request.user)
         serializer = PartySerializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
@@ -62,7 +63,7 @@ class PartyView(APIView):
         active_org = get_active_organization(request.user, request=request)
         try:
             if active_org:
-                party = Party.objects.get(Q(id=id, user=request.user) & (Q(organization=active_org) | Q(organization__isnull=True)))
+                party = Party.objects.get(id=id, organization=active_org)
             else:
                 party = Party.objects.get(id=id, user=request.user)
         except Party.DoesNotExist:
@@ -77,7 +78,7 @@ class PartyView(APIView):
         active_org = get_active_organization(request.user, request=request)
         try:
             if active_org:
-                party = Party.objects.get(Q(id=id, user=request.user) & (Q(organization=active_org) | Q(organization__isnull=True)))
+                party = Party.objects.get(id=id, organization=active_org)
             else:
                 party = Party.objects.get(id=id, user=request.user)
         except Party.DoesNotExist:
@@ -95,9 +96,10 @@ class LiabilityCategoryView(APIView):
 
     def get(self, request):
         active_org = get_active_organization(request.user, request=request)
-        qs = LiabilityCategory.objects.filter(user=request.user)
         if active_org:
-            qs = qs.filter(Q(organization=active_org) | Q(organization__isnull=True))
+            qs = LiabilityCategory.objects.filter(organization=active_org)
+        else:
+            qs = LiabilityCategory.objects.filter(user=request.user)
         return Response(
             LiabilityCategorySerializer(qs, many=True).data,
             status=status.HTTP_200_OK,
@@ -120,7 +122,7 @@ class LiabilityCategoryView(APIView):
         active_org = get_active_organization(request.user, request=request)
         try:
             if active_org:
-                category = LiabilityCategory.objects.get(Q(id=id, user=request.user) & (Q(organization=active_org) | Q(organization__isnull=True)))
+                category = LiabilityCategory.objects.get(id=id, organization=active_org)
             else:
                 category = LiabilityCategory.objects.get(id=id, user=request.user)
         except LiabilityCategory.DoesNotExist:
@@ -134,7 +136,7 @@ class LiabilityCategoryView(APIView):
         active_org = get_active_organization(request.user, request=request)
         try:
             if active_org:
-                category = LiabilityCategory.objects.get(Q(id=id, user=request.user) & (Q(organization=active_org) | Q(organization__isnull=True)))
+                category = LiabilityCategory.objects.get(id=id, organization=active_org)
             else:
                 category = LiabilityCategory.objects.get(id=id, user=request.user)
         except LiabilityCategory.DoesNotExist:
@@ -152,9 +154,10 @@ class LiabilityView(APIView):
 
     def _get_queryset(self, request):
         active_org = get_active_organization(request.user, request=request)
-        qs = Liability.objects.select_related("category", "party").filter(user=request.user)
         if active_org:
-            qs = qs.filter(Q(organization=active_org) | Q(organization__isnull=True))
+            qs = Liability.objects.select_related("category", "party").filter(organization=active_org)
+        else:
+            qs = Liability.objects.select_related("category", "party").filter(user=request.user)
 
         # Filters
         liability_type = request.query_params.get("type")
@@ -227,9 +230,7 @@ class LiabilityPaymentView(APIView):
         active_org = get_active_organization(request.user, request=request)
         try:
             if active_org:
-                return Liability.objects.get(
-                    Q(id=liability_id, user=request.user) & (Q(organization=active_org) | Q(organization__isnull=True))
-                )
+                return Liability.objects.get(id=liability_id, organization=active_org)
             return Liability.objects.get(id=liability_id, user=request.user)
         except Liability.DoesNotExist:
             return None
@@ -308,9 +309,7 @@ class LiabilityInterestView(APIView):
         active_org = get_active_organization(request.user, request=request)
         try:
             if active_org:
-                liability = Liability.objects.get(
-                    Q(id=liability_id, user=request.user) & (Q(organization=active_org) | Q(organization__isnull=True))
-                )
+                liability = Liability.objects.get(id=liability_id, organization=active_org)
             else:
                 liability = Liability.objects.get(id=liability_id, user=request.user)
         except Liability.DoesNotExist:

@@ -34,9 +34,14 @@ class OrderListCreateView(APIView):
         try:
             from apps.account.models import get_active_organization
             active_org = get_active_organization(request.user, request=request)
-            queryset = Order.objects.filter(user=request.user, organization=active_org).select_related(
-                "client"
-            ).prefetch_related("items__product")
+            if active_org:
+                queryset = Order.objects.filter(organization=active_org).select_related(
+                    "client"
+                ).prefetch_related("items__product")
+            else:
+                queryset = Order.objects.filter(user=request.user).select_related(
+                    "client"
+                ).prefetch_related("items__product")
 
             # Optional filters
             order_status = request.query_params.get("status")
@@ -126,9 +131,13 @@ class OrderDetailView(APIView):
         try:
             from apps.account.models import get_active_organization
             active_org = get_active_organization(user, request=request)
+            if active_org:
+                return Order.objects.select_related("client").prefetch_related(
+                    "items__product"
+                ).get(pk=pk, organization=active_org)
             return Order.objects.select_related("client").prefetch_related(
                 "items__product"
-            ).get(pk=pk, user=user, organization=active_org)
+            ).get(pk=pk, user=user)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={pk} not found.")
 
@@ -188,7 +197,10 @@ class OrderStatusUpdateView(APIView):
         try:
             from apps.account.models import get_active_organization
             active_org = get_active_organization(request.user, request=request)
-            order = Order.objects.get(pk=pk, user=request.user, organization=active_org)
+            if active_org:
+                order = Order.objects.get(pk=pk, organization=active_org)
+            else:
+                order = Order.objects.get(pk=pk, user=request.user)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={pk} not found.")
 
@@ -215,8 +227,12 @@ class OrderItemView(APIView):
 
     permission_classes = [IsAuthenticated]
 
-    def _get_order(self, order_pk, user):
+    def _get_order(self, order_pk, user, request=None):
         try:
+            from apps.account.models import get_active_organization
+            active_org = get_active_organization(user, request=request)
+            if active_org:
+                return Order.objects.get(pk=order_pk, organization=active_org)
             return Order.objects.get(pk=order_pk, user=user)
         except Order.DoesNotExist:
             raise NotFound(f"Order with id={order_pk} not found.")
@@ -228,13 +244,13 @@ class OrderItemView(APIView):
             raise NotFound(f"Item with id={item_pk} not found in this order.")
 
     def get(self, request, order_pk):
-        order = self._get_order(order_pk, request.user)
+        order = self._get_order(order_pk, request.user, request=request)
         items = order.items.select_related("product").all()
         serializer = OrderItemReadSerializer(items, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request, order_pk):
-        order = self._get_order(order_pk, request.user)
+        order = self._get_order(order_pk, request.user, request=request)
         serializer = OrderItemWriteSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         item = serializer.save(order=order)
@@ -248,7 +264,7 @@ class OrderItemView(APIView):
         )
 
     def patch(self, request, order_pk, item_pk):
-        order = self._get_order(order_pk, request.user)
+        order = self._get_order(order_pk, request.user, request=request)
         item = self._get_item(order, item_pk)
         serializer = OrderItemWriteSerializer(item, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
@@ -262,7 +278,7 @@ class OrderItemView(APIView):
         )
 
     def delete(self, request, order_pk, item_pk):
-        order = self._get_order(order_pk, request.user)
+        order = self._get_order(order_pk, request.user, request=request)
         item = self._get_item(order, item_pk)
         item.delete()
 
@@ -292,7 +308,12 @@ class ProductCatalogueView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request):
-        queryset = Product.objects.filter(user=request.user, status=True)
+        from apps.account.models import get_active_organization
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            queryset = Product.objects.filter(organization=active_org, status=True)
+        else:
+            queryset = Product.objects.filter(user=request.user, status=True)
 
         search = request.query_params.get("search")
         if search:

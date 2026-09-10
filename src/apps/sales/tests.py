@@ -1,3 +1,235 @@
+from datetime import timedelta
+from unittest.mock import patch
 from django.test import TestCase
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.test import APIClient
 
-# Create your tests here.
+from apps.account.models import (
+    User,
+    Organization,
+    OrganizationMember,
+    OrganizationInvite,
+    OTP,
+    get_organization_associated_emails,
+)
+from apps.account.email import send_otp
+
+
+class OrganizationSwitchOTPTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+        # Create primary owner user
+        self.owner = User.objects.create_user(
+            username="owner_user",
+            email="owner@example.com",
+            password="testpassword123",
+            name="Owner User",
+            is_varified=True,
+        )
+
+        # Create creator user
+        self.creator = User.objects.create_user(
+            username="creator_user",
+            email="creator@example.com",
+            password="testpassword123",
+            name="Creator User",
+            is_varified=True,
+        )
+
+        # Create member user
+        self.member = User.objects.create_user(
+            username="member_user",
+            email="member@example.com",
+            password="testpassword123",
+            name="Member User",
+            is_varified=True,
+        )
+
+        # Create organization 1 (initial default for owner)
+        self.org1 = Organization.objects.create(
+            user=self.owner,
+            created_by=self.owner,
+            name="Alpha Org",
+            email="alpha@example.com",
+            is_default=True,
+            is_initial_default=True,
+            is_varified=True,
+        )
+        OrganizationMember.objects.create(organization=self.org1, user=self.owner, role="OWNER")
+        self.owner.active_organization = self.org1
+        self.owner.save(update_fields=["active_organization"])
+
+        # Create organization 2 (target organization for switching)
+        self.org2 = Organization.objects.create(
+            user=self.owner,
+            created_by=self.creator,
+            name="Beta Org",
+            email="beta@example.com",
+            is_default=False,
+            is_initial_default=False,
+            is_varified=True,
+        )
+        OrganizationMember.objects.create(organization=self.org2, user=self.owner, role="OWNER")
+        OrganizationMember.objects.create(organization=self.org2, user=self.member, role="EDITOR")
+
+        # Create accepted invitation
+        self.accepted_invite = OrganizationInvite.objects.create(
+            organization=self.org2,
+            email="accepted_invitee@example.com",
+            role="VIEWER",
+            token="token_accepted_123",
+            invited_by=self.owner,
+            expires_at=timezone.now() + timedelta(days=7),
+            accepted_at=timezone.now() - timedelta(days=1),
+        )
+
+        # Create pending invitation (should NOT be included in associated emails)
+        self.pending_invite = OrganizationInvite.objects.create(
+            organization=self.org2,
+            email="pending_invitee@example.com",
+            role="VIEWER",
+            token="token_pending_123",
+            invited_by=self.owner,
+            expires_at=timezone.now() + timedelta(days=7),
+            accepted_at=None,
+        )
+
+    def test_get_organization_associated_emails(self):
+        emails = get_organization_associated_emails(self.org2)
+        # Expected: org email, owner email, creator email, member email, accepted invite email
+        self.assertIn("beta@example.com", emails)
+        self.assertIn("owner@example.com", emails)
+        self.assertIn("creator@example.com", emails)
+        self.assertIn("member@example.com", emails)
+        self.assertIn("accepted_invitee@example.com", emails)
+
+        # Pending invite email must NOT be included
+        self.assertNotIn("pending_invitee@example.com", emails)
+
+        # Deduplication test: add a member whose email matches org email with different case
+        dup_user = User.objects.create_user(
+            username="dup_user",
+            email="BETA@EXAMPLE.COM",
+            password="testpassword123",
+        )
+        OrganizationMember.objects.create(organization=self.org2, user=dup_user, role="VIEWER")
+        emails_with_dup = get_organization_associated_emails(self.org2)
+        lower_emails = [e.lower() for e in emails_with_dup]
+        self.assertEqual(lower_emails.count("beta@example.com"), 1)
+
+    @patch("apps.account.email.send_mail")
+    def test_send_otp_multiple_recipients(self, mock_send_mail):
+        recipients = ["user1@example.com", "user2@example.com", "user3@example.com"]
+        success, error = send_otp(recipients, self.owner)
+
+        self.assertTrue(success)
+        self.assertIsNone(error)
+
+        # Single OTP record created in database for user
+        last_otp = OTP.objects.filter(user=self.owner).order_by("created_at").last()
+        self.assertIsNotNone(last_otp)
+
+        # send_mail called 3 times, once for each recipient
+        self.assertEqual(mock_send_mail.call_count, 3)
+        called_recipients = [call.args[3][0] for call in mock_send_mail.call_args_list]
+        self.assertEqual(called_recipients, recipients)
+
+        # All calls had the same OTP in the message
+        for call in mock_send_mail.call_args_list:
+            message_body = call.args[1]
+            self.assertIn(str(last_otp.otp), message_body)
+
+    @patch("apps.account.email.send_mail")
+    def test_switch_organization_triggers_otp_to_all_associated_emails(self, mock_send_mail):
+        self.client.force_authenticate(user=self.owner)
+
+        # Request switch to org2 without OTP
+        response = self.client.post(f"/api/sales/organization/{self.org2.id}/switch/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertTrue(response.data.get("otp_required"))
+        self.assertTrue(response.data.get("otp_sent"))
+        self.assertIn("emails", response.data)
+
+        emails = response.data["emails"]
+        self.assertIn("beta@example.com", emails)
+        self.assertIn("owner@example.com", emails)
+        self.assertIn("creator@example.com", emails)
+        self.assertIn("member@example.com", emails)
+        self.assertIn("accepted_invitee@example.com", emails)
+        self.assertNotIn("pending_invitee@example.com", emails)
+
+        # Verify emails were dispatched via send_mail
+        self.assertEqual(mock_send_mail.call_count, len(emails))
+
+    def test_switch_organization_invalid_and_expired_otp(self):
+        self.client.force_authenticate(user=self.owner)
+
+        # 1. Invalid OTP
+        OTP.objects.create(user=self.owner, otp=5555)
+        res_invalid = self.client.post(
+            f"/api/sales/organization/{self.org2.id}/switch/",
+            {"otp": "9999"},
+            format="json",
+        )
+        self.assertEqual(res_invalid.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("Invalid OTP code", res_invalid.data["error"])
+
+        # 2. Expired OTP (> 5 minutes old)
+        OTP.objects.filter(user=self.owner).delete()
+        expired_otp = OTP.objects.create(user=self.owner, otp=7777)
+        OTP.objects.filter(id=expired_otp.id).update(
+            created_at=timezone.now() - timedelta(minutes=10)
+        )
+
+        res_expired = self.client.post(
+            f"/api/sales/organization/{self.org2.id}/switch/",
+            {"otp": "7777"},
+            format="json",
+        )
+        self.assertEqual(res_expired.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("OTP expired", res_expired.data["error"])
+
+    def test_switch_organization_with_valid_otp(self):
+        self.client.force_authenticate(user=self.owner)
+
+        OTP.objects.create(user=self.owner, otp=1234)
+
+        response = self.client.post(
+            f"/api/sales/organization/{self.org2.id}/switch/",
+            {"otp": "1234"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.active_organization_id, self.org2.id)
+        self.assertEqual(response.data["organization_id"], self.org2.id)
+        self.assertEqual(response.data["portfolio_id"], self.org2.id)
+
+    def test_switch_portfolio_alias_url(self):
+        self.client.force_authenticate(user=self.owner)
+
+        OTP.objects.create(user=self.owner, otp=4321)
+
+        # Use /api/sales/portfolio/<pk>/switch/
+        response = self.client.post(
+            f"/api/sales/portfolio/{self.org2.id}/switch/",
+            {"otp": "4321"},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.owner.refresh_from_db()
+        self.assertEqual(self.owner.active_organization_id, self.org2.id)
+
+    def test_switch_already_active_organization(self):
+        self.client.force_authenticate(user=self.owner)
+        # Owner is already active on org1
+        response = self.client.post(f"/api/sales/organization/{self.org1.id}/switch/")
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        self.assertEqual(response.data["message"], "Already active on this organization")
+        self.assertFalse(response.data.get("otp_required", False))

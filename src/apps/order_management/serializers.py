@@ -158,12 +158,17 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                         "client": "Client foreign key is required when client_type is 'corporate'."
                     }
                 )
-            if request and client.user != request.user:
-                raise serializers.ValidationError(
-                    {
-                        "client": "Selected client does not belong to the authenticated user."
-                    }
-                )
+            if request:
+                from apps.account.models import get_active_organization
+                active_org = get_active_organization(request.user, request=request)
+                if active_org and client.organization_id == active_org.id:
+                    pass
+                elif client.user != request.user:
+                    raise serializers.ValidationError(
+                        {
+                            "client": "Selected client does not belong to the active organization or user."
+                        }
+                    )
 
             # Populate client details from the linked Client instance if not explicitly provided
             if not client_name:
@@ -314,7 +319,7 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             if request:
                 order.user = request.user
                 from apps.account.models import get_active_organization
-                order.organization = get_active_organization(request.user)
+                order.organization = get_active_organization(request.user, request=request)
             order.save()
 
             self._create_items(order, items_data)

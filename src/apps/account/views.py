@@ -221,8 +221,6 @@ class UserLoginView(APIView):
                     "message": "Login Successful",
                     "organization_id": active_org.id if active_org else None,
                     "organization_name": active_org.name if active_org else None,
-                    "portfolio_id": active_org.id if active_org else None,
-                    "portfolio_name": active_org.name if active_org else None,
                     "prompt_pin_creation": prompt_pin_creation,
                 },
                 status=status.HTTP_200_OK,
@@ -473,7 +471,7 @@ class DeleteOrganizationView(APIView):
         # 1. Determine target organization
         target_org_id = org_id
         if not target_org_id and isinstance(request.data, dict):
-            target_org_id = request.data.get("organization_id") or request.data.get("portfolio_id") or request.data.get("id")
+            target_org_id = request.data.get("organization_id") or request.data.get("id")
 
         if target_org_id:
             try:
@@ -522,7 +520,6 @@ class DeleteOrganizationView(APIView):
                     "message": f"Organization '{target_org.name}' deleted successfully.",
                     "detail": f"Organization '{target_org.name}' deleted successfully.",
                     "organization_archived": True,
-                    "portfolio_archived": True,
                     "deleted_organization_id": target_org.id,
                     "active_organization_id": next_id,
                     "next_organization_id": next_id,
@@ -678,7 +675,7 @@ class SendOtpView(APIView):
         if frontend_email:
             frontend_email = frontend_email.strip()
 
-        # If email registered is verified for that portfolio, send OTP to registered email.
+        # If email registered is verified for that organization, send OTP to registered email.
         # If unverified, send OTP directly to the email sent by frontend.
         if is_registered_verified and registered_email:
             target_email = registered_email
@@ -1152,8 +1149,12 @@ class GrowthMetricsAPIView(APIView):
         client_id = request.query_params.get("client")
 
         # Sales (Invoice)
-        sales_filter_curr = Q(user=request.user, organization=active_org, date__date__gte=current_start, date__date__lte=current_end)
-        sales_filter_prev = Q(user=request.user, organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end)
+        if active_org:
+            sales_filter_curr = Q(organization=active_org, date__date__gte=current_start, date__date__lte=current_end)
+            sales_filter_prev = Q(organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end)
+        else:
+            sales_filter_curr = Q(user=request.user, date__date__gte=current_start, date__date__lte=current_end)
+            sales_filter_prev = Q(user=request.user, date__date__gte=previous_start, date__date__lte=previous_end)
         if client_id:
             sales_filter_curr &= Q(client_id=client_id)
             sales_filter_prev &= Q(client_id=client_id)
@@ -1166,26 +1167,30 @@ class GrowthMetricsAPIView(APIView):
             purchase_curr = 0.0
             purchase_prev = 0.0
         else:
-            purchase_curr = float(PurchaseOrder.objects.filter(
-                user=request.user, organization=active_org, date__date__gte=current_start, date__date__lte=current_end
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+            if active_org:
+                purchase_filter_curr = Q(organization=active_org, date__date__gte=current_start, date__date__lte=current_end)
+                purchase_filter_prev = Q(organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end)
+            else:
+                purchase_filter_curr = Q(user=request.user, date__date__gte=current_start, date__date__lte=current_end)
+                purchase_filter_prev = Q(user=request.user, date__date__gte=previous_start, date__date__lte=previous_end)
 
-            purchase_prev = float(PurchaseOrder.objects.filter(
-                user=request.user, organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+            purchase_curr = float(PurchaseOrder.objects.filter(purchase_filter_curr).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+            purchase_prev = float(PurchaseOrder.objects.filter(purchase_filter_prev).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         # Expense (Expense)
         if client_id:
             expense_curr = 0.0
             expense_prev = 0.0
         else:
-            expense_curr = float(Expense.objects.filter(
-                user=request.user, organization=active_org, date__date__gte=current_start, date__date__lte=current_end
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+            if active_org:
+                expense_filter_curr = Q(organization=active_org, date__date__gte=current_start, date__date__lte=current_end)
+                expense_filter_prev = Q(organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end)
+            else:
+                expense_filter_curr = Q(user=request.user, date__date__gte=current_start, date__date__lte=current_end)
+                expense_filter_prev = Q(user=request.user, date__date__gte=previous_start, date__date__lte=previous_end)
 
-            expense_prev = float(Expense.objects.filter(
-                user=request.user, organization=active_org, date__date__gte=previous_start, date__date__lte=previous_end
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+            expense_curr = float(Expense.objects.filter(expense_filter_curr).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
+            expense_prev = float(Expense.objects.filter(expense_filter_prev).aggregate(Sum("total_amount"))["total_amount__sum"] or 0)
 
         def calc_growth(curr_val, prev_val):
             if prev_val == 0:
@@ -1266,7 +1271,10 @@ class NetSummaryAPIView(APIView):
         end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))
         client_id = request.query_params.get("client")
         
-        invoice_filter = Q(user=request.user, organization=active_org, date__gte=start_datetime, date__lte=end_datetime)
+        if active_org:
+            invoice_filter = Q(organization=active_org, date__gte=start_datetime, date__lte=end_datetime)
+        else:
+            invoice_filter = Q(user=request.user, date__gte=start_datetime, date__lte=end_datetime)
         if client_id:
             invoice_filter &= Q(client_id=client_id)
 
@@ -1278,21 +1286,42 @@ class NetSummaryAPIView(APIView):
             purchase_total = 0.0
             expense_total = 0.0
         else:
-            purchase_total = float(
-                PurchaseOrder.objects.filter(
-                    user=request.user, organization=active_org, date__gte=start_datetime, date__lte=end_datetime
-                ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
-            )
+            if active_org:
+                purchase_total = float(
+                    PurchaseOrder.objects.filter(
+                        organization=active_org, date__gte=start_datetime, date__lte=end_datetime
+                    ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+                )
+                expense_total = float(
+                    Expense.objects.filter(
+                        organization=active_org, date__gte=start_datetime, date__lte=end_datetime
+                    ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+                )
+            else:
+                purchase_total = float(
+                    PurchaseOrder.objects.filter(
+                        user=request.user, date__gte=start_datetime, date__lte=end_datetime
+                    ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+                )
+                expense_total = float(
+                    Expense.objects.filter(
+                        user=request.user, date__gte=start_datetime, date__lte=end_datetime
+                    ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+                )
 
-            expense_total = float(
-                Expense.objects.filter(
-                    user=request.user, organization=active_org, date__gte=start_datetime, date__lte=end_datetime
-                ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
-            )
+        if active_org:
+            receipt_filter = Q(invoice__organization=active_org, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
+            credit_note_filter = Q(organization=active_org, date_issued__gte=start_date, date_issued__lte=end_date)
+            prev_sales_filter = Q(organization=active_org, date__gte=prev_start_dt, date__lte=prev_end_dt)
+        else:
+            receipt_filter = Q(invoice__user=request.user, invoice__organization=active_org, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime) if active_org else Q(invoice__user=request.user, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
+            credit_note_filter = Q(user=request.user, date_issued__gte=start_date, date_issued__lte=end_date)
+            prev_sales_filter = Q(user=request.user, date__gte=prev_start_dt, date__lte=prev_end_dt)
 
-        receipt_filter = Q(invoice__user=request.user, invoice__organization=active_org, invoice__date__gte=start_datetime, invoice__date__lte=end_datetime)
         if client_id:
             receipt_filter &= Q(invoice__client_id=client_id)
+            credit_note_filter &= Q(client_id=client_id)
+            prev_sales_filter &= Q(client_id=client_id)
             
         receipts_total = float(
             Payment.objects.filter(receipt_filter).aggregate(Sum("amount_paid"))["amount_paid__sum"] or 0
@@ -1306,10 +1335,6 @@ class NetSummaryAPIView(APIView):
             Invoice.objects.filter(invoice_filter & Q(invoice_status="OVERDUE")).aggregate(Sum("due_amount"))["due_amount__sum"] or 0
         )
 
-        credit_note_filter = Q(user=request.user, organization=active_org, date_issued__gte=start_date, date_issued__lte=end_date)
-        if client_id:
-            credit_note_filter &= Q(client_id=client_id)
-
         credit_notes_total = float(
             CreditNote.objects.filter(credit_note_filter).exclude(status="cancelled").aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
@@ -1321,9 +1346,7 @@ class NetSummaryAPIView(APIView):
         prev_end_dt = timezone.make_aware(datetime.combine(prev_end, time.max))
 
         prev_sales_total = float(
-            Invoice.objects.filter(
-                user=request.user, organization=active_org, date__gte=prev_start_dt, date__lte=prev_end_dt
-            ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+            Invoice.objects.filter(prev_sales_filter).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
 
         if prev_sales_total > 0:
@@ -1374,7 +1397,7 @@ class FeedbackView(APIView):
 
 
 # ---------------------------------------------------------------------------
-# Organization / Portfolio RBAC & Invites Views
+# Organization RBAC & Invites Views
 # ---------------------------------------------------------------------------
 
 import uuid
@@ -1385,7 +1408,7 @@ class MyOrganizationsView(APIView):
 
     def get(self, request):
         user = request.user
-        # Auto-bind legacy owned portfolios
+        # Auto-bind legacy owned organizations
         owned_ports = Organization.objects.filter(user=user, archive=False)
         for port in owned_ports:
             OrganizationMember.objects.get_or_create(
@@ -1420,6 +1443,7 @@ class MyOrganizationsView(APIView):
             if org.archive:
                 continue
             is_ver = bool(getattr(org, "is_varified", False) or getattr(org, "is_verified", False))
+            active_org_id = user.active_organization_id or (user.active_organization.id if getattr(user, "active_organization", None) else None)
             data.append({
                 "id": org.id,
                 "name": org.name,
@@ -1434,7 +1458,8 @@ class MyOrganizationsView(APIView):
                 "email": org.email,
                 "is_verified": is_ver,
                 "is_varified": is_ver,
-                "is_default": bool(getattr(org, "is_default", False)),
+                "is_active": org.id == active_org_id,
+                "is_default": bool(org.id == active_org_id),
             })
         return Response(data, status=status.HTTP_200_OK)
 
@@ -1490,7 +1515,7 @@ class SwitchOrganizationView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        org_id = request.data.get("organization_id") or request.data.get("portfolio_id") or request.data.get("org_id")
+        org_id = request.data.get("organization_id") or request.data.get("org_id")
         if not org_id:
             return Response({"error": "organization_id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1513,9 +1538,10 @@ class SwitchOrganizationView(APIView):
 
         from django.db import transaction
         with transaction.atomic():
-            Organization.objects.filter(user=request.user).update(is_default=False)
-            target_org.is_default = True
-            target_org.save()
+            if target_org.user_id == request.user.id:
+                Organization.objects.filter(user=request.user).update(is_default=False)
+                target_org.is_default = True
+                target_org.save(update_fields=["is_default"])
             request.user.active_organization = target_org
             request.user.save(update_fields=["active_organization"])
 
@@ -2148,9 +2174,6 @@ class GoogleCallbackView(APIView):
             "existing_account": existing_account,
             "organization_id": active_org.id if active_org else None,
             "organization_name": active_org.name if active_org else None,
-            "portfolio_id": active_org.id if active_org else None,
-            "portfolio_name": active_org.name if active_org else None,
-            "portfolio_email": org_email,
             "prompt_pin_creation": False,
         }, status=status.HTTP_200_OK)
 

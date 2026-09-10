@@ -7,19 +7,50 @@ from rest_framework.exceptions import ValidationError, APIException
 
 def send_otp(email, user):
     try:
+        if isinstance(email, (list, tuple, set)):
+            raw_emails = list(email)
+        else:
+            raw_emails = [email]
+
+        # Clean and deduplicate while preserving case-insensitive uniqueness and order
+        seen = set()
+        recipients = []
+        for e in raw_emails:
+            if e and "@" in str(e):
+                cleaned = str(e).strip()
+                if cleaned.lower() not in seen:
+                    seen.add(cleaned.lower())
+                    recipients.append(cleaned)
+
+        if not recipients:
+            return False, "No valid recipient email address provided."
+
         otp = random.randint(1000, 9999)
         OTP.objects.create(user=user, otp=otp)
 
         subject = "Record Invoice"
         message = f"Your otp is {otp}. Do not share this otp."
-
         sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
-        send_mail(
-            subject,
-            message,
-            sender,
-            [email],
-        )
+
+        errors = []
+        sent_count = 0
+        for recipient in recipients:
+            try:
+                send_mail(
+                    subject,
+                    message,
+                    sender,
+                    [recipient],
+                )
+                sent_count += 1
+            except Exception as e:
+                errors.append(f"{recipient}: {str(e)}")
+
+        if sent_count == 0 and errors:
+            error_msg = "; ".join(errors)
+            if "API key is invalid" in error_msg or "401" in error_msg:
+                error_msg = "Email service configuration error (Invalid API Key). Please contact the administrator."
+            return False, error_msg
 
         return True, None
 

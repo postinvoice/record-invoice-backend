@@ -26,9 +26,10 @@ class ExpenseView(APIView):
         from apps.utils import parse_date_range_bs_to_ad
         
         active_org = get_active_organization(request.user, request=request)
-        if not active_org:
-            return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
-        queryset = Expense.objects.filter(user=request.user, organization=active_org)
+        if active_org:
+            queryset = Expense.objects.filter(organization=active_org)
+        else:
+            queryset = Expense.objects.filter(user=request.user)
         
         from_date_str = request.query_params.get("from_date")
         to_date_str = request.query_params.get("to_date")
@@ -108,10 +109,11 @@ class ExpenseView(APIView):
         if pk is None:
             raise ValidationError("Expense Id is required")
         active_org = get_active_organization(request.user, request=request)
-        if not active_org:
-            return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            expense = Expense.objects.get(id=pk, user=request.user, organization=active_org)
+            if active_org:
+                expense = Expense.objects.get(id=pk, organization=active_org)
+            else:
+                expense = Expense.objects.get(id=pk, user=request.user)
         except Expense.DoesNotExist:
             return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         if "price" in request.data:
@@ -132,10 +134,11 @@ class ExpenseView(APIView):
             raise ValidationError("Expense Id is required")
 
         active_org = get_active_organization(request.user, request=request)
-        if not active_org:
-            return Response({"detail": "x-organization-id header is required."}, status=status.HTTP_400_BAD_REQUEST)
         try:
-            expense = Expense.objects.get(id=pk, user=request.user, organization=active_org)
+            if active_org:
+                expense = Expense.objects.get(id=pk, organization=active_org)
+            else:
+                expense = Expense.objects.get(id=pk, user=request.user)
         except Expense.DoesNotExist:
             return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         expense.delete()

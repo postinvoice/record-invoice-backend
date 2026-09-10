@@ -173,3 +173,161 @@ class OrganizationInvitationAndMemberTests(TestCase):
         self.assertEqual(delete_response.status_code, status.HTTP_200_OK)
         self.assertFalse(OrganizationMember.objects.filter(id=member_record.id).exists())
 
+
+class OrganizationSwitchDataVisibilityTests(TestCase):
+    def setUp(self):
+        from apps.sales.models import Client, Product, Invoice
+        from apps.expense.models import Category, Expense
+        from django.utils import timezone
+
+        self.client = APIClient()
+
+        # Create Owner and Org
+        self.owner = User.objects.create_user(
+            username="owner_user",
+            name="Owner User",
+            email="owner@testcorp.com",
+            password="password123",
+        )
+        self.org = Organization.objects.create(
+            name="Shared Org",
+            organization_name="Shared Org",
+            user=self.owner,
+            is_default=True,
+        )
+        self.owner.active_organization = self.org
+        self.owner.save()
+        OrganizationMember.objects.create(organization=self.org, user=self.owner, role="OWNER")
+
+        # Create Invited Member
+        self.member = User.objects.create_user(
+            username="invited_member",
+            name="Invited Member",
+            email="invited@testcorp.com",
+            password="password123",
+        )
+        # Invited member starts with their own personal org
+        self.member_org = Organization.objects.create(
+            name="Member Personal",
+            organization_name="Member Personal",
+            user=self.member,
+            is_default=True,
+        )
+        self.member.active_organization = self.member_org
+        self.member.save()
+        OrganizationMember.objects.create(organization=self.member_org, user=self.member, role="OWNER")
+
+        # Create Client, Product, Invoice, Expense belonging to Shared Org
+        self.shared_client = Client.objects.create(
+            client_name="Client Alpha",
+            address_line_1="Kathmandu",
+            organization=self.org,
+            user=self.owner,
+        )
+        self.shared_product = Product.objects.create(
+            name="Product Beta",
+            rate=150.0,
+            status=True,
+            organization=self.org,
+            user=self.owner,
+        )
+        self.shared_invoice = Invoice.objects.create(
+            client=self.shared_client,
+            total_amount=1500.0,
+            due_amount=500.0,
+            invoice_status="PARTIALLY_PAID",
+            payment_terms="30 Days",
+            organization=self.org,
+            user=self.owner,
+            date=timezone.now(),
+        )
+        self.expense_category = Category.objects.create(
+            name="Office Supplies",
+            description="Office stationery and supplies",
+            category_type="Business",
+        )
+        self.shared_expense = Expense.objects.create(
+            organization=self.org,
+            user=self.owner,
+            name="Printer Ink",
+            price=200.0,
+            total_amount=200.0,
+            category=self.expense_category,
+            date=timezone.now(),
+        )
+
+    def test_invited_user_switches_and_sees_all_org_data_with_no_portfolio_word(self):
+        import json
+
+        # Add member to shared org as EDITOR
+        OrganizationMember.objects.create(
+            organization=self.org,
+            user=self.member,
+            role="EDITOR",
+        )
+
+        # Member logs in
+        self.client.force_authenticate(user=self.member)
+
+        # 1. Switch to Shared Org
+        switch_res = self.client.post("/api/account/switch/", {"organization_id": self.org.id}, format="json")
+        self.assertEqual(switch_res.status_code, status.HTTP_200_OK)
+        self.member.refresh_from_db()
+        self.assertEqual(self.member.active_organization, self.org)
+
+        # Check payload does not contain "portfolio"
+        switch_json = json.dumps(switch_res.data, default=str)
+        self.assertNotIn("portfolio", switch_json.lower())
+
+        # 2. Check my-organizations
+        my_orgs_res = self.client.get("/api/account/my-organizations/")
+        self.assertEqual(my_orgs_res.status_code, status.HTTP_200_OK)
+        org_items = my_orgs_res.data if isinstance(my_orgs_res.data, list) else my_orgs_res.data.get("results", [])
+        shared_org_item = next((o for o in org_items if o["id"] == self.org.id), None)
+        self.assertIsNotNone(shared_org_item)
+        self.assertTrue(shared_org_item["is_active"])
+        self.assertNotIn("portfolio", json.dumps(my_orgs_res.data, default=str).lower())
+
+        # 3. Check Clients API
+        clients_res = self.client.get("/api/sales/clients/")
+        self.assertEqual(clients_res.status_code, status.HTTP_200_OK)
+        client_names = [c["client_name"] for c in (clients_res.data if isinstance(clients_res.data, list) else clients_res.data.get("results", []))]
+        self.assertIn("Client Alpha", client_names)
+        self.assertNotIn("portfolio", json.dumps(clients_res.data, default=str).lower())
+
+        # 4. Check Products API
+        products_res = self.client.get("/api/sales/products/")
+        self.assertEqual(products_res.status_code, status.HTTP_200_OK)
+        product_names = [p["name"] for p in (products_res.data if isinstance(products_res.data, list) else products_res.data.get("results", []))]
+        self.assertIn("Product Beta", product_names)
+        self.assertNotIn("portfolio", json.dumps(products_res.data, default=str).lower())
+
+        # 5. Check Invoices API
+        invoices_res = self.client.get("/api/sales/invoice/")
+        self.assertEqual(invoices_res.status_code, status.HTTP_200_OK)
+        if isinstance(invoices_res.data, list):
+            invoice_items = invoices_res.data
+        elif "data" in invoices_res.data:
+            invoice_items = invoices_res.data["data"]
+        else:
+            invoice_items = invoices_res.data.get("results", [])
+        self.assertTrue(len(invoice_items) >= 1)
+        self.assertEqual(invoice_items[0]["id"], self.shared_invoice.id)
+        self.assertNotIn("portfolio", json.dumps(invoices_res.data, default=str).lower())
+
+        # 6. Check Sales Count API
+        sales_count_res = self.client.get("/api/sales/counts/")
+        self.assertEqual(sales_count_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(isinstance(sales_count_res.data, list))
+        self.assertTrue(any(row.get("sales") == 1500.0 and row.get("expenses") == 200.0 for row in sales_count_res.data))
+        self.assertNotIn("portfolio", json.dumps(sales_count_res.data, default=str).lower())
+
+        # 7. Check Expenses API
+        expense_res = self.client.get("/api/expense/expense/")
+        self.assertEqual(expense_res.status_code, status.HTTP_200_OK)
+        expense_items = expense_res.data if isinstance(expense_res.data, list) else expense_res.data.get("results", [])
+        self.assertTrue(len(expense_items) >= 1)
+        self.assertEqual(expense_items[0]["name"], "Printer Ink")
+        self.assertNotIn("portfolio", json.dumps(expense_res.data, default=str).lower())
+
+

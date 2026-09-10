@@ -43,7 +43,10 @@ class ProductView(APIView):
     def get(self, request, pk=None):
         active_org = get_active_organization(request.user, request=request)
         if pk is None:
-            products = Product.objects.filter(user=request.user, organization=active_org)
+            if active_org:
+                products = Product.objects.filter(organization=active_org)
+            else:
+                products = Product.objects.filter(user=request.user)
             serializer = ProductSerialier(products, many=True)
             return Response(
                 serializer.data,
@@ -51,7 +54,10 @@ class ProductView(APIView):
             )
         else:
             try:
-                product = Product.objects.get(user=request.user, id=pk, organization=active_org)
+                if active_org:
+                    product = Product.objects.get(id=pk, organization=active_org)
+                else:
+                    product = Product.objects.get(user=request.user, id=pk)
                 serializer = ProductSerialier(product)
                 return Response(
                     serializer.data,
@@ -112,7 +118,10 @@ class ProductView(APIView):
 
         try:
             active_org = get_active_organization(request.user, request=request)
-            product = Product.objects.get(id=pk, user=request.user, organization=active_org)
+            if active_org:
+                product = Product.objects.get(id=pk, organization=active_org)
+            else:
+                product = Product.objects.get(id=pk, user=request.user)
         except Product.DoesNotExist:
             return Response({"error": "Product not found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -148,7 +157,10 @@ class ProductView(APIView):
 
         try:
             active_org = get_active_organization(request.user, request=request)
-            product = Product.objects.get(id=pk, user=request.user, organization=active_org)
+            if active_org:
+                product = Product.objects.get(id=pk, organization=active_org)
+            else:
+                product = Product.objects.get(id=pk, user=request.user)
             product.delete()
             return Response({"message": "Product deleted successfully"}, status=status.HTTP_200_OK)
         except Product.DoesNotExist:
@@ -165,7 +177,10 @@ class PurchaseView(APIView):
     def get(self, request, pk=None):
         active_org = get_active_organization(request.user, request=request)
         if pk is None:
-            queryset = PurchaseOrder.objects.filter(user=request.user, organization=active_org)
+            if active_org:
+                queryset = PurchaseOrder.objects.filter(organization=active_org)
+            else:
+                queryset = PurchaseOrder.objects.filter(user=request.user)
             from_date_str = request.query_params.get("from_date")
             to_date_str = request.query_params.get("to_date")
             
@@ -192,7 +207,10 @@ class PurchaseView(APIView):
             )
         else:
             try:
-                purchase = PurchaseOrder.objects.get(user=request.user, id=pk, organization=active_org)
+                if active_org:
+                    purchase = PurchaseOrder.objects.get(id=pk, organization=active_org)
+                else:
+                    purchase = PurchaseOrder.objects.get(user=request.user, id=pk)
                 serializer = PurchaseOrderForPOResponseSerializer(purchase)
                 return Response(
                     serializer.data,
@@ -210,14 +228,16 @@ class PurchaseView(APIView):
     def post(self, request, format=None):
         active_org = get_active_organization(request.user, request=request)
         po_num = request.data.get("purchase_order_number")
-        if po_num and PurchaseOrder.objects.filter(
-            purchase_order_number=int(po_num),
-            user=request.user,
-            organization=active_org,
-        ).exists():
-            raise ValidationError(
-                f"PO {po_num} already exists"
-            )
+        if po_num:
+            po_filter = {"purchase_order_number": int(po_num)}
+            if active_org:
+                po_filter["organization"] = active_org
+            else:
+                po_filter["user"] = request.user
+            if PurchaseOrder.objects.filter(**po_filter).exists():
+                raise ValidationError(
+                    f"PO {po_num} already exists"
+                )
 
         if "products" not in request.data or not isinstance(
             request.data["products"], list
@@ -338,7 +358,10 @@ class PurchaseView(APIView):
 
         active_org = get_active_organization(request.user, request=request)
         try:
-            purchase = PurchaseOrder.objects.get(id=pk, user=request.user, organization=active_org)
+            if active_org:
+                purchase = PurchaseOrder.objects.get(id=pk, organization=active_org)
+            else:
+                purchase = PurchaseOrder.objects.get(id=pk, user=request.user)
         except PurchaseOrder.DoesNotExist:
             return Response({"error": "Purchase Not Found"}, status=status.HTTP_404_NOT_FOUND)
 
@@ -441,7 +464,10 @@ class PurchaseView(APIView):
 
         active_org = get_active_organization(request.user, request=request)
         try:
-            purchase = PurchaseOrder.objects.get(id=pk, user=request.user, organization=active_org)
+            if active_org:
+                purchase = PurchaseOrder.objects.get(id=pk, organization=active_org)
+            else:
+                purchase = PurchaseOrder.objects.get(id=pk, user=request.user)
             purchase.delete()
             return Response({"message": "Purchase deleted successfully"}, status=status.HTTP_200_OK)
         except PurchaseOrder.DoesNotExist:
@@ -453,13 +479,19 @@ class SupplierView(APIView):
         active_org = get_active_organization(request.user, request=request)
         if pk:
             try:
-                supplier = Supplier.objects.get(pk=pk, user=request.user, organization=active_org)
+                if active_org:
+                    supplier = Supplier.objects.get(pk=pk, organization=active_org)
+                else:
+                    supplier = Supplier.objects.get(pk=pk, user=request.user)
                 serializer = SupplierSerializer(supplier)
                 return Response(serializer.data)
             except Supplier.DoesNotExist:
                 return Response({"error": "Supplier not found"}, status=status.HTTP_404_NOT_FOUND)
                 
-        queryset = Supplier.objects.filter(user=request.user, organization=active_org)
+        if active_org:
+            queryset = Supplier.objects.filter(organization=active_org)
+        else:
+            queryset = Supplier.objects.filter(user=request.user)
         serializer = SupplierSerializer(queryset, many=True)
         return Response(serializer.data)
 
@@ -489,7 +521,10 @@ class SupplierView(APIView):
 
         try:
             active_org = get_active_organization(request.user, request=request)
-            supplier = Supplier.objects.get(id=pk, user=request.user, organization=active_org)
+            if active_org:
+                supplier = Supplier.objects.get(id=pk, organization=active_org)
+            else:
+                supplier = Supplier.objects.get(id=pk, user=request.user)
             serializer = SupplierSerializer(supplier, data=request.data, partial=True)
             serializer.is_valid(raise_exception=True)
             serializer.save()
@@ -505,7 +540,10 @@ class SupplierView(APIView):
 
         try:
             active_org = get_active_organization(request.user, request=request)
-            supplier = Supplier.objects.get(id=pk, user=request.user, organization=active_org)
+            if active_org:
+                supplier = Supplier.objects.get(id=pk, organization=active_org)
+            else:
+                supplier = Supplier.objects.get(id=pk, user=request.user)
             supplier.delete()
             return Response({"message": "Deleted successfully"}, status=status.HTTP_200_OK)
         except Supplier.DoesNotExist:
@@ -524,6 +562,9 @@ class CategoryView(APIView):
 class PurchaseOrderProductView(APIView):
     def get(self, request):
         active_org = get_active_organization(request.user, request=request)
-        queryset = PurchaseOrderProduct.objects.filter(user=request.user, organization=active_org)
+        if active_org:
+            queryset = PurchaseOrderProduct.objects.filter(organization=active_org)
+        else:
+            queryset = PurchaseOrderProduct.objects.filter(user=request.user)
         serailizer = PurchaseOrderProductSerializer(queryset, many=True)
         return Response(serailizer.data, status=status.HTTP_200_OK)
