@@ -312,6 +312,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     organization_email = serializers.SerializerMethodField()
     organization_email_verified = serializers.SerializerMethodField()
     user_email_verified = serializers.SerializerMethodField()
+    email_verified = serializers.SerializerMethodField()
     prompt_pin_creation = serializers.SerializerMethodField()
     organization_set = serializers.SerializerMethodField()
     active_organization_role = serializers.SerializerMethodField()
@@ -330,7 +331,6 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "business_category",
             "address",
             "organization_id",
-            "organization_name",
             "organization_email",
             "organization_email_verified",
             "user_email_verified",
