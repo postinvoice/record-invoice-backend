@@ -323,6 +323,8 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "id",
             "username",
             "name",
+            "first_name",
+            "last_name",
             "email",
             "organization_name",
             "business_category",

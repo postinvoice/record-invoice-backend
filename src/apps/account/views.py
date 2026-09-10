@@ -229,6 +229,8 @@ class UserLoginView(APIView):
                         "username": user.username,
                         "email": user.email,
                         "name": user.name or user.username,
+                        "first_name": user.first_name,
+                        "last_name": user.last_name,
                         "is_varified": user.is_varified,
                     },
                     "organization": {
@@ -2028,6 +2030,8 @@ class GoogleCallbackView(APIView):
         id_token = request.data.get("id_token")
         email = request.data.get("email")
         name = request.data.get("name")
+        first_name = request.data.get("first_name") or request.data.get("given_name")
+        last_name = request.data.get("last_name") or request.data.get("family_name")
 
         if not email and not code and not id_token:
             return Response(
@@ -2074,7 +2078,11 @@ class GoogleCallbackView(APIView):
                 with urllib.request.urlopen(info_url) as resp:
                     user_info = json.loads(resp.read().decode("utf-8"))
                     email = user_info.get("email")
-                    name = user_info.get("name") or user_info.get("email", "").split("@")[0]
+                    name = user_info.get("name") or name or user_info.get("email", "").split("@")[0]
+                    if not first_name:
+                        first_name = user_info.get("given_name")
+                    if not last_name:
+                        last_name = user_info.get("family_name")
             except Exception as e:
                 pass
 
@@ -2083,6 +2091,19 @@ class GoogleCallbackView(APIView):
                 {"error": "Unable to verify email from Google authentication"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        # Derive first_name and last_name from name if not provided separately
+        if not first_name and name:
+            name_parts = name.strip().split(None, 1)
+            first_name = name_parts[0]
+            if not last_name and len(name_parts) > 1:
+                last_name = name_parts[1]
+
+        if not name:
+            if first_name or last_name:
+                name = f"{first_name or ''} {last_name or ''}".strip()
+            else:
+                name = email.split("@")[0]
 
         # Check if user already exists by registered email or username
         user = User.objects.filter(email__iexact=email).first()
@@ -2094,12 +2115,13 @@ class GoogleCallbackView(APIView):
 
         if not user:
             username = email
-            name = name or email.split("@")[0]
             # Google OAuth registration automatically verifies email in users table
             user = User.objects.create_user(
                 username=username,
                 email=email,
                 name=name,
+                first_name=first_name,
+                last_name=last_name,
                 is_varified=True,
             )
             if not user.is_varified:
@@ -2121,13 +2143,22 @@ class GoogleCallbackView(APIView):
             user.active_organization = org
             user.save(update_fields=["active_organization"])
         else:
-            # Google OAuth login automatically verifies existing account email in users table
+            # Google OAuth login automatically verifies existing account email and updates profile
             user_updated = False
             if not user.is_varified:
                 user.is_varified = True
                 user_updated = True
             if (not user.email or user.email != email) and email:
                 user.email = email
+                user_updated = True
+            if first_name and user.first_name != first_name:
+                user.first_name = first_name
+                user_updated = True
+            if last_name and user.last_name != last_name:
+                user.last_name = last_name
+                user_updated = True
+            if name and (not user.name or user.name != name):
+                user.name = name
                 user_updated = True
             if user_updated:
                 user.save()
@@ -2177,6 +2208,8 @@ class GoogleCallbackView(APIView):
                 "username": user.username,
                 "email": user.email,
                 "name": user.name or user.username,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
                 "is_varified": True,
                 "is_verified": True,
             },

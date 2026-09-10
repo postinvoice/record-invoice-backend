@@ -27,15 +27,30 @@ from rest_framework import serializers
 
 
 class UserManager(BaseUserManager):
-    def create_user(self, username, password=None, email=None, name=None, **kwargs):
+    def create_user(
+        self,
+        username,
+        password=None,
+        email=None,
+        name=None,
+        first_name=None,
+        last_name=None,
+        **kwargs,
+    ):
         """Creates and saves the NORMAL user with the given email, name and password"""
-        # user = self.model(
-        #     username=self.normalize_email(email),
-        #     name=name,
-        # )
-        # user = User(username=username)
+        if not name:
+            if first_name or last_name:
+                name = f"{first_name or ''} {last_name or ''}".strip()
+            elif username:
+                name = username
         user = self.model(
-            username=username, password=password, email=email, name=name or username, **kwargs
+            username=username,
+            password=password,
+            email=email,
+            name=name or username,
+            first_name=first_name,
+            last_name=last_name,
+            **kwargs,
         )
 
         # Best Practice
@@ -81,6 +96,8 @@ class User(AbstractBaseUser):
     username = models.TextField(unique=True)
     email = models.EmailField(null=True, blank=True)
     name = models.TextField()
+    first_name = models.TextField(null=True, blank=True)
+    last_name = models.TextField(null=True, blank=True)
     address = models.TextField(null=True, blank=True)
     active_organization = models.ForeignKey(
         "Organization",

@@ -438,5 +438,30 @@ class UserRegistrationAndAuthTests(TestCase):
         self.assertEqual(user.username, "custom_chosen_username")
         self.assertTrue(user.check_password("NewStrongPassword123"))
 
+    def test_google_login_updates_first_and_last_name(self):
+        # 1. New Google user registration with first and last name
+        res = self.client.post("/api/account/google/callback/", {
+            "email": "googleuser@gmail.com",
+            "name": "Bipin Gaire",
+            "given_name": "Bipin",
+            "family_name": "Gaire",
+        }, format="json")
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["user"]["first_name"], "Bipin")
+        self.assertEqual(res.data["user"]["last_name"], "Gaire")
 
+        user = User.objects.get(email="googleuser@gmail.com")
+        self.assertEqual(user.first_name, "Bipin")
+        self.assertEqual(user.last_name, "Gaire")
 
+        # 2. Existing user login updating first and last name
+        res2 = self.client.post("/api/account/google/callback/", {
+            "email": "googleuser@gmail.com",
+            "name": "Bipin Sharma",
+            "given_name": "Bipin",
+            "family_name": "Sharma",
+        }, format="json")
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        user.refresh_from_db()
+        self.assertEqual(user.last_name, "Sharma")
+        self.assertEqual(user.name, "Bipin Sharma")
