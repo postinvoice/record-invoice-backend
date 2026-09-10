@@ -82,13 +82,6 @@ class User(AbstractBaseUser):
     email = models.EmailField(null=True, blank=True)
     name = models.TextField()
     address = models.TextField(null=True, blank=True)
-    organization_name = models.TextField(null=True, blank=True)
-    business_category = models.CharField(
-        max_length=50,
-        choices=BUSINESS_CATEGORY_CHOICES,
-        null=True,
-        blank=True,
-    )
     active_organization = models.ForeignKey(
         "Organization",
         on_delete=models.SET_NULL,
@@ -171,7 +164,7 @@ class UserToken(models.Model):
     access_token = models.CharField(max_length=255, null=True, blank=True)
     refresh_token = models.CharField(max_length=255, null=True, blank=True)
     device_info = models.CharField(max_length=255, blank=True, null=True)
-    expiry_time = models.DateTimeField(null=True, blank=True, unique=True)
+    expiry_time = models.DateTimeField(null=True, blank=True)
     is_valid = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

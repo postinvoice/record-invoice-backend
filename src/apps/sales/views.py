@@ -915,9 +915,10 @@ class InvoiceAPIView(APIView):
                     product = Product.objects.get(id=item["product"])
                     items.append({**item, "product_name": product.name})
 
+                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
                 context = {
                     "items": items,
-                    "sender_org": request.user.organization_name,
+                    "sender_org": sender_org_name,
                     "receiver_org_email": receiver_email,
                     "receiver_address": receiver_address,
                     "receiver_name": receiver_name,
@@ -1393,9 +1394,10 @@ class InvoiceAPIView(APIView):
                     product = Product.objects.get(id=item["product"])
                     items.append({**item, "product_name": product.name})
 
+                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
                 context = {
                     "items": items,
-                    "sender_org": request.user.organization_name,
+                    "sender_org": sender_org_name,
                     "receiver_org_email": receiver_email,
                     "receiver_address": receiver_address,
                     "receiver_name": receiver_name,
@@ -1540,9 +1542,10 @@ class QuotationApiView(APIView):
                     product = Product.objects.get(id=item["product"])
                     items.append({**item, "product_name": product.name})
 
+                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
                 context = {
                     "items": items,
-                    "sender_org": request.user.organization_name,
+                    "sender_org": sender_org_name,
                     "receiver_org_email": receiver_email,
                     "receiver_address": receiver_address,
                     "receiver_name": receiver_name,
@@ -2699,17 +2702,6 @@ class OrganizationListCreateView(APIView):
             if not getattr(request.user, "active_organization", None) or is_first:
                 request.user.active_organization = org
                 request.user.save(update_fields=["active_organization"])
-
-            # Also update user profile organization_name/business_category if not set
-            user_update_fields = []
-            if organization_name and not request.user.organization_name:
-                request.user.organization_name = organization_name
-                user_update_fields.append("organization_name")
-            if business_category and not request.user.business_category:
-                request.user.business_category = business_category
-                user_update_fields.append("business_category")
-            if user_update_fields:
-                request.user.save(update_fields=user_update_fields)
 
             # Account app models
             from apps.account.models import Draft

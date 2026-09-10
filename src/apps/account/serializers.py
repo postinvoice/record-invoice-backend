@@ -25,8 +25,30 @@ from rest_framework import serializers
 from .models import User, Draft, Feedback
 
 
+import re
+import random
+import string
+
+
+def generate_unique_username(email):
+    base = ""
+    if email and "@" in email:
+        base = email.split("@")[0].lower()
+    base = re.sub(r"[^a-zA-Z0-9_]", "", base)
+    if not base:
+        base = "user"
+
+    candidate = base
+    while User.objects.filter(username__iexact=candidate).exists():
+        suffix = "".join(random.choices(string.digits, k=4))
+        candidate = f"{base}_{suffix}"
+    return candidate
+
+
 class UserRegistationSerializer(serializers.ModelSerializer):
-    password2 = serializers.CharField(style={"input_type": "password"}, write_only=True)
+    username = serializers.CharField(required=False, allow_blank=True)
+    name = serializers.CharField(required=False, allow_blank=True)
+    password2 = serializers.CharField(style={"input_type": "password"}, write_only=True, required=False, allow_blank=True)
 
     class Meta:
         model = User
@@ -36,60 +58,64 @@ class UserRegistationSerializer(serializers.ModelSerializer):
             "email",
             "name",
             "password2",
-            "organization_name",
-            "business_category",
         ]
         extra_kwargs = {"password": {"write_only": True}}
+
     def validate(self, attrs):
         password = attrs.get("password")
         password2 = attrs.get("password2")
         email = attrs.get("email")
         username = attrs.get("username")
 
-        if password != password2:
-            raise serializers.ValidationError(
-                {"password": "Password and Confirm password do not match."}
-            )
+        if not email:
+            raise serializers.ValidationError({"email": "Email address is required."})
 
-        if username:
-            username = username.strip()
+        email = email.strip()
+        attrs["email"] = email
+        if User.objects.filter(email__iexact=email).exists():
+            raise serializers.ValidationError({"email": "A user with this email already exists."})
+
+        if password2 and password != password2:
+            raise serializers.ValidationError({"password": "Password and Confirm password do not match."})
+
+        if username and str(username).strip():
+            username = str(username).strip()
             if User.objects.filter(username__iexact=username).exists():
-                raise serializers.ValidationError(
-                    {"username": "A user with this username already exists."}
-                )
+                raise serializers.ValidationError({"username": "A user with this username already exists."})
+            attrs["username"] = username
+        else:
+            attrs["username"] = generate_unique_username(email)
 
-        if email:
-            email = email.strip()
-            attrs["email"] = email
-            if User.objects.filter(email__iexact=email).exists():
-                raise serializers.ValidationError(
-                    {"email": "A user with this email already exists."}
-                )
+        if not attrs.get("name") or not str(attrs.get("name")).strip():
+            attrs["name"] = attrs.get("username") or email.split("@")[0]
 
         return attrs
 
     def create(self, validated_data):
         validated_data.pop("password2", None)
-        org_name = validated_data.pop("organization_name", None)
+        username = validated_data.get("username") or generate_unique_username(validated_data.get("email"))
+        name = validated_data.get("name") or username
 
         # Create user with is_varified=False (email verification required for manual registration)
         user = User.objects.create_user(
-            username=validated_data.get("username"),
+            username=username,
             password=validated_data.get("password"),
             email=validated_data.get("email"),
-            name=validated_data.get("name"),
-            business_category=validated_data.get("business_category"),
+            name=name,
             is_varified=False,
         )
 
         from apps.account.models import Organization, OrganizationMember
-        org_name = org_name or f"{user.username}'s Organization"
+        org_name = f"{user.name or user.username}'s Organization"
         org = Organization.objects.create(
             user=user,
             created_by=user,
             name=org_name,
+            organization_name=org_name,
+            email=user.email,
             is_initial_default=True,
             is_default=True,
+            is_varified=False,
         )
         OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
         user.active_organization = org
@@ -107,8 +133,6 @@ class UserProfileSerializer(serializers.ModelSerializer):
             "username",
             "email",
             "name",
-            "organization_name",
-            "business_category",
             "is_active",
             "created_at",
             "updated_at",
@@ -284,6 +308,7 @@ from django.db import transaction
 class UserProfileViewSerializer(serializers.ModelSerializer):
     organization_id = serializers.SerializerMethodField()
     organization_name = serializers.SerializerMethodField()
+    business_category = serializers.SerializerMethodField()
     organization_email = serializers.SerializerMethodField()
     organization_email_verified = serializers.SerializerMethodField()
     user_email_verified = serializers.SerializerMethodField()
@@ -335,6 +360,11 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         from apps.account.models import get_active_organization
         org = get_active_organization(obj)
         return org.name if org else None
+
+    def get_business_category(self, obj):
+        from apps.account.models import get_active_organization
+        org = get_active_organization(obj)
+        return org.business_category if org else None
 
     def get_organization_email(self, obj):
         from apps.account.models import get_active_organization

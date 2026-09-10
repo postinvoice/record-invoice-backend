@@ -65,27 +65,22 @@ def get_tokens_for_user(refresh):
 
 class UserRegistrationView(APIView):
     permission_classes = [AllowAny]
-    print("HERE I AM at registration view...........")
 
     def post(self, request, format=None):
-        print("HERE I AM at registration view...........POST")
         serializer = UserRegistationSerializer(data=request.data)
         device_info = request.META.get("HTTP_USER_AGENT", "") + str(
-            request.data.get("screen_size")
+            request.data.get("screen_size", "")
         )
-        print("HERE I AM at registration view")
         if serializer.is_valid():
             try:
                 with transaction.atomic():
-                    # password = serializer.validated_data.get("password")
-                    # username = serializer.validated_data.get("username")
-                    # email = serializer.validated_data.get("email")
-                    # name = serializer.validated_data.get("name")
-                    # name = serializer.validated_data.get("organization_name")
-                    user = serializer.save()  # This calls the create() method
+                    user = serializer.save()  # This calls create_user with is_varified=False
+
+                    # Send OTP email for verification
+                    from apps.account.email import send_otp
+                    send_otp_success, send_otp_error = send_otp(user.email, user)
 
                     refresh = RefreshToken.for_user(user)
-
                     token = get_tokens_for_user(refresh)
                     decoded_token = jwt.decode(
                         str(refresh),
@@ -99,26 +94,35 @@ class UserRegistrationView(APIView):
                         UserToken.objects.create(
                             user=user,
                             token=token["refresh"],
-                            access_token=(token["access"]),
-                            refresh_token=(refresh),
+                            access_token=token["access"],
+                            refresh_token=refresh,
                             device_info=device_info,
                             expiry_time=expiry_time,
                         )
                     except Exception as e:
-                        print("ERRR>>>>>>>>>>>>", e)
+                        print("UserToken creation warning:", e)
+
                     return Response(
                         {
                             "token": token,
-                            "message": "Registration Successful",
+                            "user": {
+                                "id": user.id,
+                                "username": user.username,
+                                "email": user.email,
+                                "name": user.name,
+                            },
+                            "message": f"Verification code sent to {user.email}",
+                            "email": user.email,
+                            "username": user.username,
+                            "otp_required": True,
+                            "otp_sent": bool(send_otp_success),
                             "status": status.HTTP_201_CREATED,
                         },
                         status=status.HTTP_201_CREATED,
                     )
 
             except Exception as e:
-                print("HERE I AM at registration error")
                 import traceback
-
                 traceback.print_exc()
                 return Response(
                     {"error": str(e)},
@@ -130,18 +134,26 @@ class UserRegistrationView(APIView):
 
 class UserLoginView(APIView):
     def post(self, request, format=None):
-        print("Request Origin:", request.headers.get("Origin"))
-        print("Request Host:", request.get_host())
-
         try:
             serializer = UserLoginSerializer(data=request.data)
             serializer.is_valid(raise_exception=True)
-            username = serializer.validated_data.get("username")
+            username_input = serializer.validated_data.get("username", "").strip()
             password = serializer.validated_data.get("password")
-            user = authenticate(username=username, password=password)
+
+            # Support sign-in using email or username
+            from django.db.models import Q
+            user_obj = User.objects.filter(
+                Q(username__iexact=username_input) | Q(email__iexact=username_input)
+            ).first()
+
+            user = None
+            if user_obj:
+                user = authenticate(username=user_obj.username, password=password)
+            if user is None:
+                user = authenticate(username=username_input, password=password)
 
             if user is None:
-                raise ValidationError("Password or Username did not match")
+                raise ValidationError("Password or Username/Email did not match")
 
             refresh = RefreshToken.for_user(user)
             access_token = str(refresh.access_token)
@@ -188,14 +200,19 @@ class UserLoginView(APIView):
                     id=user.id,
                 )
             else:
-                UserToken.objects.create(
-                    user=User.objects.get(id=user.id),
-                    token=refresh_token,
-                    access_token=access_token,
-                    refresh_token=refresh_token,
-                    device_info=device_info,
-                    expiry_time=expiry_time,
-                )
+                try:
+                    from django.db import transaction
+                    with transaction.atomic():
+                        UserToken.objects.create(
+                            user=User.objects.get(id=user.id),
+                            token=refresh_token,
+                            access_token=access_token,
+                            refresh_token=refresh_token,
+                            device_info=device_info,
+                            expiry_time=expiry_time,
+                        )
+                except Exception as e:
+                    print("UserToken creation warning:", e)
 
             from apps.account.models import get_active_organization
             active_org = get_active_organization(user)
@@ -2180,6 +2197,117 @@ class GoogleCallbackView(APIView):
 
 class GoogleLoginView(GoogleCallbackView):
     pass
+
+
+class SetCredentialsWithOtpView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        user = request.user
+        request_otp = request.data.get("request_otp")
+        otp = request.data.get("otp")
+        new_username = request.data.get("username")
+        new_password = request.data.get("password") or request.data.get("new_password")
+        confirm_password = request.data.get("confirm_password") or request.data.get("password2")
+
+        # Step 1: Request OTP send
+        if request_otp or not otp:
+            target_email = user.email
+            if not target_email or "@" not in str(target_email):
+                from apps.account.models import get_active_organization
+                active_org = get_active_organization(user, request=request)
+                if active_org and active_org.email:
+                    target_email = active_org.email
+
+            if not target_email:
+                return Response(
+                    {"error": "No verified email associated with your account to receive OTP."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            from apps.account.email import send_otp
+            success, error = send_otp(target_email, user)
+            if error:
+                return Response(
+                    {"error": f"Failed to send OTP to {target_email}: {error}"},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response(
+                {
+                    "message": f"Verification code sent to {target_email}",
+                    "email": target_email,
+                    "otp_sent": True,
+                    "otp_required": True,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        # Step 2: Verify OTP and apply credential updates
+        from apps.account.models import OTP
+        from django.utils import timezone
+        from datetime import timedelta
+
+        user_otp = OTP.objects.filter(user=user).order_by("created_at").last()
+        if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+            return Response(
+                {"error": "OTP expired. Please request a new code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if str(user_otp.otp).strip() != str(otp).strip():
+            return Response(
+                {"error": "Invalid verification code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        updated_fields = []
+        # Update username if provided
+        if new_username and str(new_username).strip():
+            clean_username = str(new_username).strip().lower()
+            if clean_username != user.username.lower():
+                if User.objects.filter(username__iexact=clean_username).exclude(id=user.id).exists():
+                    return Response(
+                        {"error": "A user with this username already exists."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                user.username = clean_username
+                updated_fields.append("username")
+
+        # Update password if provided
+        if new_password:
+            if confirm_password and new_password != confirm_password:
+                return Response(
+                    {"error": "Password and Confirm Password do not match."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if len(new_password) < 8:
+                return Response(
+                    {"error": "Password must be at least 8 characters long."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user.set_password(new_password)
+            updated_fields.append("password")
+
+        if not updated_fields:
+            return Response(
+                {"error": "Please provide a new username or password to update."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        user.save()
+
+        return Response(
+            {
+                "message": "Account credentials updated successfully.",
+                "user": {
+                    "id": user.id,
+                    "username": user.username,
+                    "name": user.name,
+                    "email": user.email,
+                },
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 
 

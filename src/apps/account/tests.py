@@ -331,3 +331,112 @@ class OrganizationSwitchDataVisibilityTests(TestCase):
         self.assertNotIn("portfolio", json.dumps(expense_res.data, default=str).lower())
 
 
+class UserRegistrationAndAuthTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+
+    @patch("apps.account.email.send_otp")
+    def test_manual_registration_with_email_and_password(self, mock_send_otp):
+        mock_send_otp.return_value = (True, None)
+
+        payload = {
+            "email": "newuser@gmail.com",
+            "password": "strongPassword123!",
+            "password2": "strongPassword123!",
+        }
+
+        response = self.client.post("/api/account/register/", payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(response.data.get("otp_required"))
+        self.assertEqual(response.data.get("email"), "newuser@gmail.com")
+
+        # Check user created
+        user = User.objects.filter(email="newuser@gmail.com").first()
+        self.assertIsNotNone(user)
+        self.assertFalse(user.is_varified)
+        self.assertTrue(user.username.startswith("newuser"))
+
+        # Check default organization created
+        self.assertIsNotNone(user.active_organization)
+
+    def test_login_with_email_and_username(self):
+        user = User.objects.create_user(
+            username="testloginuser",
+            email="testlogin@gmail.com",
+            password="mySecurePassword123",
+            name="Test Login",
+        )
+
+        # 1. Login with username
+        res1 = self.client.post("/api/account/login/", {
+            "username": "testloginuser",
+            "password": "mySecurePassword123",
+        }, format="json")
+        self.assertEqual(res1.status_code, status.HTTP_200_OK)
+        self.assertIn("token", res1.data)
+
+        # 2. Login with email
+        res2 = self.client.post("/api/account/login/", {
+            "username": "testlogin@gmail.com",
+            "password": "mySecurePassword123",
+        }, format="json")
+        self.assertEqual(res2.status_code, status.HTTP_200_OK)
+        self.assertIn("token", res2.data)
+
+    def test_verify_otp_activates_user(self):
+        from apps.account.models import OTP
+        user = User.objects.create_user(
+            username="otpuser",
+            email="otpuser@gmail.com",
+            password="mySecurePassword123",
+            name="OTP User",
+        )
+        user.is_varified = False
+        user.save()
+
+        OTP.objects.create(user=user, otp=1234)
+
+        res = self.client.post("/api/account/verify-otp/", {
+            "email": "otpuser@gmail.com",
+            "otp": "1234",
+        }, format="json")
+
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        user.refresh_from_db()
+        self.assertTrue(user.is_varified)
+
+    @patch("apps.account.email.send_otp")
+    def test_set_credentials_with_otp(self, mock_send_otp):
+        mock_send_otp.return_value = (True, None)
+        from apps.account.models import OTP
+
+        user = User.objects.create_user(
+            username="oauth_user_123",
+            email="oauthuser@gmail.com",
+            name="OAuth User",
+        )
+        self.client.force_authenticate(user=user)
+
+        # Step 1: Request OTP
+        req_otp_res = self.client.post("/api/account/set-credentials/", {"request_otp": True}, format="json")
+        self.assertEqual(req_otp_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(req_otp_res.data.get("otp_sent"))
+
+        # Create OTP in DB
+        OTP.objects.create(user=user, otp=5678)
+
+        # Step 2: Set new username and password
+        set_res = self.client.post("/api/account/set-credentials/", {
+            "otp": "5678",
+            "username": "custom_chosen_username",
+            "password": "NewStrongPassword123",
+            "confirm_password": "NewStrongPassword123",
+        }, format="json")
+
+        self.assertEqual(set_res.status_code, status.HTTP_200_OK)
+        user.refresh_from_db()
+        self.assertEqual(user.username, "custom_chosen_username")
+        self.assertTrue(user.check_password("NewStrongPassword123"))
+
+
+

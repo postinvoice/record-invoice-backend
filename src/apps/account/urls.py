@@ -35,6 +35,7 @@ from apps.account.views import (
     GoogleAuthUrlView,
     GoogleCallbackView,
     GoogleLoginView,
+    SetCredentialsWithOtpView,
 )
 # from .views import UserProfileView
 
@@ -53,6 +54,7 @@ urlpatterns = [
     path("verify-otp/", VerifyOtpView.as_view(), name="verify-otp"),
     path("whoami/", UserProfileView.as_view()),
     path("profile/", UserProfileView.as_view(), name="user-profile"),
+    path("set-credentials/", SetCredentialsWithOtpView.as_view(), name="set-credentials"),
     path("change-password/", UserChangePasswordView.as_view()),
     path("sendresetpasswordemail/", SendResetPasswordEmailView.as_view()),
     path("resetpassword/<uid>/<token>/", UserPasswordResetView.as_view()),
