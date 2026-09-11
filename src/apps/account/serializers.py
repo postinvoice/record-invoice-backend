@@ -569,3 +569,29 @@ class ForgotUsernameSerializer(serializers.Serializer):
     class Meta:
         fields = ["email"]
 
+
+class SendOtpSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=255)
+
+    def validate_email(self, value):
+        from apps.account.models import User
+        if User.objects.filter(email__iexact=value).exists():
+            raise serializers.ValidationError("A user with this email already exists.")
+        return value
+
+class EmailValidationSerializer(serializers.Serializer):
+    email = serializers.EmailField(max_length=255)
+
+    def validate_email(self, value):
+        from apps.account.models import User
+        # Exclude the current user? 
+        # Wait, the serializer will be used in SendOtpView which is an APIView, so we can pass context={'user': request.user}
+        user = self.context.get("user")
+        
+        qs = User.objects.filter(email__iexact=value)
+        if user and user.is_authenticated:
+            qs = qs.exclude(id=user.id)
+            
+        if qs.exists():
+            raise serializers.ValidationError("A user with this email already exists.")
+        return value

@@ -2932,6 +2932,12 @@ class OrganizationEmailUpdateView(APIView):
         # OTP is always required for updating organization email
         if not otp:
             target_email = new_email
+            
+            from apps.account.serializers import EmailValidationSerializer
+            serializer = EmailValidationSerializer(data={"email": target_email}, context={"user": request.user})
+            if not serializer.is_valid():
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                
             from apps.account.email import send_otp
             success, error = send_otp(target_email, request.user)
             if error:

@@ -716,6 +716,11 @@ class SendOtpView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        from apps.account.serializers import EmailValidationSerializer
+        serializer = EmailValidationSerializer(data={"email": target_email}, context={"user": request.user})
+        if not serializer.is_valid():
+            return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
         success, error = send_otp(target_email, request.user)
 
         if error:
@@ -1585,6 +1590,56 @@ class SwitchOrganizationView(APIView):
                 return Response({"error": "Not a member of this organization"}, status=status.HTTP_403_FORBIDDEN)
 
         target_org = member.organization
+
+        from apps.account.models import get_organization_associated_emails
+        target_emails = get_organization_associated_emails(target_org)
+
+        if not target_emails and request.user.email and "@" in str(request.user.email):
+            target_emails = [str(request.user.email).strip()]
+
+        if not target_emails:
+            return Response(
+                {"error": "No valid email address found for OTP verification."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        emails_str = ", ".join(target_emails)
+        otp = request.data.get("otp")
+        if not otp:
+            from apps.account.email import send_otp
+            success, error = send_otp(target_emails, request.user)
+            if error:
+                return Response(
+                    {"error": f"Failed to send verification code to {emails_str}", "detail": str(error)},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response(
+                {
+                    "message": f"Verification code sent to {emails_str}",
+                    "error": f"Verification code sent to {emails_str}",
+                    "otp_required": True,
+                    "email": emails_str,
+                    "emails": target_emails,
+                    "otp_sent": bool(success),
+                },
+                status=status.HTTP_200_OK,
+            )
+        else:
+            from apps.account.models import OTP
+            from django.utils import timezone
+            from datetime import timedelta
+            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                return Response(
+                    {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": emails_str, "emails": target_emails},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if str(user_otp.otp) != str(otp):
+                return Response(
+                    {"error": "Invalid OTP code", "otp_required": True, "email": emails_str, "emails": target_emails},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            user_otp.delete()
 
         from django.db import transaction
         with transaction.atomic():
