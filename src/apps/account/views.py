@@ -1263,6 +1263,7 @@ class NetSummaryAPIView(APIView):
         from apps.sales.models import Invoice, Payment, CreditNote
         from apps.purchase.models import PurchaseOrder
         from apps.expense.models import Expense
+        from apps.finance.models import LiabilityPayment
         import nepali_datetime
 
         from_date_str = request.query_params.get("from_date")
@@ -1313,6 +1314,7 @@ class NetSummaryAPIView(APIView):
         if client_id:
             purchase_total = 0.0
             expense_total = 0.0
+            liability_payments_total = 0.0
         else:
             if active_org:
                 purchase_total = float(
@@ -1325,6 +1327,13 @@ class NetSummaryAPIView(APIView):
                         organization=active_org, date__gte=start_datetime, date__lte=end_datetime
                     ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
                 )
+                liability_payments_total = float(
+                    LiabilityPayment.objects.filter(
+                        liability__organization=active_org,
+                        payment_date__gte=start_date,
+                        payment_date__lte=end_date,
+                    ).aggregate(Sum("amount"))["amount__sum"] or 0
+                )
             else:
                 purchase_total = float(
                     PurchaseOrder.objects.filter(
@@ -1335,6 +1344,13 @@ class NetSummaryAPIView(APIView):
                     Expense.objects.filter(
                         user=request.user, date__gte=start_datetime, date__lte=end_datetime
                     ).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
+                )
+                liability_payments_total = float(
+                    LiabilityPayment.objects.filter(
+                        liability__user=request.user,
+                        payment_date__gte=start_date,
+                        payment_date__lte=end_date,
+                    ).aggregate(Sum("amount"))["amount__sum"] or 0
                 )
 
         if active_org:
@@ -1385,10 +1401,13 @@ class NetSummaryAPIView(APIView):
             sales_percentage = 0.0
 
         net_earnings = receipts_total - purchase_total - expense_total - credit_notes_total
+        net_cashflow = receipts_total - purchase_total - expense_total - credit_notes_total - liability_payments_total
         net_percentage = round((net_earnings / sales_total * 100), 1) if sales_total > 0 else 0.0
+        net_cashflow_percentage = round((net_cashflow / sales_total * 100), 1) if sales_total > 0 else 0.0
         purchase_percentage = round((purchase_total / sales_total * 100), 1) if sales_total > 0 else 0.0
         expense_percentage = round((expense_total / sales_total * 100), 1) if sales_total > 0 else 0.0
         credit_note_percentage = round((credit_notes_total / sales_total * 100), 1) if sales_total > 0 else 0.0
+        liability_percentage = round((liability_payments_total / sales_total * 100), 1) if sales_total > 0 else 0.0
 
         return Response(
             {
@@ -1400,14 +1419,17 @@ class NetSummaryAPIView(APIView):
                 "overdues_total": round(overdues_total, 2),
                 "purchase_total": round(purchase_total, 2),
                 "expense_total": round(expense_total, 2),
+                "liability_payments_total": round(liability_payments_total, 2),
                 "net_earnings": round(net_earnings, 2),
-                "net_cashflow": round(net_earnings, 2),
+                "net_cashflow": round(net_cashflow, 2),
                 "sales_percentage": sales_percentage,
                 "net_percentage": net_percentage,
+                "net_cashflow_percentage": net_cashflow_percentage,
                 "purchase_percentage": purchase_percentage,
                 "expense_percentage": expense_percentage,
                 "credit_notes_total": round(credit_notes_total, 2),
                 "credit_note_percentage": credit_note_percentage,
+                "liability_percentage": liability_percentage,
             },
             status=status.HTTP_200_OK,
         )
