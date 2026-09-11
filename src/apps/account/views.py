@@ -2041,6 +2041,7 @@ class GoogleCallbackView(APIView):
         name = request.data.get("name")
         first_name = request.data.get("first_name") or request.data.get("given_name")
         last_name = request.data.get("last_name") or request.data.get("family_name")
+        profile_picture = request.data.get("picture") or request.data.get("profile_picture")
 
         if not email and not code and not id_token:
             return Response(
@@ -2092,6 +2093,8 @@ class GoogleCallbackView(APIView):
                         first_name = user_info.get("given_name")
                     if not last_name:
                         last_name = user_info.get("family_name")
+                    if not profile_picture:
+                        profile_picture = user_info.get("picture")
             except Exception as e:
                 pass
 
@@ -2132,6 +2135,7 @@ class GoogleCallbackView(APIView):
                 first_name=first_name,
                 last_name=last_name,
                 is_varified=True,
+                profile_picture=profile_picture or "",
             )
             if not user.is_varified:
                 user.is_varified = True
@@ -2168,6 +2172,9 @@ class GoogleCallbackView(APIView):
                 user_updated = True
             if name and (not user.name or user.name != name):
                 user.name = name
+                user_updated = True
+            if profile_picture and user.profile_picture != profile_picture:
+                user.profile_picture = profile_picture
                 user_updated = True
             if user_updated:
                 user.save()
@@ -2221,6 +2228,7 @@ class GoogleCallbackView(APIView):
                 "last_name": user.last_name,
                 "is_varified": True,
                 "is_verified": True,
+                "profile_picture": user.profile_picture or "",
             },
             "organization": {
                 "id": active_org.id if active_org else None,

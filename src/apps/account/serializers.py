@@ -327,6 +327,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "first_name",
             "last_name",
             "email",
+            "profile_picture",
             "organization_name",
             "business_category",
             "address",

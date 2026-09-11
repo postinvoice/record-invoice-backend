@@ -111,6 +111,7 @@ class User(AbstractBaseUser):
     created_at = models.DateField(auto_now_add=True)
     is_varified = models.BooleanField(default=False)
     updated_at = models.DateField(auto_now=True)
+    profile_picture = models.URLField(max_length=1024, null=True, blank=True)
 
     objects = UserManager()
 
