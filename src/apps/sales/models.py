@@ -52,7 +52,8 @@ PAYMENT_TYPE_CHOICES = [
 
 
 def get_nepal_fiscal_year_from_ad(ad_date):
-    bs_date = nepali_datetime.date.from_datetime_date(ad_date.date())
+    target_date = ad_date.date() if isinstance(ad_date, datetime.datetime) else ad_date
+    bs_date = nepali_datetime.date.from_datetime_date(target_date)
 
     year = bs_date.year
     month = bs_date.month
@@ -61,6 +62,7 @@ def get_nepal_fiscal_year_from_ad(ad_date):
         return f"{year - 1}/{str(year)[-2:]}"
     else:
         return f"{year}/{str(year + 1)[-2:]}"
+
 
 
 def get_nepal_fiscal_year():

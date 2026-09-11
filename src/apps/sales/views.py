@@ -40,7 +40,9 @@ from apps.sales.models import (
     YtoClaim,
     Support,
     get_nepal_fiscal_year,
+    get_nepal_fiscal_year_from_ad,
 )
+from apps.finance.models import Liability, LiabilityPayment
 from apps.sales.serializers import (
     SupportSerializer,
     YTOSerializer,
@@ -1809,6 +1811,25 @@ class LedgerViewSet(ReadOnlyModelViewSet):
             credit_note_qs = CreditNote.objects.filter(
                 client_id=client_id, date_issued__range=[from_date, to_date], **org_filter_inv
             )
+
+            client_obj = Client.objects.filter(id=client_id).first()
+            if client_obj:
+                org_filter_liab = {"organization": active_org} if active_org else {"user": request.user}
+                liability_qs = Liability.objects.filter(
+                    Q(party__name=client_obj.client_name) | Q(lender_name=client_obj.client_name),
+                    **org_filter_liab
+                ).filter(
+                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                )
+                pay_liab_org_filter = {"liability__organization": active_org} if active_org else {"liability__user": request.user}
+                liability_payment_qs = LiabilityPayment.objects.filter(
+                    Q(liability__party__name=client_obj.client_name) | Q(liability__lender_name=client_obj.client_name),
+                    payment_date__range=[from_date, to_date],
+                    **pay_liab_org_filter
+                )
+            else:
+                liability_qs = Liability.objects.none()
+                liability_payment_qs = LiabilityPayment.objects.none()
         else:
             if active_org:
                 invoice_qs = Invoice.objects.filter(
@@ -1821,6 +1842,15 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 credit_note_qs = CreditNote.objects.filter(
                     organization=active_org, date_issued__range=[from_date, to_date]
                 )
+                liability_qs = Liability.objects.filter(
+                    organization=active_org
+                ).filter(
+                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                )
+                liability_payment_qs = LiabilityPayment.objects.filter(
+                    liability__organization=active_org,
+                    payment_date__range=[from_date, to_date],
+                )
             else:
                 invoice_qs = Invoice.objects.filter(
                     user=request.user, date__date__range=[from_date, to_date]
@@ -1832,6 +1862,15 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 credit_note_qs = CreditNote.objects.filter(
                     user=request.user, date_issued__range=[from_date, to_date]
                 )
+                liability_qs = Liability.objects.filter(
+                    user=request.user
+                ).filter(
+                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                )
+                liability_payment_qs = LiabilityPayment.objects.filter(
+                    liability__user=request.user,
+                    payment_date__range=[from_date, to_date],
+                )
 
         # Assign ledger type
         for inv in invoice_qs:
@@ -1840,6 +1879,10 @@ class LedgerViewSet(ReadOnlyModelViewSet):
             pay.ledger_type = "credit"
         for cn in credit_note_qs:
             cn.ledger_type = "credit"
+        for liab in liability_qs:
+            liab.ledger_type = "credit"
+        for liab_pay in liability_payment_qs:
+            liab_pay.ledger_type = "debit"
 
         # Function to get naive datetime for sorting
         def get_naive_datetime(obj):
@@ -1847,6 +1890,8 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 getattr(obj, "date", None)
                 or getattr(obj, "payment_date", None)
                 or getattr(obj, "date_issued", None)
+                or getattr(obj, "start_date", None)
+                or getattr(obj, "created_at", None)
             )
             if dt is None:
                 return datetime.min
@@ -1856,7 +1901,8 @@ class LedgerViewSet(ReadOnlyModelViewSet):
             return datetime(dt.year, dt.month, dt.day)
 
         combined_qs = sorted(
-            chain(invoice_qs, payment_qs, credit_note_qs), key=get_naive_datetime
+            chain(invoice_qs, payment_qs, credit_note_qs, liability_qs, liability_payment_qs),
+            key=get_naive_datetime,
         )
 
         if not combined_qs:
@@ -1869,22 +1915,16 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 data = serializer.data
                 data["transaction_type"] = "debit"
                 data["transaction_date"] = obj.date
-                # Handle client name encryption
-                if hasattr(obj, "client_type") and settings.ENABLE_ENCRYPTION:
-                    pass
-                    # actual_key = get_session_encryption_key(request)
-                    # client_name = decrypt_text(obj.client.client_name, actual_key)
-                else:
-                    client_name = (
-                        obj.retailer_name
-                        if obj.client_type == "retailer"
-                        else obj.client.client_name
-                    )
+                client_name = (
+                    obj.retailer_name
+                    if obj.client_type == "retailer"
+                    else (obj.client.client_name if obj.client else "UNKNOWN")
+                )
                 data["client_name"] = client_name
                 data["payment_status"] = "-"
                 if obj.total_amount == obj.total_paid_amount:
                     data["description"] = "This Invoice is fully paid"
-                if obj.total_amount != obj.total_paid_amount:
+                else:
                     data["description"] = "This Invoice has due"
                 ledger.append(data)
 
@@ -1899,29 +1939,18 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 data["fiscal_year"] = (
                     obj.invoice.fiscal_year if obj.invoice else "UNKNOWN"
                 )
-                if settings.ENABLE_ENCRYPTION:
-                    pass
-                    # actual_key = get_session_encryption_key(request)
-                    # data["client_name"] = (
-                    #     obj.invoice.retailer_name
-                    #     if obj.invoice.client_type == "retailer"
-                    #     else decrypt_text(obj.invoice.client.client_name, actual_key)
-                    # )
-                else:
-                    data["client_name"] = (
-                        obj.invoice.retailer_name
-                        if obj.invoice.client_type == "retailer"
-                        else obj.invoice.client.client_name
-                    )
+                data["client_name"] = (
+                    obj.invoice.retailer_name
+                    if obj.invoice and obj.invoice.client_type == "retailer"
+                    else (obj.invoice.client.client_name if obj.invoice and obj.invoice.client else "UNKNOWN")
+                )
                 data["payment_status"] = obj.payment_status
                 if obj.payment_method == "CREDIT_NOTE":
                     data["description"] = "Credit Note"
-                if obj.payment_method == "YTO":
+                elif obj.payment_method == "YTO":
                     data["description"] = "YTO"
                 else:
-                    obj.payment_method = "Payment Made"
-
-                # data["description"] = "Initiated"
+                    data["description"] = "Payment Made"
                 ledger.append(data)
 
             elif isinstance(obj, CreditNote):
@@ -1939,11 +1968,47 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                     data["client_name"] = (
                         obj.invoice.retailer_name
                         if obj.invoice.client_type == "retailer"
-                        else obj.invoice.client.client_name
+                        else (obj.invoice.client.client_name if obj.invoice.client else "UNKNOWN")
                     )
                 else:
                     data["client_name"] = obj.client.client_name if obj.client else "UNKNOWN"
                 data["payment_status"] = "CREDIT_NOTE"
+                ledger.append(data)
+
+            elif isinstance(obj, Liability):
+                tx_date = obj.start_date or (obj.created_at.date() if obj.created_at else date.today())
+                fiscal_year = get_nepal_fiscal_year_from_ad(tx_date)
+                client_name = obj.lender_name or (obj.party.name if obj.party else "Liability")
+                data = {
+                    "id": obj.id,
+                    "bill_number": f"LIAB-{obj.id}",
+                    "total_amount": float(obj.principal_amount),
+                    "amount_paid": float(obj.principal_amount),
+                    "fiscal_year": fiscal_year,
+                    "transaction_type": "credit",
+                    "transaction_date": str(tx_date),
+                    "client_name": client_name,
+                    "payment_status": "LIABILITY",
+                    "description": f"Liability ({obj.get_liability_type_display()}): {obj.name}",
+                }
+                ledger.append(data)
+
+            elif isinstance(obj, LiabilityPayment):
+                tx_date = obj.payment_date
+                fiscal_year = get_nepal_fiscal_year_from_ad(tx_date)
+                client_name = obj.liability.lender_name or (obj.liability.party.name if obj.liability.party else "Liability")
+                data = {
+                    "id": obj.id,
+                    "bill_number": f"LPAY-{obj.id}",
+                    "total_amount": float(obj.amount),
+                    "amount_paid": float(obj.amount),
+                    "fiscal_year": fiscal_year,
+                    "transaction_type": "debit",
+                    "transaction_date": str(tx_date),
+                    "client_name": client_name,
+                    "payment_status": "LIABILITY_PAYMENT",
+                    "description": f"Liability Payment: {obj.liability.name} ({obj.get_payment_method_display()})",
+                }
                 ledger.append(data)
 
         return Response(ledger)
