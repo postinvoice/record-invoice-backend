@@ -95,3 +95,30 @@ class IsOrgAdminOrOwner(BasePermission):
         return bool(member and member.role in ["OWNER", "ADMIN"])
 
 
+class IsOrgOwner(BasePermission):
+    """
+    Allows access only to the Organization Owner (creator/OWNER role).
+    Used for destructive operations like deleting an organization.
+    """
+    message = "Only the organization owner can perform this action."
+
+    def has_permission(self, request, view):
+        if not request.user or not request.user.is_authenticated:
+            return False
+
+        active_org = get_active_organization(request.user, request, require_header=False)
+        if not active_org:
+            return False
+
+        member = OrganizationMember.objects.filter(
+            organization=active_org, user=request.user
+        ).first()
+
+        if not member and (active_org.user_id == request.user.id or active_org.created_by_id == request.user.id):
+            member, _ = OrganizationMember.objects.get_or_create(
+                organization=active_org, user=request.user, defaults={"role": "OWNER"}
+            )
+
+        return bool(member and member.role == "OWNER")
+
+

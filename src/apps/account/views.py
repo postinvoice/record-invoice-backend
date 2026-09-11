@@ -512,6 +512,15 @@ class DeleteOrganizationView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        # 2. Enforce owner-only deletion
+        member = OrganizationMember.objects.filter(organization=target_org, user=user).first()
+        is_creator = (target_org.user_id == user.id or target_org.created_by_id == user.id)
+        if not is_creator and (not member or member.role != "OWNER"):
+            return Response(
+                {"error": "Only the organization owner can delete the organization."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         def _perform_archive():
             with transaction.atomic():
                 target_org.archive = True
