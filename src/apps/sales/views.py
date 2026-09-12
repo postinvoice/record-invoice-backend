@@ -2500,57 +2500,58 @@ class OrganizationSwitchView(APIView):
                 status=status.HTTP_200_OK,
             )
 
-        # OTP is required for switching organizations
-        from apps.account.models import get_organization_associated_emails
-        target_emails = get_organization_associated_emails(organization)
-
-        # Fallback to current user's email if no other associated emails found
-        if not target_emails and request.user.email and "@" in str(request.user.email):
-            target_emails = [str(request.user.email).strip()]
-
-        if not target_emails:
-            return Response(
-                {"error": "No valid email address found for OTP verification."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        emails_str = ", ".join(target_emails)
-        otp = request.data.get("otp")
-        if not otp:
-            # Trigger OTP send to all associated emails automatically
-            from apps.account.email import send_otp
-            success, error = send_otp(target_emails, request.user)
-            if error:
+        if getattr(organization, 'require_otp_for_switch', False):
+            # OTP is required for switching organizations
+            from apps.account.models import get_organization_associated_emails
+            target_emails = get_organization_associated_emails(organization)
+    
+            # Fallback to current user's email if no other associated emails found
+            if not target_emails and request.user.email and "@" in str(request.user.email):
+                target_emails = [str(request.user.email).strip()]
+    
+            if not target_emails:
                 return Response(
-                    {"error": f"Failed to send verification code to {emails_str}", "detail": str(error)},
-                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
-                )
-            return Response(
-                {
-                    "message": f"Verification code sent to {emails_str}",
-                    "error": f"Verification code sent to {emails_str}",
-                    "otp_required": True,
-                    "email": emails_str,
-                    "emails": target_emails,
-                    "otp_sent": bool(success),
-                },
-                status=status.HTTP_200_OK,
-            )
-        else:
-            from apps.account.models import OTP
-            from django.utils import timezone
-            from datetime import timedelta
-            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
-            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
-                return Response(
-                    {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": emails_str, "emails": target_emails},
+                    {"error": "No valid email address found for OTP verification."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-            if str(user_otp.otp) != str(otp):
+    
+            emails_str = ", ".join(target_emails)
+            otp = request.data.get("otp")
+            if not otp:
+                # Trigger OTP send to all associated emails automatically
+                from apps.account.email import send_otp
+                success, error = send_otp(target_emails, request.user)
+                if error:
+                    return Response(
+                        {"error": f"Failed to send verification code to {emails_str}", "detail": str(error)},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
                 return Response(
-                    {"error": "Invalid OTP code", "otp_required": True, "email": emails_str, "emails": target_emails},
-                    status=status.HTTP_400_BAD_REQUEST,
+                    {
+                        "message": f"Verification code sent to {emails_str}",
+                        "error": f"Verification code sent to {emails_str}",
+                        "otp_required": True,
+                        "email": emails_str,
+                        "emails": target_emails,
+                        "otp_sent": bool(success),
+                    },
+                    status=status.HTTP_200_OK,
                 )
+            else:
+                from apps.account.models import OTP
+                from django.utils import timezone
+                from datetime import timedelta
+                user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+                if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                    return Response(
+                        {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": emails_str, "emails": target_emails},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if str(user_otp.otp) != str(otp):
+                    return Response(
+                        {"error": "Invalid OTP code", "otp_required": True, "email": emails_str, "emails": target_emails},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
 
         with transaction.atomic():
             if organization.user_id == request.user.id:
@@ -2718,6 +2719,7 @@ class OrganizationListCreateView(APIView):
                     "email": p.email,
                     "country": getattr(p, "country", "Nepal") or "Nepal",
                     "fiscal_year_start_month": getattr(p, "fiscal_year_start_month", 4) or 4,
+                    "require_otp_for_switch": bool(getattr(p, "require_otp_for_switch", False)),
                     "is_varified": is_verified,
                     "is_verified": is_verified,
                     "is_active": is_active_org,
@@ -2808,6 +2810,7 @@ class OrganizationListCreateView(APIView):
                 "organization_name": org.organization_name,
                 "business_category": org.business_category,
                 "email": org.email,
+                "require_otp_for_switch": bool(getattr(org, "require_otp_for_switch", False)),
                 "is_varified": org.is_varified,
                 "is_verified": org.is_varified,
                 "is_default": org.is_default,
@@ -2851,6 +2854,9 @@ class OrganizationListCreateView(APIView):
                 update_fields.append("fiscal_year_start_month")
             except (ValueError, TypeError):
                 pass
+        if "require_otp_for_switch" in request.data:
+            org.require_otp_for_switch = bool(request.data["require_otp_for_switch"])
+            update_fields.append("require_otp_for_switch")
 
         if update_fields:
             org.save(update_fields=update_fields)
