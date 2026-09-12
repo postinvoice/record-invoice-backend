@@ -368,3 +368,25 @@ ENABLE_ENCRYPTION = False
 # Default fiscal year settings
 NEPAL_FISCAL_YEAR_START_BS_MONTH = 4  # Shrawan
 DEFAULT_COUNTRY = "Nepal"
+
+# Firebase Admin SDK Initialization
+import firebase_admin
+from firebase_admin import credentials
+import json
+
+FIREBASE_SERVICE_ACCOUNT_PATH = env("FIREBASE_SERVICE_ACCOUNT_PATH", default="")
+FIREBASE_SERVICE_ACCOUNT_JSON = env("FIREBASE_SERVICE_ACCOUNT_JSON", default="")
+
+try:
+    if not firebase_admin._apps:
+        if FIREBASE_SERVICE_ACCOUNT_PATH and os.path.exists(FIREBASE_SERVICE_ACCOUNT_PATH):
+            cred = credentials.Certificate(FIREBASE_SERVICE_ACCOUNT_PATH)
+            firebase_admin.initialize_app(cred)
+        elif FIREBASE_SERVICE_ACCOUNT_JSON:
+            cred_dict = json.loads(FIREBASE_SERVICE_ACCOUNT_JSON)
+            cred = credentials.Certificate(cred_dict)
+            firebase_admin.initialize_app(cred)
+        else:
+            print("Warning: Firebase Admin not initialized. Provide FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_SERVICE_ACCOUNT_JSON in .env")
+except Exception as e:
+    print(f"Failed to initialize Firebase Admin SDK: {e}")

@@ -36,6 +36,7 @@ from apps.account.views import (
     GoogleCallbackView,
     GoogleLoginView,
     SetCredentialsWithOtpView,
+    FCMDeviceTokenView,
 )
 # from .views import UserProfileView
 
@@ -66,6 +67,7 @@ urlpatterns = [
     path("net-summary/", NetSummaryAPIView.as_view(), name="net-summary"),
     path("trigger-invoice-due-status/", TriggerInvoiceDueStatusView.as_view(), name="trigger-invoice-due-status"),
     path("feedback/", FeedbackView.as_view(), name="feedback"),
+    path("fcm-token/", FCMDeviceTokenView.as_view(), name="fcm-token"),
 
     # Organizations
     path("", CreateOrganizationView.as_view()),

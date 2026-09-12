@@ -2445,5 +2445,17 @@ class SetCredentialsWithOtpView(APIView):
         )
 
 
+class FCMDeviceTokenView(APIView):
+    permission_classes = [IsAuthenticated]
 
+    def post(self, request):
+        token = request.data.get("token")
+        if not token:
+            return Response({"error": "Token is required"}, status=status.HTTP_400_BAD_REQUEST)
 
+        from apps.account.models import FCMDeviceToken
+        fcm_token, created = FCMDeviceToken.objects.update_or_create(
+            token=token,
+            defaults={"user": request.user}
+        )
+        return Response({"message": "FCM token registered successfully."}, status=status.HTTP_200_OK)

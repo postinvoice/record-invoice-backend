@@ -503,3 +503,22 @@ class Feedback(models.Model):
 
     def __str__(self):
         return f"{self.feedback_type} by {self.user or 'Anonymous'} at {self.created_at}"
+
+
+class FCMDeviceToken(models.Model):
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="fcm_tokens"
+    )
+    token = models.TextField(unique=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"public"."fcm_device_token"'
+        verbose_name = "FCM Device Token"
+        verbose_name_plural = "FCM Device Tokens"
+
+    def __str__(self):
+        return f"Token for {self.user.username}"
