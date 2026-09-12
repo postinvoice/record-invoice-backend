@@ -18,3 +18,20 @@ app.config_from_object("django.conf:settings", namespace="CELERY")
 
 # Load task modules from all registered Django apps.
 app.autodiscover_tasks()
+
+from celery.schedules import crontab
+
+app.conf.beat_schedule = {
+    "daily-summary-notification": {
+        "task": "daily_summary_notification",
+        "schedule": crontab(hour=23, minute=0),
+    },
+    "weekly-summary-notification": {
+        "task": "weekly_summary_notification",
+        "schedule": crontab(day_of_week=6, hour=20, minute=0), #Saturday at 8 PM
+    },
+    "monthly-summary-notification": {
+        "task": "monthly_summary_notification",
+        "schedule": crontab(day_of_week=6, hour=21, minute=0), #Saturday at 9 PM
+    },
+}

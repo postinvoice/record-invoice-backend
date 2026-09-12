@@ -2552,6 +2552,7 @@ class OrganizationSwitchView(APIView):
                         {"error": "Invalid OTP code", "otp_required": True, "email": emails_str, "emails": target_emails},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
+                user_otp.delete()
 
         with transaction.atomic():
             if organization.user_id == request.user.id:
