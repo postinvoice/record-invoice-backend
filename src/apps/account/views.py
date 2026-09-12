@@ -1314,6 +1314,11 @@ class NetSummaryAPIView(APIView):
         active_org = get_active_organization(request.user, request=request)
         start_datetime = timezone.make_aware(datetime.combine(start_date, time.min))
         end_datetime = timezone.make_aware(datetime.combine(end_date, time.max))
+        period_days = max(1, (end_date - start_date).days)
+        prev_start = start_date - timedelta(days=period_days)
+        prev_end = start_date - timedelta(days=1)
+        prev_start_dt = timezone.make_aware(datetime.combine(prev_start, time.min))
+        prev_end_dt = timezone.make_aware(datetime.combine(prev_end, time.max))
         client_id = request.query_params.get("client")
         
         if active_org:
@@ -1398,12 +1403,6 @@ class NetSummaryAPIView(APIView):
         credit_notes_total = float(
             CreditNote.objects.filter(credit_note_filter).exclude(status="cancelled").aggregate(Sum("total_amount"))["total_amount__sum"] or 0
         )
-
-        period_days = max(1, (end_date - start_date).days)
-        prev_start = start_date - timedelta(days=period_days)
-        prev_end = start_date - timedelta(days=1)
-        prev_start_dt = timezone.make_aware(datetime.combine(prev_start, time.min))
-        prev_end_dt = timezone.make_aware(datetime.combine(prev_end, time.max))
 
         prev_sales_total = float(
             Invoice.objects.filter(prev_sales_filter).aggregate(Sum("total_amount"))["total_amount__sum"] or 0
