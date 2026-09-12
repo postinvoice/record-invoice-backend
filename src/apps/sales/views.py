@@ -2390,7 +2390,39 @@ class ClientSupprtAPIView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-def get_top_clients(user_id, organization_id, fiscal_year=None):
+def get_top_clients(user_id, organization_id, fiscal_year=None, from_date=None, to_date=None):
+    if from_date or to_date:
+        query = """
+            SELECT NULL::text AS fiscal_year,
+                   c.id::integer AS client_id,
+                   c.client_name::text,
+                   SUM(inv.total_amount)::numeric AS total_sales
+            FROM sales_data.client c
+            JOIN sales_data.invoice inv ON c.id = inv.client_id
+            WHERE (%s IS NOT NULL AND inv.organization_id = %s
+                   OR (%s IS NULL AND c.user_id = %s))
+              AND (%s IS NULL OR inv.date >= %s)
+              AND (%s IS NULL OR inv.date <= %s)
+            GROUP BY c.id, c.client_name
+            ORDER BY total_sales DESC;
+        """
+        with connection.cursor() as cursor:
+            cursor.execute(
+                query,
+                [
+                    organization_id,
+                    organization_id,
+                    organization_id,
+                    user_id,
+                    from_date,
+                    from_date,
+                    to_date,
+                    to_date,
+                ],
+            )
+            columns = [col[0] for col in cursor.description]
+            result = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return result
     if not fiscal_year:
         fiscal_year = get_nepal_fiscal_year()
     query = """
@@ -2406,9 +2438,18 @@ def get_top_clients(user_id, organization_id, fiscal_year=None):
 class TopClientsApiView(APIView):
     def get(self, request):
         fiscal_year = request.query_params.get("fiscal_year")
+        from_date_str = request.query_params.get("from_date")
+        to_date_str = request.query_params.get("to_date")
+        from_date = None
+        to_date = None
+        if from_date_str or to_date_str:
+            from apps.utils import parse_date_range_bs_to_ad
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+            from_date = from_datetime.date() if from_datetime else None
+            to_date = to_datetime.date() if to_datetime else None
         active_org = get_active_organization(request.user, request=request)
         org_id = active_org.id if active_org else None
-        clients = get_top_clients(request.user.id, org_id, fiscal_year)
+        clients = get_top_clients(request.user.id, org_id, fiscal_year, from_date, to_date)
         return Response(clients, status=status.HTTP_200_OK)
 
 
@@ -2603,9 +2644,20 @@ class MonthlySalesDuesOverDues(APIView):
 
 
 class MonthlyProductSales(ReadOnlyModelViewSet):
-    def sales_product_monthly(self, user_id, client_id, organization_id=None):
+    def sales_product_monthly(
+        self, user_id, client_id, organization_id=None, from_date=None, to_date=None
+    ):
         where_cond = "i.organization_id = %s" if organization_id else "i.user_id = %s"
         target_id = organization_id if organization_id else user_id
+        date_cond = ""
+        if from_date or to_date:
+            date_cond = " AND "
+            if from_date:
+                date_cond += "i.date >= %s"
+            if from_date and to_date:
+                date_cond += " AND "
+            if to_date:
+                date_cond += "i.date <= %s"
         query = f"""
             SELECT
               CASE
@@ -2628,7 +2680,7 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
             JOIN sales_data.invoice AS i ON i.id = ip.invoice_id
             JOIN sales_data.product AS sp ON ip.product_id = sp.id
             WHERE {where_cond}
-              AND (%s IS NULL OR i.client_id = %s)
+              AND (%s IS NULL OR i.client_id = %s){date_cond}
             GROUP BY
               i.user_id,
               SPLIT_PART(i.bs_date, '-', 2),
@@ -2641,7 +2693,13 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
         """
         with connection.cursor() as cursor:
             client_val = None if not client_id else int(client_id)
-            cursor.execute(query, [target_id, client_val, client_val])
+            params = [target_id, client_val, client_val]
+            if from_date or to_date:
+                if from_date:
+                    params.append(from_date)
+                if to_date:
+                    params.append(to_date)
+            cursor.execute(query, params)
             columns = [col[0] for col in cursor.description]
             result = [dict(zip(columns, row)) for row in cursor.fetchall()]
             return result
@@ -2649,10 +2707,19 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
     def list(self, request):
         user_id = request.user.id
         client = request.query_params.get("client", None)
+        from_date_str = request.query_params.get("from_date")
+        to_date_str = request.query_params.get("to_date")
+        from_date = None
+        to_date = None
+        if from_date_str or to_date_str:
+            from apps.utils import parse_date_range_bs_to_ad
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+            from_date = from_datetime.date() if from_datetime else None
+            to_date = to_datetime.date() if to_datetime else None
         try:
             active_org = get_active_organization(request.user, request=request)
             org_id = active_org.id if active_org else None
-            data = self.sales_product_monthly(user_id, client, org_id)
+            data = self.sales_product_monthly(user_id, client, org_id, from_date, to_date)
             return Response(data)
         except Exception as e:
             raise APIException(f"Failed to fetch monthly product sales: {str(e)}")
