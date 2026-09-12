@@ -131,6 +131,11 @@ def daily_summary_notification():
             )
 
     logger.info("Cron task for daily summary notification finished")
+    try:
+        from apps.account.models import CeleryTaskLog
+        CeleryTaskLog.objects.create(task_name="daily_summary_notification", status="SUCCESS")
+    except Exception as e:
+        logger.error(f"Failed to log task: {e}")
 
 @shared_task(name="weekly_summary_notification")
 def weekly_summary_notification():
@@ -209,6 +214,11 @@ def weekly_summary_notification():
             )
 
     logger.info("Cron task for weekly_summary_notification finished")
+    try:
+        from apps.account.models import CeleryTaskLog
+        CeleryTaskLog.objects.create(task_name="weekly_summary_notification", status="SUCCESS")
+    except Exception as e:
+        logger.error(f"Failed to log task: {e}")
 
 @shared_task(name="monthly_summary_notification")
 def monthly_summary_notification():
@@ -287,3 +297,8 @@ def monthly_summary_notification():
             )
 
     logger.info("Cron task for monthly_summary_notification finished")
+    try:
+        from apps.account.models import CeleryTaskLog
+        CeleryTaskLog.objects.create(task_name="monthly_summary_notification", status="SUCCESS")
+    except Exception as e:
+        logger.error(f"Failed to log task: {e}")

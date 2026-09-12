@@ -34,4 +34,8 @@ app.conf.beat_schedule = {
         "task": "monthly_summary_notification",
         "schedule": crontab(day_of_week=6, hour=21, minute=0), #Saturday at 9 PM
     },
+    "truncate-celery-logs": {
+        "task": "truncate-celery-logs",
+        "schedule": crontab(day_of_week=6, hour=0, minute=0), #Saturday at midnight
+    },
 }

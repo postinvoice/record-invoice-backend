@@ -249,6 +249,16 @@ class Organization(models.Model):
     def __str__(self):
         return f"{self.name} ({self.user.username if self.user else 'No Owner'})"
 
+class CeleryTaskLog(models.Model):
+    task_name = models.CharField(max_length=255)
+    status = models.CharField(max_length=50) # e.g., 'SUCCESS', 'FAILED', 'STARTED'
+    message = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"public"."celery_task_log"'
+        verbose_name = "Celery Task Log"
+        verbose_name_plural = "Celery Task Logs"
 
 
 class OrganizationMember(models.Model):

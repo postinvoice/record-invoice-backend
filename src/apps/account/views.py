@@ -218,6 +218,17 @@ class UserLoginView(APIView):
             active_org = get_active_organization(user)
             prompt_pin_creation = False
 
+            fcm_token = request.data.get("fcm_token") or request.data.get("fcmToken") or request.data.get("token") or request.data.get("device_token")
+            if fcm_token:
+                try:
+                    from apps.account.models import FCMDeviceToken
+                    FCMDeviceToken.objects.update_or_create(
+                        token=fcm_token,
+                        defaults={"user": user}
+                    )
+                except Exception as e:
+                    print("Failed to save FCM token during login:", e)
+
             return Response(
                 {
                     "token": {
@@ -2452,13 +2463,16 @@ class FCMDeviceTokenView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        token = request.data.get("token")
+        token = request.data.get("token") or request.data.get("fcmToken") or request.data.get("fcm_token") or request.data.get("device_token")
         if not token:
-            return Response({"error": "Token is required"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response({"error": "Token is required. Please provide it as 'token', 'fcmToken', 'fcm_token', or 'device_token'."}, status=status.HTTP_400_BAD_REQUEST)
 
         from apps.account.models import FCMDeviceToken
-        fcm_token, created = FCMDeviceToken.objects.update_or_create(
-            token=token,
-            defaults={"user": request.user}
-        )
-        return Response({"message": "FCM token registered successfully."}, status=status.HTTP_200_OK)
+        try:
+            fcm_token, created = FCMDeviceToken.objects.update_or_create(
+                token=token,
+                defaults={"user": request.user}
+            )
+            return Response({"message": "FCM token registered successfully."}, status=status.HTTP_200_OK)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)

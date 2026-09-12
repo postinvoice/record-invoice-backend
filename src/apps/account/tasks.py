@@ -21,3 +21,9 @@ def send_email_task(subject, message, recipient_list, html_message=None):
         logger.error(f"Email task failed. Error sending to {recipient_list}: {str(e)}")
         raise e
 
+@shared_task(name="truncate-celery-logs")
+def truncate_celery_logs():
+    from apps.account.models import CeleryTaskLog
+    logger.info("Truncating celery task logs.")
+    count, _ = CeleryTaskLog.objects.all().delete()
+    logger.info(f"Truncated {count} celery task logs.")
