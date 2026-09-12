@@ -17,6 +17,109 @@ from apps.sales.serializers import ProductSerializer
 from apps.sales.models import Product
 
 
+class OrderSummaryView(APIView):
+    """
+    GET /api/orders/summary/   — Aggregated order KPIs for the dashboard.
+
+    Supports query param filtering:
+        ?client=<id>
+        ?client_name=John
+        ?from_date=YYYY-MM-DD
+        ?to_date=YYYY-MM-DD
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            from apps.account.models import get_active_organization
+            active_org = get_active_organization(request.user, request=request)
+            if active_org:
+                queryset = Order.objects.filter(organization=active_org)
+            else:
+                queryset = Order.objects.filter(user=request.user)
+
+            client_id = request.query_params.get("client")
+            if client_id and str(client_id).isdigit():
+                queryset = queryset.filter(client_id=int(client_id))
+
+            client_name = request.query_params.get("client_name")
+            if client_name and client_name.strip():
+                queryset = queryset.filter(client_name__icontains=client_name.strip())
+
+            from apps.utils import parse_date_range_bs_to_ad
+            from_date_str = request.query_params.get("from_date")
+            to_date_str = request.query_params.get("to_date")
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+            if from_datetime:
+                queryset = queryset.filter(created_at__gte=from_datetime)
+            if to_datetime:
+                queryset = queryset.filter(created_at__lte=to_datetime)
+
+            orders = list(queryset.select_related("invoice"))
+
+            status_counts = {
+                "PENDING": 0,
+                "CONFIRMED": 0,
+                "PROCESSING": 0,
+                "SHIPPED": 0,
+                "DELIVERED": 0,
+                "CANCELLED": 0,
+                "RETURNED": 0,
+            }
+            for o in orders:
+                s = (o.order_status or "").upper()
+                if s in status_counts:
+                    status_counts[s] += 1
+
+            total_orders = len(orders)
+            revenue = sum(float(o.total_amount or 0) for o in orders)
+            active = (
+                status_counts["CONFIRMED"]
+                + status_counts["PROCESSING"]
+                + status_counts["SHIPPED"]
+            )
+
+            due = 0.0
+            unpaid = 0
+            for o in orders:
+                inv = o.invoice
+                if inv is None:
+                    due += float(o.total_amount or 0)
+                    unpaid += 1
+                    continue
+                inv_due = float(getattr(inv, "due_amount", 0) or 0)
+                if inv_due > 0:
+                    due += inv_due
+                    unpaid += 1
+
+            return Response(
+                {
+                    "total_orders": total_orders,
+                    "count": total_orders,
+                    "pending": status_counts["PENDING"],
+                    "active": active,
+                    "confirmed": status_counts["CONFIRMED"],
+                    "processing": status_counts["PROCESSING"],
+                    "shipped": status_counts["SHIPPED"],
+                    "delivered": status_counts["DELIVERED"],
+                    "cancelled": status_counts["CANCELLED"],
+                    "returned": status_counts["RETURNED"],
+                    "revenue": round(revenue, 2),
+                    "due": round(due, 2),
+                    "unpaid_orders": unpaid,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception as e:
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error", "detail": str(e)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
 class OrderListCreateView(APIView):
     """
     GET  /api/orders/         — List all orders for the authenticated user.

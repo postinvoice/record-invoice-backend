@@ -2055,6 +2055,196 @@ class SalesProductView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 
+class InvoiceStatusSummaryView(APIView):
+    """
+    GET /api/sales/invoice-status-summary/   — Paid / partial / due / overdue
+    breakdown for the dashboard, scoped to the authenticated user's data.
+
+    Supports query params:
+        ?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD
+        ?client=<id>
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            from django.db.models import Sum as _Sum
+            from apps.account.models import get_active_organization
+            from apps.utils import parse_date_range_bs_to_ad
+
+            active_org = get_active_organization(request.user, request=request)
+            org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
+
+            client = request.query_params.get("client")
+            from_date_str = request.query_params.get("from_date")
+            to_date_str = request.query_params.get("to_date")
+
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+
+            qs = Invoice.objects.filter(org_filter)
+            if client and str(client).isdigit():
+                qs = qs.filter(client_id=int(client))
+            if from_datetime:
+                qs = qs.filter(date__gte=from_datetime)
+            if to_datetime:
+                qs = qs.filter(date__lte=to_datetime)
+
+            invoices = list(
+                qs.annotate(_paid=_Sum("payment__amount_paid")).select_related("client")
+            )
+
+            result = {
+                "total": {"count": 0, "amount": 0.0},
+                "paid": {"count": 0, "amount": 0.0},
+                "partial": {"count": 0, "amount": 0.0},
+                "due": {"count": 0, "amount": 0.0},
+                "overdue": {"count": 0, "amount": 0.0},
+            }
+            today = date.today()
+
+            for inv in invoices:
+                total = float(inv.total_amount or 0)
+                paid = float(inv._paid or 0) if inv._paid else 0.0
+                due = inv.due_amount
+                due_amt = float(due) if due is not None else max(0.0, total - paid)
+                is_overdue = inv.invoice_status == "OVERDUE" or (
+                    inv.due_date and inv.due_date < today and due_amt > 0
+                )
+
+                result["total"]["count"] += 1
+                result["total"]["amount"] += total
+
+                if due_amt <= 0:
+                    result["paid"]["count"] += 1
+                    result["paid"]["amount"] += total
+                elif is_overdue:
+                    result["overdue"]["count"] += 1
+                    result["overdue"]["amount"] += due_amt
+                elif inv.invoice_status == "PARTIALLY_PAID" or paid > 0:
+                    result["partial"]["count"] += 1
+                    result["partial"]["amount"] += due_amt
+                else:
+                    result["due"]["count"] += 1
+                    result["due"]["amount"] += due_amt
+
+            outstanding = (
+                result["partial"]["amount"]
+                + result["due"]["amount"]
+                + result["overdue"]["amount"]
+            )
+            unpaid_count = (
+                result["partial"]["count"]
+                + result["due"]["count"]
+                + result["overdue"]["count"]
+            )
+
+            def rounded(bucket):
+                return {
+                    "count": bucket["count"],
+                    "amount": round(bucket["amount"], 2),
+                }
+
+            return Response(
+                {
+                    "total": rounded(result["total"]),
+                    "paid": rounded(result["paid"]),
+                    "partial": rounded(result["partial"]),
+                    "due": rounded(result["due"]),
+                    "overdue": rounded(result["overdue"]),
+                    "outstanding": round(outstanding, 2),
+                    "unpaid": {
+                        "count": unpaid_count,
+                        "amount": round(outstanding, 2),
+                    },
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class RecentPaymentsView(APIView):
+    """
+    GET /api/sales/recent-payments/   — Latest payment records for the dashboard.
+
+    Supports query params:
+        ?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD
+        ?client=<id>
+        ?limit=<int>
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            from apps.account.models import get_active_organization
+            from apps.utils import parse_date_range_bs_to_ad
+
+            active_org = get_active_organization(request.user, request=request)
+            pay_org_filter = (
+                Q(invoice__organization=active_org)
+                if active_org
+                else Q(invoice__user=request.user)
+            )
+
+            client = request.query_params.get("client")
+            from_date_str = request.query_params.get("from_date")
+            to_date_str = request.query_params.get("to_date")
+            try:
+                limit = max(1, min(50, int(request.query_params.get("limit", 8))))
+            except (TypeError, ValueError):
+                limit = 8
+
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+
+            qs = Payment.objects.filter(pay_org_filter).select_related("invoice__client")
+            if client and str(client).isdigit():
+                qs = qs.filter(invoice__client_id=int(client))
+            if from_datetime:
+                qs = qs.filter(payment_date__gte=from_datetime)
+            if to_datetime:
+                qs = qs.filter(payment_date__lte=to_datetime)
+
+            payments = qs.order_by("-payment_date")[:limit]
+
+            data = []
+            for p in payments:
+                inv = p.invoice
+                client_name = None
+                if inv:
+                    if getattr(inv, "client", None):
+                        client_name = inv.client.client_name
+                    else:
+                        client_name = inv.retailer_name
+                data.append(
+                    {
+                        "id": p.id,
+                        "invoice_id": inv.id if inv else None,
+                        "bill_number": inv.bill_number if inv else None,
+                        "client_name": client_name,
+                        "date": p.payment_date,
+                        "method": p.payment_method,
+                        "amount": p.amount_paid,
+                        "status": p.payment_status,
+                    }
+                )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
 class CreditNoteAPIView(APIView):
     permission_classes = [IsAuthenticated]
 

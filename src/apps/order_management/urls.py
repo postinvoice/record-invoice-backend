@@ -5,11 +5,15 @@ from apps.order_management.views import (
     OrderStatusUpdateView,
     OrderItemView,
     ProductCatalogueView,
+    OrderSummaryView,
 )
 
 urlpatterns = [
     # ── Product catalogue (for dropdown population) ──────────────────────
     path("products/", ProductCatalogueView.as_view(), name="order-product-catalogue"),
+
+    # ── Dashboard summary ────────────────────────────────────────────────
+    path("summary/", OrderSummaryView.as_view(), name="order-summary"),
 
     # ── Orders ───────────────────────────────────────────────────────────
     path("", OrderListCreateView.as_view(), name="order-list-create"),
