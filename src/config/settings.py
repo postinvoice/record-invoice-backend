@@ -374,15 +374,11 @@ import firebase_admin
 from firebase_admin import credentials
 import json
 
-FIREBASE_SERVICE_ACCOUNT_PATH = env("FIREBASE_SERVICE_ACCOUNT_PATH", default="")
-FIREBASE_SERVICE_ACCOUNT_JSON = env("FIREBASE_SERVICE_ACCOUNT_JSON", default="")
+FIREBASE_SERVICE_ACCOUNT_JSON = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON", "")
 
 try:
     if not firebase_admin._apps:
-        if FIREBASE_SERVICE_ACCOUNT_PATH and os.path.exists(FIREBASE_SERVICE_ACCOUNT_PATH):
-            cred = credentials.Certificate(FIREBASE_SERVICE_ACCOUNT_PATH)
-            firebase_admin.initialize_app(cred)
-        elif FIREBASE_SERVICE_ACCOUNT_JSON:
+        if FIREBASE_SERVICE_ACCOUNT_JSON:
             cred_dict = json.loads(FIREBASE_SERVICE_ACCOUNT_JSON)
             cred = credentials.Certificate(cred_dict)
             firebase_admin.initialize_app(cred)
