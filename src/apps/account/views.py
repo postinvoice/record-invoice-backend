@@ -214,6 +214,16 @@ class UserLoginView(APIView):
                 except Exception as e:
                     print("UserToken creation warning:", e)
 
+            # Auto-accept any pending organization invites for this user's email,
+            # mirrors Google OAuth flow in _process_post_oauth_tasks.
+            if user.email:
+                import threading
+                threading.Thread(
+                    target=_process_post_oauth_tasks,
+                    args=(user.id, user.email, False),
+                    daemon=True,
+                ).start()
+
             from apps.account.models import get_active_organization
             active_org = get_active_organization(user)
             prompt_pin_creation = False
@@ -834,6 +844,16 @@ class VerifyOtpView(APIView):
                     user.email = clean_email
                 user.is_varified = True
                 user.save()
+
+                # Auto-accept any pending organization invites now that email is confirmed.
+                _email_for_invites = user.email or (str(submitted_email).strip() if submitted_email else None)
+                if _email_for_invites:
+                    import threading
+                    threading.Thread(
+                        target=_process_post_oauth_tasks,
+                        args=(user.id, _email_for_invites, False),
+                        daemon=True,
+                    ).start()
 
                 from apps.account.models import get_active_organization
                 active_org = get_active_organization(user)
