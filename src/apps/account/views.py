@@ -1483,12 +1483,21 @@ class MyOrganizationsView(APIView):
 
     def get(self, request):
         user = request.user
-        # Auto-bind legacy owned organizations
+        # Auto-bind legacy owned organizations — but ONLY if no OWNER membership exists at all.
+        # This prevents re-adding a user who was explicitly removed from their own org
+        # (e.g. they transferred ownership and were removed as a member).
         owned_ports = Organization.objects.filter(user=user, archive=False)
         for port in owned_ports:
-            OrganizationMember.objects.get_or_create(
-                organization=port, user=user, defaults={"role": "OWNER"}
-            )
+            already_member = OrganizationMember.objects.filter(organization=port, user=user).exists()
+            if not already_member:
+                # Only auto-bind if there is NO other owner — otherwise the removal was intentional
+                other_owner_exists = OrganizationMember.objects.filter(
+                    organization=port, role="OWNER"
+                ).exclude(user=user).exists()
+                if not other_owner_exists:
+                    OrganizationMember.objects.get_or_create(
+                        organization=port, user=user, defaults={"role": "OWNER"}
+                    )
 
         memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
 
