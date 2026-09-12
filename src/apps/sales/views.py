@@ -2832,7 +2832,7 @@ class OrganizationListCreateView(APIView):
             return Response({"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND)
 
         membership = OrganizationMember.objects.filter(organization=org, user=request.user).first()
-        if not membership or membership.role not in ["OWNER", "ADMIN"]:
+        if not membership or membership.role != "OWNER":
             return Response({"error": "You do not have permission to edit this organization"}, status=status.HTTP_403_FORBIDDEN)
 
         update_fields = []
