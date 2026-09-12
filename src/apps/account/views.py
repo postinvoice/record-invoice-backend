@@ -1673,6 +1673,17 @@ class SwitchOrganizationView(APIView):
             request.user.active_organization = target_org
             request.user.save(update_fields=["active_organization"])
 
+            fcm_token = request.data.get("fcm_token") or request.data.get("fcmToken") or request.data.get("token") or request.data.get("device_token")
+            if fcm_token:
+                try:
+                    from apps.account.models import FCMDeviceToken
+                    FCMDeviceToken.objects.update_or_create(
+                        token=fcm_token,
+                        defaults={"user": request.user}
+                    )
+                except Exception as e:
+                    print("Failed to save FCM token during org switch:", e)
+
         members_qs = OrganizationMember.objects.filter(organization=target_org).select_related("user")
         members_data = []
         for m in members_qs:
