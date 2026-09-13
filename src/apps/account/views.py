@@ -102,6 +102,12 @@ class UserRegistrationView(APIView):
                     except Exception as e:
                         print("UserToken creation warning:", e)
 
+                    from apps.account.models import Organization
+                    reg_org = Organization.objects.filter(user=user).order_by("-id").first()
+                    reg_account_type = serializer.validated_data.get("account_type", "BUSINESS")
+                    if reg_account_type not in ("BUSINESS", "FAMILY", "FRIEND", "COUPLES"):
+                        reg_account_type = "BUSINESS"
+
                     return Response(
                         {
                             "token": token,
@@ -117,6 +123,9 @@ class UserRegistrationView(APIView):
                             "otp_required": True,
                             "otp_sent": bool(send_otp_success),
                             "status": status.HTTP_201_CREATED,
+                            "organization_id": reg_org.id if reg_org else None,
+                            "organization_name": reg_org.name if reg_org else f"{user.name or user.username}'s Organization",
+                            "account_type": reg_org.account_type if reg_org else reg_account_type,
                         },
                         status=status.HTTP_201_CREATED,
                     )
@@ -247,10 +256,12 @@ class UserLoginView(APIView):
                     "organization": {
                         "id": active_org.id if active_org else None,
                         "name": active_org.name if active_org else None,
+                        "account_type": active_org.account_type if active_org else None,
                     },
                     "message": "Login Successful",
                     "organization_id": active_org.id if active_org else None,
                     "organization_name": active_org.name if active_org else None,
+                    "account_type": active_org.account_type if active_org else None,
                     "prompt_pin_creation": prompt_pin_creation,
                 },
                 status=status.HTTP_200_OK,
@@ -1522,6 +1533,7 @@ class MyOrganizationsView(APIView):
                 "id": org.id,
                 "name": org.name,
                 "organization_name": org.organization_name or org.name,
+                "account_type": org.account_type or "BUSINESS",
                 "business_category": org.business_category or "",
                 "created_by": org.created_by_id or org.user_id or user.id,
                 "created_at": org.created_at.isoformat() if org.created_at else timezone.now().isoformat(),
@@ -1542,6 +1554,39 @@ class MyOrganizationsView(APIView):
 class CreateOrganizationView(APIView):
     permission_classes = [IsAuthenticated]
 
+    def patch(self, request):
+        org = get_active_organization(request.user, request=request)
+        if not org:
+            org = Organization.objects.filter(user=request.user).first()
+        if not org:
+            return Response({"error": "No active organization found"}, status=status.HTTP_404_NOT_FOUND)
+
+        account_type = request.data.get("account_type")
+        if account_type:
+            if account_type not in ("BUSINESS", "FAMILY", "FRIEND", "COUPLES"):
+                return Response({"error": "Invalid account_type"}, status=status.HTTP_400_BAD_REQUEST)
+            org.account_type = account_type
+
+        if request.data.get("name"):
+            org.name = request.data.get("name")
+        if request.data.get("organization_name"):
+            org.organization_name = request.data.get("organization_name")
+        if request.data.get("business_category") is not None:
+            org.business_category = request.data.get("business_category")
+        org.save()
+
+        return Response(
+            {
+                "id": org.id,
+                "name": org.name,
+                "organization_name": org.organization_name,
+                "account_type": org.account_type,
+                "business_category": org.business_category,
+                "email": org.email,
+            },
+            status=status.HTTP_200_OK,
+        )
+
     def post(self, request):
         name = request.data.get("name") or request.data.get("organization_name")
         if not name:
@@ -1549,6 +1594,9 @@ class CreateOrganizationView(APIView):
 
         org_name = request.data.get("organization_name", name)
         business_category = request.data.get("business_category", "Services")
+        account_type = request.data.get("account_type", "BUSINESS")
+        if account_type not in ("BUSINESS", "FAMILY", "FRIEND", "COUPLES"):
+            account_type = "BUSINESS"
 
         org = Organization.objects.create(
             user=request.user,
@@ -1556,6 +1604,7 @@ class CreateOrganizationView(APIView):
             name=name,
             organization_name=org_name,
             business_category=business_category,
+            account_type=account_type,
             email=request.user.email,
         )
 
@@ -1572,6 +1621,7 @@ class CreateOrganizationView(APIView):
             "id": org.id,
             "name": org.name,
             "organization_name": org.organization_name,
+            "account_type": org.account_type,
             "business_category": org.business_category,
             "created_by": request.user.id,
             "created_at": org.created_at.isoformat() if org.created_at else timezone.now().isoformat(),
@@ -1703,10 +1753,12 @@ class SwitchOrganizationView(APIView):
                 "id": target_org.id,
                 "name": target_org.name,
                 "email": target_org.email,
+                "account_type": target_org.account_type,
                 "is_default": target_org.is_default,
             },
             "organization_id": target_org.id,
             "organization_name": target_org.name,
+            "account_type": target_org.account_type,
             "role": member.role,
             "members": members_data,
         }, status=status.HTTP_200_OK)

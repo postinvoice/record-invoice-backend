@@ -209,6 +209,18 @@ class BlacklistedToken(models.Model):
 
 
 class Organization(models.Model):
+    ACCOUNT_TYPE_CHOICES = [
+        ("BUSINESS", "Business"),
+        ("FAMILY", "Family"),
+        ("FRIEND", "Friend"),
+        ("COUPLES", "Couples"),
+    ]
+
+    account_type = models.CharField(
+        max_length=20,
+        choices=ACCOUNT_TYPE_CHOICES,
+        default="BUSINESS",
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,

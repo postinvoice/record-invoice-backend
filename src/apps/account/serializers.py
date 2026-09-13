@@ -49,6 +49,7 @@ class UserRegistationSerializer(serializers.ModelSerializer):
     username = serializers.CharField(required=False, allow_blank=True)
     name = serializers.CharField(required=False, allow_blank=True)
     password2 = serializers.CharField(style={"input_type": "password"}, write_only=True, required=False, allow_blank=True)
+    account_type = serializers.ChoiceField(choices=["BUSINESS", "FAMILY", "FRIEND", "COUPLES"], required=False, default="BUSINESS")
 
     class Meta:
         model = User
@@ -58,6 +59,7 @@ class UserRegistationSerializer(serializers.ModelSerializer):
             "email",
             "name",
             "password2",
+            "account_type",
         ]
         extra_kwargs = {"password": {"write_only": True}}
 
@@ -106,13 +108,22 @@ class UserRegistationSerializer(serializers.ModelSerializer):
         )
 
         from apps.account.models import Organization, OrganizationMember
-        org_name = f"{user.name or user.username}'s Organization"
+        account_type = validated_data.get("account_type", "BUSINESS")
+        if account_type == "FAMILY":
+            org_name = f"{user.name or user.username}'s Family"
+        elif account_type == "FRIEND":
+            org_name = f"{user.name or user.username}'s Friend Zone"
+        elif account_type == "COUPLES":
+            org_name = f"{user.name or user.username}'s Couple Space"
+        else:
+            org_name = f"{user.name or user.username}'s Organization"
         org = Organization.objects.create(
             user=user,
             created_by=user,
             name=org_name,
             organization_name=org_name,
             email=user.email,
+            account_type=account_type,
             is_initial_default=True,
             is_default=True,
             is_varified=False,
@@ -308,6 +319,7 @@ from django.db import transaction
 class UserProfileViewSerializer(serializers.ModelSerializer):
     organization_id = serializers.SerializerMethodField()
     organization_name = serializers.SerializerMethodField()
+    account_type = serializers.SerializerMethodField()
     business_category = serializers.SerializerMethodField()
     organization_email = serializers.SerializerMethodField()
     organization_email_verified = serializers.SerializerMethodField()
@@ -329,6 +341,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "email",
             "profile_picture",
             "organization_name",
+            "account_type",
             "business_category",
             "address",
             "organization_id",
@@ -363,6 +376,13 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         from apps.account.models import get_active_organization
         org = get_active_organization(obj)
         return org.name if org else None
+
+    def get_account_type(self, obj):
+        from apps.account.models import get_active_organization
+        org = get_active_organization(obj)
+        if org:
+            return org.account_type
+        return "BUSINESS"
 
     def get_business_category(self, obj):
         from apps.account.models import get_active_organization
