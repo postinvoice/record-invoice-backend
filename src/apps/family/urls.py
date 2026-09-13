@@ -1,0 +1,20 @@
+from django.urls import path
+from apps.family.views import (
+    FamilyMemberView,
+    FamilyTransactionView,
+    FamilyInvestmentView,
+    FamilyBudgetView,
+    FamilySummaryView,
+)
+
+urlpatterns = [
+    path("summary/", FamilySummaryView.as_view()),
+    path("members/", FamilyMemberView.as_view()),
+    path("members/<int:id>/", FamilyMemberView.as_view()),
+    path("transactions/", FamilyTransactionView.as_view()),
+    path("transactions/<int:id>/", FamilyTransactionView.as_view()),
+    path("investments/", FamilyInvestmentView.as_view()),
+    path("investments/<int:id>/", FamilyInvestmentView.as_view()),
+    path("budgets/", FamilyBudgetView.as_view()),
+    path("budgets/<int:id>/", FamilyBudgetView.as_view()),
+]

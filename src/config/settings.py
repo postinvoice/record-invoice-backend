@@ -45,11 +45,6 @@ SECRET_KEY = os.environ.get(
     "django-insecure-%l_!p-z#j7wixb0_!b$$9_l*8#@vq%0f56f@o3*&8@vdk^87-q",
 )
 
-# Free serverless OCR fallback for the invoice scanner (https://huggingface.co).
-# Leave empty to run completely on-device (client-side tesseract.js only).
-HUGGING_FACE_TOKEN = os.environ.get("HUGGING_FACE_TOKEN", "")
-
-
 DATABASE_ROUTERS = ["config.routers.db_routers.Router"]
 
 DATABASES = {
@@ -124,7 +119,8 @@ PROJECT_APPS = [
     "apps.purchase",
     "apps.finance",
     "apps.order_management",
-    "apps.invoice_scanner",
+    "apps.family",
+    "apps.friends",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + PROJECT_APPS
