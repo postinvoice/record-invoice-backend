@@ -164,3 +164,7 @@ cython_debug/
 #.idea/
 
 src/staticfiles/*
+
+# Node / JS
+node_modules/
+yarn.lock
