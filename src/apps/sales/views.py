@@ -2941,23 +2941,6 @@ class OrganizationListCreateView(APIView):
         memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
         active_memberships = [m for m in memberships if not m.organization.archive]
 
-        # If user has no active organization at all, auto-create a default one
-        if not active_memberships:
-            default_name = f"{user.name or user.username}'s Organization" if (user.name or user.username) else "My Organization"
-            org = Organization.objects.create(
-                user=user,
-                created_by=user,
-                name=default_name,
-                organization_name=default_name,
-                email=user.email or "",
-                is_initial_default=True,
-                is_default=True,
-                is_varified=user.is_varified,
-            )
-            OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
-            if not getattr(user, "active_organization", None):
-                user.active_organization = org
-                user.save(update_fields=["active_organization"])
             memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
 
         data = []

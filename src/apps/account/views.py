@@ -1502,23 +1502,6 @@ class MyOrganizationsView(APIView):
 
         memberships = OrganizationMember.objects.filter(user=user).exclude(organization__account_type="FRIEND").select_related("organization")
 
-        # If user has no active organizations at all, create an initial default one
-        active_memberships = [m for m in memberships if not m.organization.archive]
-        if not active_memberships:
-            default_name = f"{user.name or user.username}'s Organization" if (user.name or user.username) else "My Organization"
-            org = Organization.objects.create(
-                user=user,
-                created_by=user,
-                name=default_name,
-                organization_name=default_name,
-                email=user.email or "",
-                is_initial_default=True,
-                is_default=True,
-                is_varified=user.is_varified,
-            )
-            OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
-            if not getattr(user, "active_organization", None):
-                user.active_organization = org
                 user.save(update_fields=["active_organization"])
             memberships = OrganizationMember.objects.filter(user=user).exclude(organization__account_type="FRIEND").select_related("organization")
 
@@ -2342,21 +2325,6 @@ class GoogleCallbackView(APIView):
                 user.save()
 
             # Ensure owned organization exists if user has none
-            owned_orgs = Organization.objects.filter(user=user, archive=False)
-            if not owned_orgs.exists():
-                org_name = f"{user.name or user.username}'s Organization"
-                org = Organization.objects.create(
-                    user=user,
-                    created_by=user,
-                    name=org_name,
-                    organization_name=org_name,
-                    email=email,
-                    is_initial_default=True,
-                    is_default=True,
-                    is_varified=False,
-                )
-                OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
-                user.active_organization = org
                 user.save(update_fields=["active_organization"])
 
         # Dispatch background thread for pending invites so OAuth login API returns fast
