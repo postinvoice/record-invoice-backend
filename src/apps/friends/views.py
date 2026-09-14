@@ -4,7 +4,9 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 
-from apps.account.models import get_active_organization, Organization
+from apps.account.models import get_active_organization, Organization, OrganizationInvite
+from apps.account.email import send_organization_invitation_email
+
 from apps.friends.models import (
     FriendGroup,
     FriendMember,
@@ -41,6 +43,45 @@ class FriendGroupView(APIView):
         serializer = FriendGroupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         group = serializer.save(organization=org, created_by=request.user)
+
+        # Send invitations and create friend members if emails are passed
+        raw_invites = request.data.get("invite_emails") or request.data.get("members") or []
+        if isinstance(raw_invites, str):
+            raw_invites = [e.strip() for e in raw_invites.split(",") if e.strip()]
+
+        if isinstance(raw_invites, list):
+            for item in raw_invites:
+                email = (item.get("email") if isinstance(item, dict) else item) or ""
+                name = (item.get("name") if isinstance(item, dict) else "") or ""
+                if isinstance(email, str) and email.strip():
+                    email = email.strip()
+                    member_name = name.strip() if name and isinstance(name, str) else email.split("@")[0]
+                    # Create FriendMember
+                    FriendMember.objects.get_or_create(
+                        organization=org,
+                        group=group,
+                        email=email,
+                        defaults={
+                            "name": member_name,
+                            "created_by": request.user,
+                        },
+                    )
+                    # Create Organization Invite & Send Email
+                    if org:
+                        try:
+                            invite, created = OrganizationInvite.objects.get_or_create(
+                                organization=org,
+                                email__iexact=email,
+                                defaults={
+                                    "email": email,
+                                    "invited_by": request.user,
+                                    "role": "MEMBER",
+                                },
+                            )
+                            send_organization_invitation_email(invite)
+                        except Exception as e:
+                            print(f"Error sending friend group invitation to {email}: {e}")
+
         return Response(FriendGroupSerializer(group).data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
@@ -84,6 +125,24 @@ class FriendMemberView(APIView):
         serializer = FriendMemberSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         member = serializer.save(organization=org, created_by=request.user)
+
+        # Auto-send invitation if member has email
+        if member.email and member.email.strip() and org:
+            email = member.email.strip()
+            try:
+                invite, created = OrganizationInvite.objects.get_or_create(
+                    organization=org,
+                    email__iexact=email,
+                    defaults={
+                        "email": email,
+                        "invited_by": request.user,
+                        "role": "MEMBER",
+                    },
+                )
+                send_organization_invitation_email(invite)
+            except Exception as e:
+                print(f"Error sending friend invitation email to {email}: {e}")
+
         return Response(FriendMemberSerializer(member).data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
