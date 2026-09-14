@@ -1500,7 +1500,7 @@ class MyOrganizationsView(APIView):
                         organization=port, user=user, defaults={"role": "OWNER"}
                     )
 
-        memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+        memberships = OrganizationMember.objects.filter(user=user).exclude(organization__account_type="FRIEND").select_related("organization")
 
         # If user has no active organizations at all, create an initial default one
         active_memberships = [m for m in memberships if not m.organization.archive]
@@ -1520,7 +1520,7 @@ class MyOrganizationsView(APIView):
             if not getattr(user, "active_organization", None):
                 user.active_organization = org
                 user.save(update_fields=["active_organization"])
-            memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+            memberships = OrganizationMember.objects.filter(user=user).exclude(organization__account_type="FRIEND").select_related("organization")
 
         data = []
         for m in memberships:

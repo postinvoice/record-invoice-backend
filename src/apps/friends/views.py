@@ -23,8 +23,22 @@ from apps.friends.serializers import (
 
 def _get_user_organization(user, request=None):
     org = get_active_organization(user, request=request)
+    if not org or getattr(org, "account_type", "") == "FRIEND":
+        org = Organization.objects.filter(user=user, archive=False).exclude(account_type="FRIEND").first()
     if not org:
-        org = Organization.objects.filter(user=user).first()
+        default_name = f"{user.name or user.username}'s Organization" if (user.name or user.username) else "My Organization"
+        org = Organization.objects.create(
+            user=user,
+            created_by=user,
+            name=default_name,
+            organization_name=default_name,
+            email=user.email or "",
+            account_type="BUSINESS",
+            is_initial_default=True,
+            is_default=True,
+        )
+        from apps.account.models import OrganizationMember
+        OrganizationMember.objects.get_or_create(organization=org, user=user, defaults={"role": "OWNER"})
     return org
 
 
