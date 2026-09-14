@@ -40,6 +40,7 @@ class FamilyTransactionSerializer(serializers.ModelSerializer):
             "amount",
             "transaction_date",
             "payment_method",
+            "scope",
             "is_private",
             "notes",
             "created_at",

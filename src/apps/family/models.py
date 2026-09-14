@@ -48,6 +48,10 @@ class FamilyTransaction(models.Model):
         ("INCOME", "Income"),
         ("EXPENSE", "Expense"),
     ]
+    SCOPE_CHOICES = [
+        ("PERSONAL", "Personal"),
+        ("SHARED", "Shared / Family Group"),
+    ]
 
     organization = models.ForeignKey(
         "account.Organization",
@@ -66,6 +70,7 @@ class FamilyTransaction(models.Model):
     amount = models.DecimalField(max_digits=15, decimal_places=2)
     transaction_date = models.DateField()
     payment_method = models.CharField(max_length=50, null=True, blank=True)
+    scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default="PERSONAL")
     is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)
     created_by = models.ForeignKey(

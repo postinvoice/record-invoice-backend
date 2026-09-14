@@ -77,6 +77,12 @@ class FamilyTransactionView(APIView):
         transaction_type = request.query_params.get("transaction_type")
         if transaction_type in ("INCOME", "EXPENSE"):
             qs = qs.filter(transaction_type=transaction_type)
+        member = request.query_params.get("member")
+        if member:
+            qs = qs.filter(member_id=member)
+        scope = request.query_params.get("scope")
+        if scope in ("PERSONAL", "SHARED"):
+            qs = qs.filter(scope=scope)
         start = request.query_params.get("start")
         end = request.query_params.get("end")
         if start:
@@ -238,6 +244,8 @@ class FamilySummaryView(APIView):
             mt = transactions.filter(member=mem)
             inc = mt.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))["total"] or 0
             exp = mt.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))["total"] or 0
+            personal_exp = mt.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
+            shared_exp = mt.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
             inv_value = investments.filter(member=mem).aggregate(total=Sum("current_value"))["total"] or 0
             member_summaries.append(
                 {
@@ -246,6 +254,8 @@ class FamilySummaryView(APIView):
                     "relation": mem.relation,
                     "income_total": inc,
                     "expense_total": exp,
+                    "personal_expense_total": personal_exp,
+                    "shared_expense_total": shared_exp,
                     "net": inc - exp,
                     "investment_value_total": inv_value,
                     "transaction_count": mt.count(),
@@ -285,10 +295,19 @@ class FamilySummaryView(APIView):
             .order_by("-month")[:6]
         )
 
+        personal_expense_total = transactions.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
+        shared_expense_total = transactions.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
+        personal_income_total = transactions.filter(transaction_type="INCOME", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
+        shared_income_total = transactions.filter(transaction_type="INCOME", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
+
         data = {
             "member_count": all_members.count(),
             "income_total": income_total,
             "expense_total": expense_total,
+            "personal_expense_total": personal_expense_total,
+            "shared_expense_total": shared_expense_total,
+            "personal_income_total": personal_income_total,
+            "shared_income_total": shared_income_total,
             "net_savings": income_total - expense_total,
             "income_by_category": income_by_category,
             "expense_by_category": expense_by_category,
