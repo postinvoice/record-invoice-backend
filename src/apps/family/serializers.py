@@ -5,7 +5,15 @@ from apps.family.models import (
     FamilyTransaction,
     FamilyInvestment,
     FamilyBudget,
+    FamilyCategory,
 )
+
+
+class FamilyCategorySerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FamilyCategory
+        fields = "__all__"
+
 
 
 class FamilyMemberSerializer(serializers.ModelSerializer):

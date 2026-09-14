@@ -1,5 +1,7 @@
-from django.db.models import Sum, Count
+from django.db import models, transaction
+from django.db.models import Sum, Count, Q
 from django.db.models.functions import TruncMonth
+from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
@@ -10,12 +12,14 @@ from apps.family.models import (
     FamilyTransaction,
     FamilyInvestment,
     FamilyBudget,
+    FamilyCategory,
 )
 from apps.family.serializers import (
     FamilyMemberSerializer,
     FamilyTransactionSerializer,
     FamilyInvestmentSerializer,
     FamilyBudgetSerializer,
+    FamilyCategorySerializer,
 )
 
 
@@ -24,6 +28,71 @@ def _get_user_organization(user, request=None):
     if not org:
         org = Organization.objects.filter(user=user).first()
     return org
+
+
+# ---------------------------------------------------------------------------
+# Family Categories
+# ---------------------------------------------------------------------------
+
+class FamilyCategoryView(APIView):
+    def get(self, request):
+        org = _get_user_organization(request.user, request=request)
+        qs = (
+            FamilyCategory.objects.filter(
+                Q(organization=org) | Q(organization__isnull=True)
+            )
+            if org
+            else FamilyCategory.objects.filter(organization__isnull=True)
+        )
+
+        if not qs.exists():
+            default_income = ["Salary", "Freelance", "Business Profit", "Investments", "Gifts / Allowance", "Rental Income", "Other Income"]
+            default_expense = ["Groceries", "Utilities", "Rent / Mortgage", "Transportation", "Dining / Food", "Healthcare", "Education", "Entertainment", "Personal Care", "Shopping", "Miscellaneous"]
+            for name in default_income:
+                FamilyCategory.objects.create(name=name, type="INCOME", organization=org)
+            for name in default_expense:
+                FamilyCategory.objects.create(name=name, type="EXPENSE", organization=org)
+            qs = (
+                FamilyCategory.objects.filter(
+                    Q(organization=org) | Q(organization__isnull=True)
+                )
+                if org
+                else FamilyCategory.objects.filter(organization__isnull=True)
+            )
+
+        cat_type = request.query_params.get("type")
+        if cat_type and cat_type.upper() in ("INCOME", "EXPENSE"):
+            qs = qs.filter(type=cat_type.upper())
+        return Response(FamilyCategorySerializer(qs, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        org = _get_user_organization(request.user, request=request)
+        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        if "type" in data and isinstance(data["type"], str):
+            data["type"] = data["type"].upper()
+        serializer = FamilyCategorySerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        cat = serializer.save(organization=org)
+        return Response(FamilyCategorySerializer(cat).data, status=status.HTTP_201_CREATED)
+
+    def patch(self, request, id):
+        org = _get_user_organization(request.user, request=request)
+        try:
+            cat = FamilyCategory.objects.get(id=id)
+        except FamilyCategory.DoesNotExist:
+            return Response({"detail": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = FamilyCategorySerializer(cat, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, id):
+        try:
+            cat = FamilyCategory.objects.get(id=id)
+        except FamilyCategory.DoesNotExist:
+            return Response({"detail": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
+        cat.delete()
+        return Response(status=status.HTTP_200_OK)
 
 
 # ---------------------------------------------------------------------------
@@ -93,10 +162,84 @@ class FamilyTransactionView(APIView):
 
     def post(self, request):
         org = _get_user_organization(request.user, request=request)
-        serializer = FamilyTransactionSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        tx = serializer.save(organization=org, created_by=request.user)
-        return Response(FamilyTransactionSerializer(tx).data, status=status.HTTP_201_CREATED)
+        raw_data = request.data
+
+        items_list = []
+        top_type = "EXPENSE"
+        top_date = None
+        top_remarks = ""
+
+        if isinstance(raw_data, list):
+            items_list = raw_data
+        elif isinstance(raw_data, dict):
+            top_type = raw_data.get("transaction_type") or "EXPENSE"
+            top_date = raw_data.get("date") or raw_data.get("transaction_date")
+            top_remarks = raw_data.get("remarks") or raw_data.get("description") or ""
+
+            if "items" in raw_data and isinstance(raw_data["items"], list) and len(raw_data["items"]) > 0:
+                items_list = raw_data["items"]
+            else:
+                items_list = [raw_data]
+
+        created_txs = []
+        with transaction.atomic():
+            for item in items_list:
+                if not isinstance(item, dict):
+                    continue
+
+                tx_type = item.get("transaction_type") or top_type
+                tx_date = item.get("transaction_date") or item.get("date") or top_date
+                if not tx_date:
+                    tx_date = timezone.now().date()
+
+                amount = float(item.get("amount") or item.get("price") or item.get("row_total") or 0)
+                if amount <= 0:
+                    continue
+
+                cat_val = item.get("category")
+                cat_str = ""
+                if isinstance(cat_val, dict):
+                    cat_str = cat_val.get("name") or ""
+                elif isinstance(cat_val, str):
+                    cat_str = cat_val
+                elif cat_val is not None:
+                    try:
+                        cat_obj = FamilyCategory.objects.filter(id=int(cat_val)).first()
+                        if cat_obj:
+                            cat_str = cat_obj.name
+                    except (ValueError, TypeError):
+                        cat_str = str(cat_val)
+
+                if not cat_str:
+                    cat_str = item.get("name") or "General"
+
+                member_id = item.get("member")
+                if isinstance(member_id, dict):
+                    member_id = member_id.get("id") or member_id.get("value")
+
+                scope = item.get("scope") or "PERSONAL"
+
+                tx_data = {
+                    "transaction_type": tx_type.upper(),
+                    "category": cat_str,
+                    "amount": amount,
+                    "transaction_date": tx_date,
+                    "payment_method": item.get("payment_method") or "CASH",
+                    "scope": scope,
+                    "is_private": bool(item.get("is_private", False)),
+                    "notes": item.get("notes") or item.get("remarks") or item.get("name") or top_remarks,
+                    "member": member_id,
+                }
+
+                serializer = FamilyTransactionSerializer(data=tx_data)
+                serializer.is_valid(raise_exception=True)
+                tx_obj = serializer.save(organization=org, created_by=request.user)
+                created_txs.append(FamilyTransactionSerializer(tx_obj).data)
+
+        return Response(
+            created_txs if len(created_txs) > 1 else (created_txs[0] if created_txs else "Transaction created"),
+            status=status.HTTP_201_CREATED,
+        )
 
     def patch(self, request, id):
         org = _get_user_organization(request.user, request=request)

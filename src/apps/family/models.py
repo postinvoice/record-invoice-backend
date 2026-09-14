@@ -171,3 +171,30 @@ class FamilyBudget(models.Model):
 
     def __str__(self):
         return f"{self.category} ({self.month}): {self.limit_amount}"
+
+
+class FamilyCategory(models.Model):
+    TYPE_CHOICES = [
+        ("INCOME", "Income"),
+        ("EXPENSE", "Expense"),
+    ]
+
+    organization = models.ForeignKey(
+        "account.Organization",
+        on_delete=models.CASCADE,
+        related_name="family_categories",
+        null=True,
+        blank=True,
+    )
+    name = models.CharField(max_length=200)
+    description = models.TextField(null=True, blank=True)
+    type = models.CharField(max_length=20, choices=TYPE_CHOICES, default="EXPENSE")
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"account_data"."family_category"'
+        ordering = ["name"]
+
+    def __str__(self):
+        return f"{self.name} ({self.type})"

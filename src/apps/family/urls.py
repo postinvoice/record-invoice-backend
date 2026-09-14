@@ -5,10 +5,13 @@ from apps.family.views import (
     FamilyInvestmentView,
     FamilyBudgetView,
     FamilySummaryView,
+    FamilyCategoryView,
 )
 
 urlpatterns = [
     path("summary/", FamilySummaryView.as_view()),
+    path("categories/", FamilyCategoryView.as_view()),
+    path("categories/<int:id>/", FamilyCategoryView.as_view()),
     path("members/", FamilyMemberView.as_view()),
     path("members/<int:id>/", FamilyMemberView.as_view()),
     path("transactions/", FamilyTransactionView.as_view()),
