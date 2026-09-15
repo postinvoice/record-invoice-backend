@@ -2941,8 +2941,6 @@ class OrganizationListCreateView(APIView):
         memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
         active_memberships = [m for m in memberships if not m.organization.archive]
 
-            memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
-
         data = []
         active_org_id = user.active_organization_id or (user.active_organization.id if getattr(user, "active_organization", None) else None)
         for m in memberships:
