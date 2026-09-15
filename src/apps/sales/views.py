@@ -2752,6 +2752,7 @@ class OrganizationSwitchView(APIView):
                     "message": "Already active on this organization",
                     "organization_id": organization.id,
                     "organization_name": organization.name,
+                    "account_type": organization.account_type,
                     "prompt_pin_creation": False,
                 },
                 status=status.HTTP_200_OK,
