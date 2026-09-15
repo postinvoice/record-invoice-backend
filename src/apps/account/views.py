@@ -1502,9 +1502,6 @@ class MyOrganizationsView(APIView):
 
         memberships = OrganizationMember.objects.filter(user=user).exclude(organization__account_type="FRIEND").select_related("organization")
 
-                user.save(update_fields=["active_organization"])
-            memberships = OrganizationMember.objects.filter(user=user).exclude(organization__account_type="FRIEND").select_related("organization")
-
         data = []
         for m in memberships:
             org = m.organization
@@ -2323,9 +2320,6 @@ class GoogleCallbackView(APIView):
                 user_updated = True
             if user_updated:
                 user.save()
-
-            # Ensure owned organization exists if user has none
-                user.save(update_fields=["active_organization"])
 
         # Dispatch background thread for pending invites so OAuth login API returns fast
         import threading
