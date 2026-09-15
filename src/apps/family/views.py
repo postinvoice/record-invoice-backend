@@ -217,7 +217,7 @@ class FamilyTransactionView(APIView):
                         cat_str = str(cat_val)
 
                 if not cat_str:
-                    cat_str = item.get("name") or "General"
+                    cat_str = item.get("name") or item.get("title") or ""
 
                 member_id = item.get("member")
                 if isinstance(member_id, dict):
