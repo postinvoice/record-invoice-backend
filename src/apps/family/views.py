@@ -142,7 +142,13 @@ class FamilyMemberView(APIView):
 class FamilyTransactionView(APIView):
     def get(self, request):
         org = _get_user_organization(request.user, request=request)
-        qs = FamilyTransaction.objects.filter(organization=org) if org else FamilyTransaction.objects.none()
+        qs = (
+            FamilyTransaction.objects.filter(organization=org).filter(
+                Q(created_by=request.user) | Q(scope="SHARED")
+            )
+            if org
+            else FamilyTransaction.objects.none()
+        )
         transaction_type = request.query_params.get("transaction_type")
         if transaction_type in ("INCOME", "EXPENSE"):
             qs = qs.filter(transaction_type=transaction_type)
@@ -348,7 +354,9 @@ class FamilySummaryView(APIView):
 
         all_members = FamilyMember.objects.filter(organization=org)
 
-        transactions = FamilyTransaction.objects.filter(organization=org, is_private=False)
+        transactions = FamilyTransaction.objects.filter(organization=org, is_private=False).filter(
+            Q(created_by=request.user) | Q(scope="SHARED")
+        )
         investments = FamilyInvestment.objects.filter(organization=org, is_private=False)
 
         income_total = transactions.filter(transaction_type="INCOME").aggregate(

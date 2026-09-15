@@ -23,7 +23,7 @@ class FriendGroup(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = '"account_data"."friend_group"'
+        db_table = '"friends_data"."friend_group"'
         ordering = ["-created_at"]
 
     def __str__(self):
@@ -59,7 +59,7 @@ class FriendMember(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = '"account_data"."friend_member"'
+        db_table = '"friends_data"."friend_member"'
         ordering = ["-created_at"]
 
     def __str__(self):
@@ -111,7 +111,7 @@ class FriendExpense(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = '"account_data"."friend_expense"'
+        db_table = '"friends_data"."friend_expense"'
         ordering = ["-expense_date", "-created_at"]
 
     def __str__(self):
@@ -137,7 +137,7 @@ class FriendExpenseShare(models.Model):
     share_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
 
     class Meta:
-        db_table = '"account_data"."friend_expense_share"'
+        db_table = '"friends_data"."friend_expense_share"'
         unique_together = [("expense", "friend")]
         ordering = ["id"]
 
@@ -182,7 +182,7 @@ class FriendSettlement(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = '"account_data"."friend_settlement"'
+        db_table = '"friends_data"."friend_settlement"'
         ordering = ["-settlement_date"]
 
     def __str__(self):

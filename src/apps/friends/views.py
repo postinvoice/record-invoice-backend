@@ -23,8 +23,10 @@ from apps.friends.serializers import (
 
 def _get_user_organization(user, request=None):
     org = get_active_organization(user, request=request)
-    if not org or getattr(org, "account_type", "") == "FRIEND":
-        org = Organization.objects.filter(user=user, archive=False).exclude(account_type="FRIEND").first()
+    if not org:
+        org = Organization.objects.filter(user=user, archive=False, account_type="FRIEND").first()
+        if not org:
+            org = Organization.objects.filter(user=user, archive=False).first()
     return org
 
 

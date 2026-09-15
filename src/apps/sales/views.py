@@ -2817,7 +2817,9 @@ class OrganizationSwitchView(APIView):
                 organization.is_default = True
                 organization.save(update_fields=["is_default"])
             request.user.active_organization = organization
-            request.user.save(update_fields=["active_organization"])
+        from apps.account.models import OrganizationMember
+        member = OrganizationMember.objects.filter(organization=organization, user=request.user).first()
+        role = member.role if member else ("OWNER" if organization.user_id == request.user.id else "MEMBER")
 
         return Response(
             {
@@ -2826,6 +2828,8 @@ class OrganizationSwitchView(APIView):
                 "organization_name": organization.name,
                 "portfolio_id": organization.id,
                 "portfolio_name": organization.name,
+                "account_type": organization.account_type,
+                "role": role,
                 "prompt_pin_creation": False,
             },
             status=status.HTTP_200_OK

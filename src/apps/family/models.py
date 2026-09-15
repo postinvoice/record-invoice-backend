@@ -36,7 +36,7 @@ class FamilyMember(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = '"account_data"."family_member"'
+        db_table = '"family_data"."family_member"'
         ordering = ["-created_at"]
 
     def __str__(self):
@@ -83,7 +83,7 @@ class FamilyTransaction(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
-        db_table = '"account_data"."family_transaction"'
+        db_table = '"family_data"."family_transaction"'
         ordering = ["-transaction_date"]
 
     def __str__(self):
@@ -133,7 +133,7 @@ class FamilyInvestment(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = '"account_data"."family_investment"'
+        db_table = '"family_data"."family_investment"'
         ordering = ["-created_at"]
 
     @property
@@ -165,7 +165,7 @@ class FamilyBudget(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = '"account_data"."family_budget"'
+        db_table = '"family_data"."family_budget"'
         unique_together = [("organization", "month", "category")]
         ordering = ["month", "category"]
 
@@ -193,7 +193,7 @@ class FamilyCategory(models.Model):
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:
-        db_table = '"account_data"."family_category"'
+        db_table = '"family_data"."family_category"'
         ordering = ["name"]
 
     def __str__(self):

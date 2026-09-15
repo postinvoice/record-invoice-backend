@@ -138,28 +138,34 @@ class FriendExpenseSerializer(serializers.ModelSerializer):
     # Split computation helpers
     # ------------------------------------------------------------------
 
-    def _compute_shares(self, validated_data):
+    def _compute_shares(self, validated_data, instance=None):
         """Return list of {friend_id, share_value, share_amount} for the expense."""
-        split_type = validated_data.get("split_type", "EQUAL")
-        amount = validated_data.get("amount")
-        group = validated_data.get("group")
+        split_type = validated_data.get("split_type", instance.split_type if instance else "EQUAL")
+        amount = validated_data.get("amount", instance.amount if instance else Decimal("0"))
+        if amount is not None and not isinstance(amount, Decimal):
+            amount = Decimal(str(amount))
+        group = validated_data.get("group", instance.group if instance else None)
         participants = validated_data.pop("participants", None)
         splits = validated_data.pop("splits", None)
 
         active_members = list(
             FriendMember.objects.filter(group=group, is_active=True).order_by("id")
-        )
+        ) if group else []
 
         if split_type == "EQUAL":
+            if participants is None and instance:
+                existing_friend_ids = list(instance.shares.values_list("friend_id", flat=True))
+                if existing_friend_ids:
+                    participants = existing_friend_ids
+
             if not participants:
                 targets = active_members
             else:
                 targets = [m for m in active_members if m.id in participants]
-                # Include any provided friend ids not in the active list
                 missing = [fid for fid in participants if fid not in [m.id for m in targets]]
                 if missing:
                     targets.extend(
-                        FriendMember.objects.filter(group=group, id__in=missing)
+                        FriendMember.objects.filter(id__in=missing)
                     )
             if not targets:
                 return []
@@ -170,7 +176,6 @@ class FriendExpenseSerializer(serializers.ModelSerializer):
             for i, member in enumerate(targets):
                 share_amount = base
                 if i == 0 and remainder != 0:
-                    # Add rounding remainder to the first participant
                     share_amount = base + remainder
                 result.append(
                     {
@@ -182,17 +187,21 @@ class FriendExpenseSerializer(serializers.ModelSerializer):
             return result
 
         if not splits:
-            raise serializers.ValidationError(
-                {"splits": "Splits are required for non-equal split types."}
-            )
+            if instance and instance.shares.exists():
+                existing_shares = instance.shares.all()
+                splits = [{"friend": s.friend_id, "value": s.share_value} for s in existing_shares]
+            else:
+                raise serializers.ValidationError(
+                    {"splits": "Splits are required for non-equal split types."}
+                )
 
         friend_ids = [int(s.get("friend")) for s in splits]
-        members = FriendMember.objects.filter(group=group, id__in=friend_ids)
+        members = FriendMember.objects.filter(id__in=friend_ids)
         members_by_id = {m.id: m for m in members}
 
         result = []
         if split_type == "UNEQUAL":
-            total = sum(s.get("value", 0) for s in splits)
+            total = sum(Decimal(str(s.get("value", 0))) for s in splits)
             if total != amount:
                 raise serializers.ValidationError(
                     {"splits": "The sum of the split amounts must equal the expense amount."}
@@ -203,17 +212,18 @@ class FriendExpenseSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError(
                         {"splits": f"Friend {fid} does not belong to this group."}
                     )
+                val = Decimal(str(s.get("value", 0)))
                 result.append(
                     {
                         "friend_id": fid,
-                        "share_value": s.get("value", 0),
-                        "share_amount": s.get("value", 0),
+                        "share_value": val,
+                        "share_amount": val,
                     }
                 )
             return result
 
         if split_type == "SHARES":
-            total_shares = sum(s.get("value", 0) for s in splits)
+            total_shares = sum(Decimal(str(s.get("value", 0))) for s in splits)
             if total_shares <= 0:
                 raise serializers.ValidationError(
                     {"splits": "Total shares must be greater than zero."}
@@ -224,20 +234,21 @@ class FriendExpenseSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError(
                         {"splits": f"Friend {fid} does not belong to this group."}
                     )
-                share_amount = (amount * s.get("value", 0) / total_shares).quantize(
+                val = Decimal(str(s.get("value", 0)))
+                share_amount = (amount * val / total_shares).quantize(
                     Decimal("0.01")
                 )
                 result.append(
                     {
                         "friend_id": fid,
-                        "share_value": s.get("value", 0),
+                        "share_value": val,
                         "share_amount": share_amount,
                     }
                 )
             return result
 
         if split_type == "PERCENTAGE":
-            total_percent = sum(s.get("value", 0) for s in splits)
+            total_percent = sum(Decimal(str(s.get("value", 0))) for s in splits)
             if total_percent != 100:
                 raise serializers.ValidationError(
                     {"splits": "Percentages must add up to 100."}
@@ -248,13 +259,14 @@ class FriendExpenseSerializer(serializers.ModelSerializer):
                     raise serializers.ValidationError(
                         {"splits": f"Friend {fid} does not belong to this group."}
                     )
-                share_amount = (amount * s.get("value", 0) / 100).quantize(
+                val = Decimal(str(s.get("value", 0)))
+                share_amount = (amount * val / 100).quantize(
                     Decimal("0.01")
                 )
                 result.append(
                     {
                         "friend_id": fid,
-                        "share_value": s.get("value", 0),
+                        "share_value": val,
                         "share_amount": share_amount,
                     }
                 )
@@ -279,12 +291,14 @@ class FriendExpenseSerializer(serializers.ModelSerializer):
         return expense
 
     def update(self, instance, validated_data):
-        share_data = self._compute_shares(validated_data) if (
+        should_recompute = (
             "amount" in validated_data
             or "split_type" in validated_data
             or "participants" in validated_data
             or "splits" in validated_data
-        ) else None
+            or "group" in validated_data
+        )
+        share_data = self._compute_shares(validated_data, instance=instance) if should_recompute else None
         instance = super().update(instance, validated_data)
         if share_data is not None:
             self._save_shares(instance, share_data)
