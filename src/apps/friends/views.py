@@ -194,10 +194,22 @@ class FriendExpenseView(APIView):
 
     def post(self, request):
         org = _get_user_organization(request.user, request=request)
-        serializer = FriendExpenseSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        expense = serializer.save(organization=org, created_by=request.user)
-        return Response(FriendExpenseSerializer(expense).data, status=status.HTTP_201_CREATED)
+        
+        is_many = isinstance(request.data, list)
+        items_data = request.data if is_many else [request.data]
+        
+        created_expenses = []
+        from django.db import transaction
+        with transaction.atomic():
+            for item in items_data:
+                serializer = FriendExpenseSerializer(data=item)
+                serializer.is_valid(raise_exception=True)
+                expense = serializer.save(organization=org, created_by=request.user)
+                created_expenses.append(FriendExpenseSerializer(expense).data)
+                
+        if is_many:
+            return Response(created_expenses, status=status.HTTP_201_CREATED)
+        return Response(created_expenses[0] if created_expenses else {}, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
         org = _get_user_organization(request.user, request=request)
