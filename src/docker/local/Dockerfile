@@ -1,22 +1,14 @@
-FROM python:3.11-alpine
-
-
+FROM python:3.11-slim
 WORKDIR /app/
 
-# You should include apk commands in your Dockerfile when your Python application has dependencies on system libraries or tools that are not included in the base Python image. These dependencies are typically required for certain Python packages with C extensions or for the correct functioning of your application.
-
-# Here's an example scenario:
-
-# Let's say your Python application uses the PostgreSQL database, and you are using a Python package like psycopg2 as a database adapter. psycopg2 has some system-level dependencies, and you need to ensure those dependencies are present in your Docker image.
-
-RUN apk update \
-    && apk add --no-cache \
+# Use apt-get for Debian-based slim image to avoid musl-libc compatibility issues with python wheels (like cffi and cryptography).
+RUN apt-get update && apt-get install -y --no-install-recommends \
     tzdata make \
-    gcc g++ musl-dev libffi-dev openssl-dev \
-    curl cargo \
-    python3-dev jpeg-dev zlib-dev rust \
-    postgresql-dev 
-
+    gcc g++ libc-dev libffi-dev libssl-dev \
+    curl \
+    python3-dev libjpeg-dev zlib1g-dev \
+    libpq-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 
 # Copy the rest of your application code into the container
