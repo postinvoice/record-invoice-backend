@@ -349,6 +349,9 @@ class UserRegistrationAndAuthTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertTrue(response.data.get("otp_required"))
         self.assertEqual(response.data.get("email"), "newuser@gmail.com")
+        from django.conf import settings
+        if settings.DEBUG:
+            self.assertIn("otp", response.data)
 
         # Check user created
         user = User.objects.filter(email="newuser@gmail.com").first()
