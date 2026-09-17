@@ -5,7 +5,7 @@ from pathlib import Path
 
 from .settings import *
 
-DEBUG = os.environ.get("DEBUG", default=1)
+DEBUG = True
 ALLOWED_HOSTS = ["*"]
 from corsheaders.defaults import default_headers
 
