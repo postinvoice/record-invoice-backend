@@ -1,4 +1,7 @@
-from datetime import datetime
+import csv
+import io
+import json
+from datetime import datetime, date as datetime_date
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
@@ -26,6 +29,12 @@ def parse_date_value(date_val):
             date_val = timezone.make_aware(date_val)
         return date_val, str(nepali_date.from_datetime_date(date_val.date()))
 
+    if isinstance(date_val, datetime_date):
+        current_time = timezone.localtime(timezone.now()).time()
+        dt_naive = datetime.combine(date_val, current_time)
+        dt_aware = timezone.make_aware(dt_naive)
+        return dt_aware, str(nepali_date.from_datetime_date(date_val))
+
     if isinstance(date_val, str):
         date_str = date_val.strip()
         dt = parse_datetime(date_str)
@@ -43,6 +52,79 @@ def parse_date_value(date_val):
 
     now = timezone.localtime(timezone.now())
     return now, str(nepali_date.from_datetime_date(now.date()))
+
+
+def parse_uploaded_file_data(file_obj):
+    filename = getattr(file_obj, "name", "").lower()
+    raw_data = []
+
+    if filename.endswith((".xlsx", ".xls")):
+        try:
+            import openpyxl
+            wb = openpyxl.load_workbook(file_obj, data_only=True)
+            sheet = wb.active
+            rows = list(sheet.iter_rows(values_only=True))
+            if rows:
+                header = [str(cell).strip().lower() if cell is not None else "" for cell in rows[0]]
+                for row in rows[1:]:
+                    if not any(row):
+                        continue
+                    row_dict = {}
+                    for idx, cell_val in enumerate(row):
+                        if idx < len(header) and header[idx]:
+                            row_dict[header[idx]] = cell_val if cell_val is not None else ""
+                    raw_data.append(row_dict)
+        except Exception:
+            file_obj.seek(0)
+            try:
+                import zipfile, xml.etree.ElementTree as ET
+                content = file_obj.read()
+                with zipfile.ZipFile(io.BytesIO(content)) as z:
+                    strings = []
+                    if "xl/sharedStrings.xml" in z.namelist():
+                        tree = ET.fromstring(z.read("xl/sharedStrings.xml"))
+                        for elem in tree.iter():
+                            if elem.tag.endswith("t") and elem.text:
+                                strings.append(elem.text)
+                    sheet_tree = ET.fromstring(z.read("xl/worksheets/sheet1.xml"))
+                    ns = {"ns": "http://schemas.openxmlformats.org/spreadsheetml/2006/main"}
+                    all_rows = []
+                    for row in sheet_tree.findall(".//ns:row", ns) or sheet_tree.findall(".//row"):
+                        row_vals = []
+                        for cell in row.findall(".//ns:c", ns) or row.findall(".//c"):
+                            t = cell.attrib.get("t")
+                            v_elem = cell.find("ns:v", ns) if cell.find("ns:v", ns) is not None else cell.find("v")
+                            val = v_elem.text if v_elem is not None else ""
+                            if t == "s" and val.isdigit():
+                                idx = int(val)
+                                val = strings[idx] if idx < len(strings) else val
+                            row_vals.append(val)
+                        if any(row_vals):
+                            all_rows.append(row_vals)
+                    if all_rows:
+                        header = [str(h).strip().lower() for h in all_rows[0]]
+                        for row in all_rows[1:]:
+                            r_dict = {}
+                            for idx, val in enumerate(row):
+                                if idx < len(header) and header[idx]:
+                                    r_dict[header[idx]] = val
+                            raw_data.append(r_dict)
+            except Exception:
+                pass
+    elif filename.endswith(".csv"):
+        content = file_obj.read().decode("utf-8-sig", errors="ignore")
+        reader = csv.DictReader(io.StringIO(content))
+        for row in reader:
+            raw_data.append({str(k).strip().lower(): (str(v).strip() if v is not None else "") for k, v in row.items() if k})
+    elif filename.endswith(".json"):
+        content = file_obj.read().decode("utf-8", errors="ignore")
+        parsed = json.loads(content)
+        if isinstance(parsed, list):
+            raw_data = parsed
+        elif isinstance(parsed, dict):
+            raw_data = parsed.get("categories") or parsed.get("items") or parsed.get("expenses") or [parsed]
+
+    return raw_data
 
 
 def resolve_category_id(item):
@@ -91,6 +173,105 @@ class CategoryView(APIView):
         queryset = Category.objects.all()
         serializer = CategorySerializer(queryset, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        items_list = []
+
+        is_single_dict = False
+        if request.FILES:
+            file_obj = next(iter(request.FILES.values()))
+            items_list = parse_uploaded_file_data(file_obj)
+
+        if not items_list and request.data:
+            raw_data = request.data
+            if isinstance(raw_data, list):
+                items_list = raw_data
+            elif isinstance(raw_data, dict):
+                if "categories" in raw_data and isinstance(raw_data["categories"], list):
+                    items_list = raw_data["categories"]
+                elif "items" in raw_data and isinstance(raw_data["items"], list):
+                    items_list = raw_data["items"]
+                elif "expenses" in raw_data and isinstance(raw_data["expenses"], list):
+                    items_list = raw_data["expenses"]
+                elif "data" in raw_data and isinstance(raw_data["data"], list):
+                    items_list = raw_data["data"]
+                else:
+                    items_list = [raw_data]
+                    is_single_dict = True
+
+        if not items_list:
+            return Response({"error": "No valid category data or file provided"}, status=status.HTTP_400_BAD_REQUEST)
+
+        valid_types = {"Business", "Personal", "Household", "Lifestyle", "Kids", "General"}
+        created_categories = []
+        created_expenses = []
+
+        active_org = get_active_organization(request.user, request=request)
+
+        for item in items_list:
+            if not isinstance(item, dict):
+                continue
+
+            name = item.get("name") or item.get("category_name") or item.get("category") or item.get("category name") or item.get("title")
+            if not name or not str(name).strip():
+                continue
+
+            name_str = str(name).strip()
+            cat_type = item.get("category_type") or item.get("category type") or item.get("type") or "Business"
+            if isinstance(cat_type, str):
+                cat_type = cat_type.strip().capitalize()
+            if cat_type not in valid_types:
+                cat_type = "General"
+
+            desc = item.get("description") or item.get("remarks") or name_str
+
+            cat_obj, created = Category.objects.get_or_create(
+                name__iexact=name_str,
+                defaults={
+                    "name": name_str,
+                    "description": str(desc),
+                    "category_type": cat_type,
+                }
+            )
+
+            if cat_obj not in created_categories:
+                created_categories.append(cat_obj)
+
+            price_val = item.get("price") or item.get("amount") or item.get("total_amount") or item.get("row_total")
+            if price_val is not None:
+                try:
+                    price_float = float(price_val)
+                    item_date_val = item.get("date")
+                    dt_aware, bs_date = parse_date_value(item_date_val)
+                    expense_title = item.get("title") or item.get("name") or name_str
+                    expense_remarks = item.get("remarks") or ""
+
+                    expense_obj = Expense.objects.create(
+                        name=name_str,
+                        price=price_float,
+                        total_amount=price_float,
+                        user=request.user,
+                        organization=active_org,
+                        date=dt_aware,
+                        bs_date=bs_date,
+                        title=expense_title,
+                        remarks=expense_remarks,
+                        shipping_charge=str(item.get("shipping_charge") or 0),
+                        category=cat_obj,
+                        description=str(item.get("description") or ""),
+                    )
+                    created_expenses.append(expense_obj)
+                except (ValueError, TypeError):
+                    pass
+
+        if is_single_dict and created_categories:
+            return Response(CategorySerializer(created_categories[0]).data, status=status.HTTP_201_CREATED)
+
+        serializer = CategorySerializer(created_categories, many=True)
+        return Response(
+            serializer.data,
+            status=status.HTTP_201_CREATED,
+        )
 
 
 class ExpenseView(APIView):

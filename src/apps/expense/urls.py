@@ -8,4 +8,5 @@ urlpatterns = [
     path("expense/", ExpenseView.as_view()),
     path("expense/<int:pk>/", ExpenseView.as_view()),
     path("categories/", CategoryView.as_view()),
+    path("categories", CategoryView.as_view()),
 ]

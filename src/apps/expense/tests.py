@@ -22,7 +22,7 @@ class ExpenseViewTestCase(TestCase):
         self.category = Category.objects.create(
             name="Food", description="Food & Dining", category_type="General"
         )
-        self.org = Organization.objects.create(name="Test Org", owner=self.user)
+        self.org = Organization.objects.create(name="Test Org", user=self.user, created_by=self.user)
         OrganizationMember.objects.create(
             organization=self.org, user=self.user, role="OWNER"
         )
@@ -80,7 +80,7 @@ class ExpenseViewTestCase(TestCase):
         )
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(Expense.objects.count(), 2)
-        expenses = Expense.objects.filter(user=self.user, organization__isnull=True)
+        expenses = Expense.objects.filter(user=self.user)
         self.assertEqual(expenses.count(), 2)
 
     def test_post_single_expense_dict_directly(self):
@@ -100,4 +100,60 @@ class ExpenseViewTestCase(TestCase):
         exp = Expense.objects.get(name="Taxi")
         self.assertEqual(exp.price, 12.0)
         self.assertEqual(exp.category.name, "Travel")
+
+    def test_post_category_view(self):
+        payload = [
+            {"name": "Marketing", "category_type": "Business", "description": "Ads & Promotion"},
+            {"name": "Software", "category_type": "Business", "description": "SaaS tools"},
+        ]
+        response = self.client.post(
+            "/api/expense/categories/",
+            payload,
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(Category.objects.filter(name="Marketing").exists())
+        self.assertTrue(Category.objects.filter(name="Software").exists())
+
+    def test_post_category_excel_upload(self):
+        import io
+        import openpyxl
+        from django.core.files.uploadedfile import SimpleUploadedFile
+
+        wb = openpyxl.Workbook()
+        ws = wb.active
+        ws.append(["Name", "Category Type", "Description", "Price"])
+        ws.append(["Office Supplies", "Business", "Stationery", 150.0])
+        
+        file_stream = io.BytesIO()
+        wb.save(file_stream)
+        file_stream.seek(0)
+
+        uploaded_file = SimpleUploadedFile(
+            "expenses.xlsx",
+            file_stream.getvalue(),
+            content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        )
+
+        response = self.client.post(
+            "/api/expense/categories/",
+            {"file": uploaded_file},
+            format="multipart",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertTrue(Category.objects.filter(name="Office Supplies").exists())
+        self.assertTrue(Expense.objects.filter(name="Office Supplies").exists())
+
+    def test_post_single_category_dict(self):
+        payload = {"name": "Utilities", "category_type": "Personal", "description": "Electric bill"}
+        response = self.client.post(
+            "/api/expense/categories/",
+            payload,
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertIsInstance(response.data, dict)
+        self.assertEqual(response.data["name"], "Utilities")
+
+
 

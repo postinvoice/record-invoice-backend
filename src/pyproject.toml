@@ -27,6 +27,7 @@ djangorestframework-simplejwt="^5.3.1"
 setuptools="*"
 django-anymail = {extras = ["resend"], version = "^15.1"}
 firebase-admin = "^7.5.0"
+openpyxl = "^3.1.5"
 
 
 
