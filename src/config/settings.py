@@ -132,6 +132,8 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.TokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",  # Add this
     ],
+    "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.CustomCursorPagination",
+    "PAGE_SIZE": 50,
     #     'DEFAULT_PERMISSION_CLASSES': [
     #     'rest_framework.permissions.IsAuthenticated',
     #         # Other permission classes if any
