@@ -21,6 +21,8 @@ RUN curl -sSL https://install.python-poetry.org | POETRY_HOME=/opt/poetry python
     ln -s /opt/poetry/bin/poetry && \
     poetry config virtualenvs.create false
 
+RUN pip install --no-cache-dir --upgrade pip setuptools wheel cffi cryptography
+
 RUN poetry install --no-root --no-interaction --no-ansi
 
 ENV PYTHONPATH=/app
