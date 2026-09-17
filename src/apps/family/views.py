@@ -280,10 +280,21 @@ class FamilyInvestmentView(APIView):
 
     def post(self, request):
         org = _get_user_organization(request.user, request=request)
-        serializer = FamilyInvestmentSerializer(data=request.data)
-        serializer.is_valid(raise_exception=True)
-        inv = serializer.save(organization=org, created_by=request.user)
-        return Response(FamilyInvestmentSerializer(inv).data, status=status.HTTP_201_CREATED)
+        is_many = isinstance(request.data, list)
+        items_data = request.data if is_many else [request.data]
+        
+        created_investments = []
+        from django.db import transaction
+        with transaction.atomic():
+            for item in items_data:
+                serializer = FamilyInvestmentSerializer(data=item)
+                serializer.is_valid(raise_exception=True)
+                inv = serializer.save(organization=org, created_by=request.user)
+                created_investments.append(FamilyInvestmentSerializer(inv).data)
+                
+        if is_many:
+            return Response(created_investments, status=status.HTTP_201_CREATED)
+        return Response(created_investments[0] if created_investments else {}, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
         org = _get_user_organization(request.user, request=request)
