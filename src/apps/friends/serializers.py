@@ -93,6 +93,12 @@ class FriendExpenseShareSerializer(serializers.ModelSerializer):
 class FriendExpenseSerializer(serializers.ModelSerializer):
     paid_by_name = serializers.CharField(source="paid_by.name", read_only=True)
     group_name = serializers.CharField(source="group.name", read_only=True)
+    group = serializers.PrimaryKeyRelatedField(
+        queryset=FriendGroup.objects.all(), required=False, allow_null=True
+    )
+    paid_by = serializers.PrimaryKeyRelatedField(
+        queryset=FriendMember.objects.all(), required=False, allow_null=True
+    )
     shares = FriendExpenseShareSerializer(many=True, read_only=True)
     # Write-only helpers for computing splits
     participants = serializers.ListField(

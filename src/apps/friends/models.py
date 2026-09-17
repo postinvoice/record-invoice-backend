@@ -92,6 +92,8 @@ class FriendExpense(models.Model):
         FriendGroup,
         on_delete=models.CASCADE,
         related_name="expenses",
+        null=True,
+        blank=True,
     )
     paid_by = models.ForeignKey(
         FriendMember,
