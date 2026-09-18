@@ -7,7 +7,7 @@ from django.db import migrations, models
 class Migration(migrations.Migration):
 
     dependencies = [
-        ('account', '0013_rename_userportfolio_to_organization'),
+        ('account', '0006_userportfolio_alter_draft_unique_together_and_more'),
         ('expense', '0010_alter_expense_port'),
         ('finance', '0005_alter_liability_port_alter_party_port'),
         ('order_management', '0011_alter_order_port'),
@@ -22,27 +22,27 @@ class Migration(migrations.Migration):
                 migrations.AlterField(
                     model_name='client',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='sales_client_port', to='account.Organization'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='sales_client_port', to='account.UserPortfolio'),
                 ),
                 migrations.AlterField(
                     model_name='invoice',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.Organization'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.UserPortfolio'),
                 ),
                 migrations.AlterField(
                     model_name='product',
                     name='port',
-                    field=models.ForeignKey(blank=True, help_text='user portfolio id', null=True, on_delete=django.db.models.deletion.CASCADE, to='account.Organization'),
+                    field=models.ForeignKey(blank=True, help_text='user portfolio id', null=True, on_delete=django.db.models.deletion.CASCADE, to='account.UserPortfolio'),
                 ),
                 migrations.AlterField(
                     model_name='creditnote',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='credit_note_port', to='account.Organization'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='credit_note_port', to='account.UserPortfolio'),
                 ),
                 migrations.AlterField(
                     model_name='invoiceproduct',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.Organization'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, to='account.UserPortfolio'),
                 ),
                 migrations.DeleteModel(
                     name='UserPortfolio',

@@ -53,11 +53,11 @@ services:
       - ./docker/postgres/primary/initdb:/docker-entrypoint-initdb.d:ro
     ports:
       - 5433:5432
-    networks:
-      default:
-        aliases:
-          - db
-          - recinv_db
+    # networks:
+    #   default:
+    #     aliases:
+    #       - db
+    #       - recinv_db
 
   cache:
     image: redis:7.0.4-alpine
@@ -74,11 +74,11 @@ services:
       interval: 3s
       timeout: 3s
       retries: 5
-    networks:
-      default:
-        aliases:
-          - cache
-          - recinv_cache
+    # networks:
+    #   default:
+    #     aliases:
+    #       - cache
+    #       - recinv_cache
 
   worker:
     build:
