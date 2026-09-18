@@ -1620,7 +1620,27 @@ class CreateOrganizationView(APIView):
             role="OWNER",
         )
 
-        request.user.active_organization = org
+        if account_type == "FAMILY":
+            # Create a personal account as well
+            personal_org = Organization.objects.create(
+                user=request.user,
+                created_by=request.user,
+                name=f"{request.user.name}'s Personal",
+                organization_name=f"{request.user.name}'s Personal",
+                business_category="Other",
+                account_type="PERSONAL",
+                email=request.user.email,
+            )
+            OrganizationMember.objects.create(
+                organization=personal_org,
+                user=request.user,
+                role="OWNER",
+            )
+            # Maybe the active organization should be the family one?
+            request.user.active_organization = org
+        else:
+            request.user.active_organization = org
+            
         request.user.save(update_fields=["active_organization"])
 
         data = {
@@ -2107,6 +2127,24 @@ class AcceptInviteView(APIView):
 
             request.user.active_organization = invite.organization
             request.user.save(update_fields=["active_organization"])
+
+            if invite.organization.account_type == "FAMILY":
+                has_personal = Organization.objects.filter(user=request.user, account_type="PERSONAL").exists()
+                if not has_personal:
+                    personal_org = Organization.objects.create(
+                        user=request.user,
+                        created_by=request.user,
+                        name=f"{request.user.name}'s Personal",
+                        organization_name=f"{request.user.name}'s Personal",
+                        business_category="Other",
+                        account_type="PERSONAL",
+                        email=request.user.email,
+                    )
+                    OrganizationMember.objects.create(
+                        organization=personal_org,
+                        user=request.user,
+                        role="OWNER",
+                    )
 
         members_qs = OrganizationMember.objects.filter(organization=invite.organization).select_related("user")
         members_data = []

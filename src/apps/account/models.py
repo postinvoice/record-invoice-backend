@@ -214,6 +214,7 @@ class Organization(models.Model):
         ("FAMILY", "Family"),
         ("FRIEND", "Friend"),
         ("COUPLES", "Couples"),
+        ("PERSONAL", "Personal"),
     ]
 
     account_type = models.CharField(
