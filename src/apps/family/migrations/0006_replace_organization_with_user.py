@@ -62,6 +62,19 @@ def add_new_familybudget_unique_together(apps, schema_editor):
         )
 
 
+def drop_organization_columns(apps, schema_editor):
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute(
+            """
+            ALTER TABLE "family_data"."family_member" DROP COLUMN IF EXISTS "organization_id" CASCADE;
+            ALTER TABLE "family_data"."family_transaction" DROP COLUMN IF EXISTS "organization_id" CASCADE;
+            ALTER TABLE "family_data"."family_investment" DROP COLUMN IF EXISTS "organization_id" CASCADE;
+            ALTER TABLE "family_data"."family_budget" DROP COLUMN IF EXISTS "organization_id" CASCADE;
+            ALTER TABLE "family_data"."family_category" DROP COLUMN IF EXISTS "organization_id" CASCADE;
+            """
+        )
+
+
 def populate_user_from_created_by(apps, schema_editor):
     """
     Copy created_by → user for models that have it.
@@ -170,11 +183,18 @@ class Migration(migrations.Migration):
         # ----------------------------------------------------------------
         # Step 4: Remove organization FK from all models
         # ----------------------------------------------------------------
-        migrations.RemoveField(model_name="familymember", name="organization"),
-        migrations.RemoveField(model_name="familytransaction", name="organization"),
-        migrations.RemoveField(model_name="familyinvestment", name="organization"),
-        migrations.RemoveField(model_name="familybudget", name="organization"),
-        migrations.RemoveField(model_name="familycategory", name="organization"),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunPython(drop_organization_columns, migrations.RunPython.noop),
+            ],
+            state_operations=[
+                migrations.RemoveField(model_name="familymember", name="organization"),
+                migrations.RemoveField(model_name="familytransaction", name="organization"),
+                migrations.RemoveField(model_name="familyinvestment", name="organization"),
+                migrations.RemoveField(model_name="familybudget", name="organization"),
+                migrations.RemoveField(model_name="familycategory", name="organization"),
+            ],
+        ),
 
         # ----------------------------------------------------------------
         # Step 5: Make user non-nullable where required
@@ -232,4 +252,5 @@ class Migration(migrations.Migration):
             ],
         ),
     ]
+
 
