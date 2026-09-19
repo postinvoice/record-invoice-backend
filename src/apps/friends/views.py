@@ -4,7 +4,7 @@ from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 
-from apps.account.models import get_active_organization, Organization, OrganizationInvite
+from apps.account.models import OrganizationInvite
 from apps.account.email import send_organization_invitation_email
 
 from apps.friends.models import (
@@ -21,30 +21,19 @@ from apps.friends.serializers import (
 )
 
 
-def _get_user_organization(user, request=None):
-    org = get_active_organization(user, request=request)
-    if not org:
-        org = Organization.objects.filter(user=user, archive=False, account_type="FRIEND").first()
-        if not org:
-            org = Organization.objects.filter(user=user, archive=False).first()
-    return org
-
-
 # ---------------------------------------------------------------------------
 # Friend Groups (Zones)
 # ---------------------------------------------------------------------------
 
 class FriendGroupView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = FriendGroup.objects.filter(organization=org) if org else FriendGroup.objects.none()
+        qs = FriendGroup.objects.filter(user=request.user)
         return Response(FriendGroupSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
         serializer = FriendGroupSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        group = serializer.save(organization=org, created_by=request.user)
+        group = serializer.save(user=request.user, created_by=request.user)
 
         # Send invitations and create friend members if emails are passed
         raw_invites = request.data.get("invite_emails") or request.data.get("members") or []
@@ -60,7 +49,7 @@ class FriendGroupView(APIView):
                     member_name = name.strip() if name and isinstance(name, str) else email.split("@")[0]
                     # Create FriendMember
                     FriendMember.objects.get_or_create(
-                        organization=org,
+                        user=request.user,
                         group=group,
                         email=email,
                         defaults={
@@ -68,30 +57,25 @@ class FriendGroupView(APIView):
                             "created_by": request.user,
                         },
                     )
-                    # Create Organization Invite & Send Email
-                    if org:
-                        try:
-                            invite, created = OrganizationInvite.objects.get_or_create(
-                                organization=org,
-                                email__iexact=email,
-                                defaults={
-                                    "email": email,
-                                    "invited_by": request.user,
-                                    "role": "MEMBER",
-                                },
-                            )
-                            send_organization_invitation_email(invite)
-                        except Exception as e:
-                            print(f"Error sending friend group invitation to {email}: {e}")
+                    # Send Organisation Invite email
+                    try:
+                        invite, created = OrganizationInvite.objects.get_or_create(
+                            email__iexact=email,
+                            defaults={
+                                "email": email,
+                                "invited_by": request.user,
+                                "role": "MEMBER",
+                            },
+                        )
+                        send_organization_invitation_email(invite)
+                    except Exception as e:
+                        print(f"Error sending friend group invitation to {email}: {e}")
 
         return Response(FriendGroupSerializer(group).data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
-        org = _get_user_organization(request.user, request=request)
-        if not org:
-            return Response({"detail": "No active organization."}, status=status.HTTP_404_NOT_FOUND)
         try:
-            group = FriendGroup.objects.get(id=id, organization=org)
+            group = FriendGroup.objects.get(id=id, user=request.user)
         except FriendGroup.DoesNotExist:
             return Response({"detail": "Group not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = FriendGroupSerializer(group, data=request.data, partial=True)
@@ -100,9 +84,8 @@ class FriendGroupView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            group = FriendGroup.objects.get(id=id, organization=org)
+            group = FriendGroup.objects.get(id=id, user=request.user)
         except FriendGroup.DoesNotExist:
             return Response({"detail": "Group not found."}, status=status.HTTP_404_NOT_FOUND)
         group.delete()
@@ -115,25 +98,22 @@ class FriendGroupView(APIView):
 
 class FriendMemberView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = FriendMember.objects.filter(organization=org) if org else FriendMember.objects.none()
+        qs = FriendMember.objects.filter(user=request.user)
         group_id = request.query_params.get("group")
         if group_id:
             qs = qs.filter(group_id=group_id)
         return Response(FriendMemberSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
         serializer = FriendMemberSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        member = serializer.save(organization=org, created_by=request.user)
+        member = serializer.save(user=request.user, created_by=request.user)
 
         # Auto-send invitation if member has email
-        if member.email and member.email.strip() and org:
+        if member.email and member.email.strip():
             email = member.email.strip()
             try:
                 invite, created = OrganizationInvite.objects.get_or_create(
-                    organization=org,
                     email__iexact=email,
                     defaults={
                         "email": email,
@@ -148,11 +128,8 @@ class FriendMemberView(APIView):
         return Response(FriendMemberSerializer(member).data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
-        org = _get_user_organization(request.user, request=request)
-        if not org:
-            return Response({"detail": "No active organization."}, status=status.HTTP_404_NOT_FOUND)
         try:
-            member = FriendMember.objects.get(id=id, organization=org)
+            member = FriendMember.objects.get(id=id, user=request.user)
         except FriendMember.DoesNotExist:
             return Response({"detail": "Friend not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = FriendMemberSerializer(member, data=request.data, partial=True)
@@ -161,9 +138,8 @@ class FriendMemberView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            member = FriendMember.objects.get(id=id, organization=org)
+            member = FriendMember.objects.get(id=id, user=request.user)
         except FriendMember.DoesNotExist:
             return Response({"detail": "Friend not found."}, status=status.HTTP_404_NOT_FOUND)
         member.delete()
@@ -176,8 +152,7 @@ class FriendMemberView(APIView):
 
 class FriendExpenseView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = FriendExpense.objects.filter(organization=org) if org else FriendExpense.objects.none()
+        qs = FriendExpense.objects.filter(user=request.user)
         group_id = request.query_params.get("group")
         if group_id:
             qs = qs.filter(group_id=group_id)
@@ -193,28 +168,25 @@ class FriendExpenseView(APIView):
         return Response(FriendExpenseSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
-        
         is_many = isinstance(request.data, list)
         items_data = request.data if is_many else [request.data]
-        
+
         created_expenses = []
         from django.db import transaction
         with transaction.atomic():
             for item in items_data:
                 serializer = FriendExpenseSerializer(data=item)
                 serializer.is_valid(raise_exception=True)
-                expense = serializer.save(organization=org, created_by=request.user)
+                expense = serializer.save(user=request.user, created_by=request.user)
                 created_expenses.append(FriendExpenseSerializer(expense).data)
-                
+
         if is_many:
             return Response(created_expenses, status=status.HTTP_201_CREATED)
         return Response(created_expenses[0] if created_expenses else {}, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            expense = FriendExpense.objects.get(id=id, organization=org)
+            expense = FriendExpense.objects.get(id=id, user=request.user)
         except FriendExpense.DoesNotExist:
             return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = FriendExpenseSerializer(expense, data=request.data, partial=True)
@@ -223,9 +195,8 @@ class FriendExpenseView(APIView):
         return Response(FriendExpenseSerializer(expense).data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            expense = FriendExpense.objects.get(id=id, organization=org)
+            expense = FriendExpense.objects.get(id=id, user=request.user)
         except FriendExpense.DoesNotExist:
             return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         expense.delete()
@@ -238,24 +209,21 @@ class FriendExpenseView(APIView):
 
 class FriendSettlementView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = FriendSettlement.objects.filter(organization=org) if org else FriendSettlement.objects.none()
+        qs = FriendSettlement.objects.filter(user=request.user)
         group_id = request.query_params.get("group")
         if group_id:
             qs = qs.filter(group_id=group_id)
         return Response(FriendSettlementSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
         serializer = FriendSettlementSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        settlement = serializer.save(organization=org, created_by=request.user)
+        settlement = serializer.save(user=request.user, created_by=request.user)
         return Response(FriendSettlementSerializer(settlement).data, status=status.HTTP_201_CREATED)
 
     def delete(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            settlement = FriendSettlement.objects.get(id=id, organization=org)
+            settlement = FriendSettlement.objects.get(id=id, user=request.user)
         except FriendSettlement.DoesNotExist:
             return Response({"detail": "Settlement not found."}, status=status.HTTP_404_NOT_FOUND)
         settlement.delete()
@@ -268,21 +236,17 @@ class FriendSettlementView(APIView):
 
 class FriendZoneSummaryView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        if not org:
-            return Response({"detail": "No active organization."}, status=status.HTTP_404_NOT_FOUND)
-
         group_id = request.query_params.get("group")
-        groups = FriendGroup.objects.filter(organization=org)
+        groups = FriendGroup.objects.filter(user=request.user)
         active_group = None
         if group_id:
             active_group = groups.filter(id=group_id).first()
         elif groups.exists():
             active_group = groups.first()
 
-        member_qs = FriendMember.objects.filter(organization=org, is_active=True)
-        expense_qs = FriendExpense.objects.filter(organization=org, is_private=False)
-        settlement_qs = FriendSettlement.objects.filter(organization=org)
+        member_qs = FriendMember.objects.filter(user=request.user, is_active=True)
+        expense_qs = FriendExpense.objects.filter(user=request.user, is_private=False)
+        settlement_qs = FriendSettlement.objects.filter(user=request.user)
 
         if active_group:
             member_qs = member_qs.filter(group=active_group)
@@ -301,7 +265,7 @@ class FriendZoneSummaryView(APIView):
             )
             owed = (
                 FriendExpense.objects.filter(
-                    organization=org, shares__friend=friend, is_private=False
+                    user=request.user, shares__friend=friend, is_private=False
                 )
                 .aggregate(total=Sum("shares__share_amount"))["total"]
                 or 0

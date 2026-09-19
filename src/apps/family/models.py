@@ -13,8 +13,8 @@ class FamilyMember(models.Model):
         ("OTHER", "Other"),
     ]
 
-    organization = models.ForeignKey(
-        "account.Organization",
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="family_members",
     )
@@ -53,8 +53,8 @@ class FamilyTransaction(models.Model):
         ("SHARED", "Shared / Family Group"),
     ]
 
-    organization = models.ForeignKey(
-        "account.Organization",
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="family_transactions",
     )
@@ -103,8 +103,8 @@ class FamilyInvestment(models.Model):
         ("OTHER", "Other"),
     ]
 
-    organization = models.ForeignKey(
-        "account.Organization",
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="family_investments",
     )
@@ -145,8 +145,8 @@ class FamilyInvestment(models.Model):
 
 
 class FamilyBudget(models.Model):
-    organization = models.ForeignKey(
-        "account.Organization",
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="family_budgets",
     )
@@ -166,7 +166,7 @@ class FamilyBudget(models.Model):
 
     class Meta:
         db_table = '"family_data"."family_budget"'
-        unique_together = [("organization", "month", "category")]
+        unique_together = [("user", "month", "category")]
         ordering = ["month", "category"]
 
     def __str__(self):
@@ -179,8 +179,9 @@ class FamilyCategory(models.Model):
         ("EXPENSE", "Expense"),
     ]
 
-    organization = models.ForeignKey(
-        "account.Organization",
+    # Nullable so global default categories (user=None) continue to work
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="family_categories",
         null=True,

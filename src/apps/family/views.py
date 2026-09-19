@@ -1,12 +1,11 @@
-from django.db import models, transaction
-from django.db.models import Sum, Count, Q
+from django.db import transaction
+from django.db.models import Sum, Q
 from django.db.models.functions import TruncMonth
 from django.utils import timezone
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
 
-from apps.account.models import get_active_organization, Organization
 from apps.family.models import (
     FamilyMember,
     FamilyTransaction,
@@ -23,41 +22,26 @@ from apps.family.serializers import (
 )
 
 
-def _get_user_organization(user, request=None):
-    org = get_active_organization(user, request=request)
-    if not org:
-        org = Organization.objects.filter(user=user).first()
-    return org
-
-
 # ---------------------------------------------------------------------------
 # Family Categories
 # ---------------------------------------------------------------------------
 
 class FamilyCategoryView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = (
-            FamilyCategory.objects.filter(
-                Q(organization=org) | Q(organization__isnull=True)
-            )
-            if org
-            else FamilyCategory.objects.filter(organization__isnull=True)
+        # Include global defaults (user=None) alongside user-specific categories
+        qs = FamilyCategory.objects.filter(
+            Q(user=request.user) | Q(user__isnull=True)
         )
 
         if not qs.exists():
             default_income = ["Salary", "Freelance", "Business Profit", "Investments", "Gifts / Allowance", "Rental Income", "Other Income"]
             default_expense = ["Groceries", "Utilities", "Rent / Mortgage", "Transportation", "Dining / Food", "Healthcare", "Education", "Entertainment", "Personal Care", "Shopping", "Miscellaneous"]
             for name in default_income:
-                FamilyCategory.objects.create(name=name, type="INCOME", organization=org)
+                FamilyCategory.objects.create(name=name, type="INCOME", user=request.user)
             for name in default_expense:
-                FamilyCategory.objects.create(name=name, type="EXPENSE", organization=org)
-            qs = (
-                FamilyCategory.objects.filter(
-                    Q(organization=org) | Q(organization__isnull=True)
-                )
-                if org
-                else FamilyCategory.objects.filter(organization__isnull=True)
+                FamilyCategory.objects.create(name=name, type="EXPENSE", user=request.user)
+            qs = FamilyCategory.objects.filter(
+                Q(user=request.user) | Q(user__isnull=True)
             )
 
         cat_type = request.query_params.get("type")
@@ -66,17 +50,15 @@ class FamilyCategoryView(APIView):
         return Response(FamilyCategorySerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
         data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
         if "type" in data and isinstance(data["type"], str):
             data["type"] = data["type"].upper()
         serializer = FamilyCategorySerializer(data=data)
         serializer.is_valid(raise_exception=True)
-        cat = serializer.save(organization=org)
+        cat = serializer.save(user=request.user)
         return Response(FamilyCategorySerializer(cat).data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
             cat = FamilyCategory.objects.get(id=id)
         except FamilyCategory.DoesNotExist:
@@ -101,23 +83,18 @@ class FamilyCategoryView(APIView):
 
 class FamilyMemberView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = FamilyMember.objects.filter(organization=org) if org else FamilyMember.objects.none()
+        qs = FamilyMember.objects.filter(user=request.user)
         return Response(FamilyMemberSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
         serializer = FamilyMemberSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        member = serializer.save(organization=org, created_by=request.user)
+        member = serializer.save(user=request.user, created_by=request.user)
         return Response(FamilyMemberSerializer(member).data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
-        org = _get_user_organization(request.user, request=request)
-        if not org:
-            return Response({"detail": "No active organization."}, status=status.HTTP_404_NOT_FOUND)
         try:
-            member = FamilyMember.objects.get(id=id, organization=org)
+            member = FamilyMember.objects.get(id=id, user=request.user)
         except FamilyMember.DoesNotExist:
             return Response({"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = FamilyMemberSerializer(member, data=request.data, partial=True)
@@ -126,9 +103,8 @@ class FamilyMemberView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            member = FamilyMember.objects.get(id=id, organization=org)
+            member = FamilyMember.objects.get(id=id, user=request.user)
         except FamilyMember.DoesNotExist:
             return Response({"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND)
         member.delete()
@@ -141,14 +117,7 @@ class FamilyMemberView(APIView):
 
 class FamilyTransactionView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = (
-            FamilyTransaction.objects.filter(organization=org).filter(
-                Q(created_by=request.user) | Q(scope="SHARED")
-            )
-            if org
-            else FamilyTransaction.objects.none()
-        )
+        qs = FamilyTransaction.objects.filter(user=request.user)
         transaction_type = request.query_params.get("transaction_type")
         if transaction_type in ("INCOME", "EXPENSE"):
             qs = qs.filter(transaction_type=transaction_type)
@@ -167,7 +136,6 @@ class FamilyTransactionView(APIView):
         return Response(FamilyTransactionSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
         raw_data = request.data
 
         items_list = []
@@ -239,7 +207,7 @@ class FamilyTransactionView(APIView):
 
                 serializer = FamilyTransactionSerializer(data=tx_data)
                 serializer.is_valid(raise_exception=True)
-                tx_obj = serializer.save(organization=org, created_by=request.user)
+                tx_obj = serializer.save(user=request.user, created_by=request.user)
                 created_txs.append(FamilyTransactionSerializer(tx_obj).data)
 
         return Response(
@@ -248,9 +216,8 @@ class FamilyTransactionView(APIView):
         )
 
     def patch(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            tx = FamilyTransaction.objects.get(id=id, organization=org)
+            tx = FamilyTransaction.objects.get(id=id, user=request.user)
         except FamilyTransaction.DoesNotExist:
             return Response({"detail": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = FamilyTransactionSerializer(tx, data=request.data, partial=True)
@@ -259,9 +226,8 @@ class FamilyTransactionView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            tx = FamilyTransaction.objects.get(id=id, organization=org)
+            tx = FamilyTransaction.objects.get(id=id, user=request.user)
         except FamilyTransaction.DoesNotExist:
             return Response({"detail": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND)
         tx.delete()
@@ -274,32 +240,29 @@ class FamilyTransactionView(APIView):
 
 class FamilyInvestmentView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = FamilyInvestment.objects.filter(organization=org) if org else FamilyInvestment.objects.none()
+        qs = FamilyInvestment.objects.filter(user=request.user)
         return Response(FamilyInvestmentSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
         is_many = isinstance(request.data, list)
         items_data = request.data if is_many else [request.data]
-        
+
         created_investments = []
         from django.db import transaction
         with transaction.atomic():
             for item in items_data:
                 serializer = FamilyInvestmentSerializer(data=item)
                 serializer.is_valid(raise_exception=True)
-                inv = serializer.save(organization=org, created_by=request.user)
+                inv = serializer.save(user=request.user, created_by=request.user)
                 created_investments.append(FamilyInvestmentSerializer(inv).data)
-                
+
         if is_many:
             return Response(created_investments, status=status.HTTP_201_CREATED)
         return Response(created_investments[0] if created_investments else {}, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            inv = FamilyInvestment.objects.get(id=id, organization=org)
+            inv = FamilyInvestment.objects.get(id=id, user=request.user)
         except FamilyInvestment.DoesNotExist:
             return Response({"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = FamilyInvestmentSerializer(inv, data=request.data, partial=True)
@@ -308,9 +271,8 @@ class FamilyInvestmentView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            inv = FamilyInvestment.objects.get(id=id, organization=org)
+            inv = FamilyInvestment.objects.get(id=id, user=request.user)
         except FamilyInvestment.DoesNotExist:
             return Response({"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND)
         inv.delete()
@@ -323,19 +285,17 @@ class FamilyInvestmentView(APIView):
 
 class FamilyBudgetView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        qs = FamilyBudget.objects.filter(organization=org) if org else FamilyBudget.objects.none()
+        qs = FamilyBudget.objects.filter(user=request.user)
         month = request.query_params.get("month")
         if month:
             qs = qs.filter(month=month)
         return Response(FamilyBudgetSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        org = _get_user_organization(request.user, request=request)
         serializer = FamilyBudgetSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         budget, created = FamilyBudget.objects.update_or_create(
-            organization=org,
+            user=request.user,
             month=serializer.validated_data.get("month"),
             category=serializer.validated_data.get("category"),
             defaults=serializer.validated_data,
@@ -344,9 +304,8 @@ class FamilyBudgetView(APIView):
         return Response(FamilyBudgetSerializer(budget).data, status=resp_status)
 
     def delete(self, request, id):
-        org = _get_user_organization(request.user, request=request)
         try:
-            budget = FamilyBudget.objects.get(id=id, organization=org)
+            budget = FamilyBudget.objects.get(id=id, user=request.user)
         except FamilyBudget.DoesNotExist:
             return Response({"detail": "Budget not found."}, status=status.HTTP_404_NOT_FOUND)
         budget.delete()
@@ -359,16 +318,9 @@ class FamilyBudgetView(APIView):
 
 class FamilySummaryView(APIView):
     def get(self, request):
-        org = _get_user_organization(request.user, request=request)
-        if not org:
-            return Response({"detail": "No active family."}, status=status.HTTP_404_NOT_FOUND)
-
-        all_members = FamilyMember.objects.filter(organization=org)
-
-        transactions = FamilyTransaction.objects.filter(organization=org, is_private=False).filter(
-            Q(created_by=request.user) | Q(scope="SHARED")
-        )
-        investments = FamilyInvestment.objects.filter(organization=org, is_private=False)
+        all_members = FamilyMember.objects.filter(user=request.user)
+        transactions = FamilyTransaction.objects.filter(user=request.user, is_private=False)
+        investments = FamilyInvestment.objects.filter(user=request.user, is_private=False)
 
         income_total = transactions.filter(transaction_type="INCOME").aggregate(
             total=Sum("amount")
@@ -380,7 +332,7 @@ class FamilySummaryView(APIView):
         invested_total = investments.aggregate(total=Sum("invested_amount"))["total"] or 0
         value_total = investments.aggregate(total=Sum("current_value"))["total"] or 0
 
-        budgets = FamilyBudget.objects.filter(organization=org)
+        budgets = FamilyBudget.objects.filter(user=request.user)
         budget_total = budgets.aggregate(total=Sum("limit_amount"))["total"] or 0
 
         def _category_totals(transaction_type):

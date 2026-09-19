@@ -5,8 +5,8 @@ from django.conf import settings
 class FriendGroup(models.Model):
     """A friend zone / circle that groups shared expenses."""
 
-    organization = models.ForeignKey(
-        "account.Organization",
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="friend_groups",
     )
@@ -33,8 +33,8 @@ class FriendGroup(models.Model):
 class FriendMember(models.Model):
     """A friend belonging to a friend zone."""
 
-    organization = models.ForeignKey(
-        "account.Organization",
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="friend_members",
     )
@@ -76,8 +76,8 @@ class FriendExpense(models.Model):
         ("PERCENTAGE", "Percentage"),
     ]
 
-    organization = models.ForeignKey(
-        "account.Organization",
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="friend_expenses",
     )
@@ -150,8 +150,8 @@ class FriendExpenseShare(models.Model):
 class FriendSettlement(models.Model):
     """A payment settling balances between two friends."""
 
-    organization = models.ForeignKey(
-        "account.Organization",
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="friend_settlements",
     )

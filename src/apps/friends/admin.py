@@ -9,7 +9,7 @@ from apps.friends.models import (
 
 @admin.register(FriendGroup)
 class FriendGroupAdmin(admin.ModelAdmin):
-    list_display = ["name", "organization", "created_by"]
+    list_display = ["name", "user", "created_by"]
     search_fields = ["name"]
 
 
