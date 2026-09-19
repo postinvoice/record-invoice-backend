@@ -3,6 +3,65 @@ from django.conf import settings
 from django.db import migrations, models
 
 
+def drop_old_familybudget_unique_together(apps, schema_editor):
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute(
+            """
+            DO $$
+            DECLARE
+                r RECORD;
+            BEGIN
+                FOR r IN (
+                    SELECT tc.constraint_name
+                    FROM information_schema.table_constraints tc
+                    JOIN information_schema.key_column_usage kcu
+                      ON tc.constraint_name = kcu.constraint_name
+                     AND tc.table_schema = kcu.table_schema
+                    WHERE tc.table_name = 'family_budget'
+                      AND tc.constraint_type = 'UNIQUE'
+                      AND kcu.column_name = 'organization_id'
+                ) LOOP
+                    EXECUTE 'ALTER TABLE "family_data"."family_budget" DROP CONSTRAINT IF EXISTS ' || quote_ident(r.constraint_name);
+                END LOOP;
+
+                FOR r IN (
+                    SELECT indexname
+                    FROM pg_indexes
+                    WHERE tablename = 'family_budget'
+                      AND indexdef LIKE '%organization_id%'
+                ) LOOP
+                    EXECUTE 'DROP INDEX IF EXISTS "family_data".' || quote_ident(r.indexname);
+                END LOOP;
+            END $$;
+            """
+        )
+
+
+def add_new_familybudget_unique_together(apps, schema_editor):
+    if schema_editor.connection.vendor == "postgresql":
+        schema_editor.execute(
+            """
+            DO $$
+            BEGIN
+                IF NOT EXISTS (
+                    SELECT 1
+                    FROM information_schema.table_constraints tc
+                    JOIN information_schema.key_column_usage kcu
+                      ON tc.constraint_name = kcu.constraint_name
+                     AND tc.table_schema = kcu.table_schema
+                    WHERE tc.table_name = 'family_budget'
+                      AND tc.constraint_type = 'UNIQUE'
+                      AND kcu.column_name = 'user_id'
+                ) THEN
+                    ALTER TABLE "family_data"."family_budget"
+                    ADD CONSTRAINT "family_budget_user_id_month_category_uniq"
+                    UNIQUE ("user_id", "month", "category");
+                END IF;
+            END $$;
+            """
+        )
+
+
 def populate_user_from_created_by(apps, schema_editor):
     """
     Copy created_by → user for models that have it.
@@ -31,9 +90,16 @@ class Migration(migrations.Migration):
         # ----------------------------------------------------------------
         # Step 1: Remove old unique_together that references organization
         # ----------------------------------------------------------------
-        migrations.AlterUniqueTogether(
-            name="familybudget",
-            unique_together=set(),
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunPython(drop_old_familybudget_unique_together, migrations.RunPython.noop),
+            ],
+            state_operations=[
+                migrations.AlterUniqueTogether(
+                    name="familybudget",
+                    unique_together=set(),
+                ),
+            ],
         ),
 
         # ----------------------------------------------------------------
@@ -154,8 +220,16 @@ class Migration(migrations.Migration):
         # ----------------------------------------------------------------
         # Step 6: Restore unique_together using user instead of organization
         # ----------------------------------------------------------------
-        migrations.AlterUniqueTogether(
-            name="familybudget",
-            unique_together={("user", "month", "category")},
+        migrations.SeparateDatabaseAndState(
+            database_operations=[
+                migrations.RunPython(add_new_familybudget_unique_together, migrations.RunPython.noop),
+            ],
+            state_operations=[
+                migrations.AlterUniqueTogether(
+                    name="familybudget",
+                    unique_together={("user", "month", "category")},
+                ),
+            ],
         ),
     ]
+
