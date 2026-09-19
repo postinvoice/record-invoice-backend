@@ -617,16 +617,32 @@ def _parse_nepali_number(val: str) -> float:
     except (ValueError, TypeError):
         return 0.0
 
+
 import datetime
 import time
 from apps.family.models import KalimatiScrapeLog, KalimatiPriceHistory
 
+
 def _get_ts():
     return datetime.datetime.now().strftime("%H:%M:%S")
+
+
+def _format_date_ymd(raw_val, default_date):
+    if not raw_val:
+        return str(default_date)
+    nep_to_eng = str.maketrans("०१२३४५६७८९", "0123456789")
+    s = str(raw_val).translate(nep_to_eng).strip()
+    m = re.search(r"(\d{4})[-/\.](\d{1,2})[-/\.](\d{1,2})", s)
+    if m:
+        y, mm, dd = m.group(1), m.group(2).zfill(2), m.group(3).zfill(2)
+        return f"{y}-{mm}-{dd}"
+    return str(default_date)
+
 
 def truncate_old_kalimati_history():
     cutoff = datetime.date.today() - datetime.timedelta(days=10)
     KalimatiPriceHistory.objects.filter(date__lt=cutoff).delete()
+
 
 def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO"):
     lang = "en" if str(lang).lower() == "en" else "np"
@@ -648,20 +664,36 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
     # 2. Check DB History Table for Today
     db_items = list(KalimatiPriceHistory.objects.filter(date=today, lang=lang))
     if db_items and not force:
-        last_log = KalimatiScrapeLog.objects.filter(status="SUCCESS", lang=lang).order_by("-created_at").first()
-        scraped_at_dt = last_log.created_at if last_log else (db_items[0].created_at if db_items and hasattr(db_items[0], "created_at") else None)
+        last_log = (
+            KalimatiScrapeLog.objects.filter(status="SUCCESS", lang=lang)
+            .order_by("-created_at")
+            .first()
+        )
+        scraped_at_dt = (
+            last_log.created_at
+            if last_log
+            else (
+                db_items[0].created_at
+                if db_items and hasattr(db_items[0], "created_at")
+                else None
+            )
+        )
         scraped_at = scraped_at_dt.isoformat() if scraped_at_dt else None
-        scraped_at_formatted = scraped_at_dt.strftime("%Y-%m-%d %H:%M:%S") if scraped_at_dt else None
+        scraped_at_formatted = (
+            scraped_at_dt.strftime("%Y-%m-%d %H:%M:%S") if scraped_at_dt else None
+        )
 
         as_of_date = str(today)
         if last_log and last_log.step_logs:
             for line in last_log.step_logs:
                 if "As of Date BS:" in str(line):
-                    as_of_date = str(line).split("As of Date BS:")[-1].strip()
-                    break
+                    candidate = str(line).split("As of Date BS:")[-1].strip()
+                    if candidate and re.search(r"[0-9०-९]", candidate):
+                        as_of_date = _format_date_ymd(candidate, today)
+                        break
 
         items = _format_history_items(db_items, today, lang)
-        as_of_label = f"As of Date: {as_of_date}" if lang == "en" else f"मिति (As of Date): {as_of_date}"
+        as_of_label = f"As of Date: {as_of_date}"
         data = {
             "success": True,
             "lang": lang,
@@ -690,7 +722,9 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
     scraped_at = now_dt.isoformat()
     scraped_at_formatted = now_dt.strftime("%Y-%m-%d %H:%M:%S")
 
-    logs = [f"[{_get_ts()}] Starting single daily scrape for lang={lang} (today={today}, mode={triggered_by})"]
+    logs = [
+        f"[{_get_ts()}] Starting single daily scrape for lang={lang} (today={today}, mode={triggered_by})"
+    ]
     try:
         scrape_log = KalimatiScrapeLog.objects.create(
             status="IN_PROGRESS",
@@ -709,12 +743,18 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
 
     try:
         if lang == "en":
-            logs.append(f"[{_get_ts()}] Setting language cookie: https://kalimatimarket.gov.np/lang/en")
-            lang_req = urllib.request.Request("https://kalimatimarket.gov.np/lang/en", headers=headers)
+            logs.append(
+                f"[{_get_ts()}] Setting language cookie: https://kalimatimarket.gov.np/lang/en"
+            )
+            lang_req = urllib.request.Request(
+                "https://kalimatimarket.gov.np/lang/en", headers=headers
+            )
             opener.open(lang_req, timeout=10)
         else:
             try:
-                lang_req = urllib.request.Request("https://kalimatimarket.gov.np/lang/np", headers=headers)
+                lang_req = urllib.request.Request(
+                    "https://kalimatimarket.gov.np/lang/np", headers=headers
+                )
                 opener.open(lang_req, timeout=5)
             except Exception:
                 pass
@@ -726,15 +766,34 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
             html = response.read().decode("utf-8")
             logs.append(f"[{_get_ts()}] Downloaded {len(html)} bytes")
 
-            date_match = re.search(r"(संकलित दैनिक थोक मूल्य बारे जानकारी|Daily Wholesale Price Information) - ([^<]+)", html, re.IGNORECASE)
-            date_bs = date_match.group(2).strip() if date_match else ("Daily Wholesale Prices" if lang == "en" else "सोधिएका कृषि उपज थोक मूल्य")
+            date_match = re.search(
+                r"(?:संकलित दैनिक थोक मूल्य बारे जानकारी|Daily Wholesale Price Information|मूल्य जानकारी)\s*[-:]\s*([0-9\-\/२०-९]+|[^<]+)",
+                html,
+                re.IGNORECASE,
+            )
+            extracted_date = date_match.group(1).strip() if date_match else ""
+            if not extracted_date:
+                sec_match = re.search(
+                    r"([0-9]{4}[-/\.][0-9]{1,2}[-/\.][0-9]{1,2}|[०-९]{4}[-/\.][०-९]{1,2}[-/\.][०-९]{1,2})",
+                    html,
+                )
+                extracted_date = sec_match.group(1).strip() if sec_match else ""
+
+            date_bs = _format_date_ymd(extracted_date, today)
             logs.append(f"[{_get_ts()}] As of Date BS: {date_bs}")
 
             rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.DOTALL)
             history_objs = []
             for r in rows:
-                cols = [re.sub(r"<[^>]+>", "", cell).strip() for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", r, re.DOTALL)]
-                if len(cols) >= 5 and cols[0] not in ("कृषि उपज", "Commodity", "Particulars"):
+                cols = [
+                    re.sub(r"<[^>]+>", "", cell).strip()
+                    for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", r, re.DOTALL)
+                ]
+                if len(cols) >= 5 and cols[0] not in (
+                    "कृषि उपज",
+                    "Commodity",
+                    "Particulars",
+                ):
                     commodity = cols[0]
                     unit = cols[1]
                     min_val = _parse_nepali_number(cols[2])
@@ -761,16 +820,28 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
                 history_objs,
                 update_conflicts=True,
                 unique_fields=["commodity", "date", "lang"],
-                update_fields=["unit", "min_price", "max_price", "avg_price", "min_price_str", "max_price_str", "avg_price_str"],
+                update_fields=[
+                    "unit",
+                    "min_price",
+                    "max_price",
+                    "avg_price",
+                    "min_price_str",
+                    "max_price_str",
+                    "avg_price_str",
+                ],
             )
-            logs.append(f"[{_get_ts()}] Saved {len(history_objs)} records to DB table kalimati_price_history")
+            logs.append(
+                f"[{_get_ts()}] Saved {len(history_objs)} records to DB table kalimati_price_history"
+            )
 
             # Truncate data older than 10 days
             truncate_old_kalimati_history()
             logs.append(f"[{_get_ts()}] Truncated price history older than 10 days")
 
             # Format items with 1d, 3d, 7d, 10d changes
-            all_today_db = list(KalimatiPriceHistory.objects.filter(date=today, lang=lang))
+            all_today_db = list(
+                KalimatiPriceHistory.objects.filter(date=today, lang=lang)
+            )
             items = _format_history_items(all_today_db, today, lang)
 
             if scrape_log:
@@ -779,7 +850,7 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
                 scrape_log.step_logs = logs
                 scrape_log.save()
 
-            as_of_label = f"As of Date: {date_bs}" if lang == "en" else f"मिति (As of Date): {date_bs}"
+            as_of_label = f"As of Date: {date_bs}"
             res_data = {
                 "success": True,
                 "lang": lang,
@@ -813,22 +884,23 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
             scrape_log.step_logs = logs
             scrape_log.save()
 
-        fallback_title = "Daily Wholesale Prices" if lang == "en" else "कालीमाटी बजार थोक मूल्य"
+        fallback_date = str(today)
         return {
             "success": False,
             "lang": lang,
             "error": err_msg,
-            "as_of_date": fallback_title,
-            "as_of": fallback_title,
-            "as_of_label": f"As of: {fallback_title}",
+            "as_of_date": fallback_date,
+            "as_of": fallback_date,
+            "as_of_label": f"As of Date: {fallback_date}",
             "scraped_at": scraped_at,
             "scraped_at_formatted": scraped_at_formatted,
-            "date_bs": fallback_title,
+            "date_bs": fallback_date,
             "source": "Kalimati Fruits & Vegetable Market Development Board",
             "source_url": "https://kalimatimarket.gov.np/price",
             "total_items": 0,
             "items": [],
         }
+
 
 def _format_history_items(today_records, today, lang):
     # Lookup historical records for 1d, 3d, 7d, 10d
@@ -863,24 +935,29 @@ def _format_history_items(today_records, today, lang):
         change_7d = round(curr_avg - p7, 2) if p7 is not None else 0.0
         change_10d = round(curr_avg - p10, 2) if p10 is not None else 0.0
 
-        items.append({
-            "id": rec.id,
-            "commodity": rec.commodity,
-            "unit": rec.unit,
-            "date": str(rec.date),
-            "min_price": float(rec.min_price),
-            "max_price": float(rec.max_price),
-            "avg_price": curr_avg,
-            "min_price_str": rec.min_price_str,
-            "max_price_str": rec.max_price_str,
-            "avg_price_str": rec.avg_price_str,
-            "change_1d": change_1d,
-            "change_3d": change_3d,
-            "change_7d": change_7d,
-            "change_10d": change_10d,
-            "created_at": rec.created_at.isoformat() if hasattr(rec, "created_at") and rec.created_at else None,
-        })
+        items.append(
+            {
+                "id": rec.id,
+                "commodity": rec.commodity,
+                "unit": rec.unit,
+                "date": str(rec.date),
+                "min_price": float(rec.min_price),
+                "max_price": float(rec.max_price),
+                "avg_price": curr_avg,
+                "min_price_str": rec.min_price_str,
+                "max_price_str": rec.max_price_str,
+                "avg_price_str": rec.avg_price_str,
+                "change_1d": change_1d,
+                "change_3d": change_3d,
+                "change_7d": change_7d,
+                "change_10d": change_10d,
+                "created_at": rec.created_at.isoformat()
+                if hasattr(rec, "created_at") and rec.created_at
+                else None,
+            }
+        )
     return items
+
 
 class KalimatiPriceView(APIView):
     permission_classes = [AllowAny]
@@ -890,15 +967,28 @@ class KalimatiPriceView(APIView):
         if lang not in ("np", "en"):
             lang = "np"
         force = request.query_params.get("force", "false").lower() in ("true", "1")
-        data = fetch_or_scrape_kalimati_prices(lang=lang, force=force, triggered_by="USER_AUTO")
+        data = fetch_or_scrape_kalimati_prices(
+            lang=lang, force=force, triggered_by="USER_AUTO"
+        )
         return Response(data, status=status.HTTP_200_OK)
+
 
 class KalimatiScrapeLogView(APIView):
     permission_classes = [IsAuthenticated]
 
     def get(self, request, format=None):
-        if not (request.user and request.user.is_authenticated and (getattr(request.user, 'is_superuser', False) or getattr(request.user, 'is_admin', False))):
-            return Response({"detail": "Forbidden. Superuser access required."}, status=status.HTTP_403_FORBIDDEN)
+        if not (
+            request.user
+            and request.user.is_authenticated
+            and (
+                getattr(request.user, "is_superuser", False)
+                or getattr(request.user, "is_admin", False)
+            )
+        ):
+            return Response(
+                {"detail": "Forbidden. Superuser access required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         logs = KalimatiScrapeLog.objects.all()[:30]
         data = [
             {
@@ -909,7 +999,9 @@ class KalimatiScrapeLogView(APIView):
                 "total_items": l.total_items,
                 "error_message": l.error_message,
                 "step_logs": l.step_logs,
-                "created_at": l.created_at.strftime("%Y-%m-%d %H:%M:%S") if l.created_at else "",
+                "created_at": l.created_at.strftime("%Y-%m-%d %H:%M:%S")
+                if l.created_at
+                else "",
             }
             for l in logs
         ]
