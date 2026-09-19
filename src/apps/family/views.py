@@ -1,8 +1,10 @@
+import http.cookiejar
 from django.db import transaction
 from django.db.models import Sum, Q
 from django.db.models.functions import TruncMonth
 from django.utils import timezone
 from rest_framework.views import APIView
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 
@@ -26,20 +28,43 @@ from apps.family.serializers import (
 # Family Categories
 # ---------------------------------------------------------------------------
 
+
 class FamilyCategoryView(APIView):
     def get(self, request):
         # Include global defaults (user=None) alongside user-specific categories
-        qs = FamilyCategory.objects.filter(
-            Q(user=request.user) | Q(user__isnull=True)
-        )
+        qs = FamilyCategory.objects.filter(Q(user=request.user) | Q(user__isnull=True))
 
         if not qs.exists():
-            default_income = ["Salary", "Freelance", "Business Profit", "Investments", "Gifts / Allowance", "Rental Income", "Other Income"]
-            default_expense = ["Groceries", "Utilities", "Rent / Mortgage", "Transportation", "Dining / Food", "Healthcare", "Education", "Entertainment", "Personal Care", "Shopping", "Miscellaneous"]
+            default_income = [
+                "Salary",
+                "Freelance",
+                "Business Profit",
+                "Investments",
+                "Gifts / Allowance",
+                "Rental Income",
+                "Other Income",
+            ]
+            default_expense = [
+                "Groceries",
+                "Utilities",
+                "Rent / Mortgage",
+                "Transportation",
+                "Dining / Food",
+                "Healthcare",
+                "Education",
+                "Entertainment",
+                "Personal Care",
+                "Shopping",
+                "Miscellaneous",
+            ]
             for name in default_income:
-                FamilyCategory.objects.create(name=name, type="INCOME", user=request.user)
+                FamilyCategory.objects.create(
+                    name=name, type="INCOME", user=request.user
+                )
             for name in default_expense:
-                FamilyCategory.objects.create(name=name, type="EXPENSE", user=request.user)
+                FamilyCategory.objects.create(
+                    name=name, type="EXPENSE", user=request.user
+                )
             qs = FamilyCategory.objects.filter(
                 Q(user=request.user) | Q(user__isnull=True)
             )
@@ -47,22 +72,30 @@ class FamilyCategoryView(APIView):
         cat_type = request.query_params.get("type")
         if cat_type and cat_type.upper() in ("INCOME", "EXPENSE"):
             qs = qs.filter(type=cat_type.upper())
-        return Response(FamilyCategorySerializer(qs, many=True).data, status=status.HTTP_200_OK)
+        return Response(
+            FamilyCategorySerializer(qs, many=True).data, status=status.HTTP_200_OK
+        )
 
     def post(self, request):
-        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        data = (
+            request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        )
         if "type" in data and isinstance(data["type"], str):
             data["type"] = data["type"].upper()
         serializer = FamilyCategorySerializer(data=data)
         serializer.is_valid(raise_exception=True)
         cat = serializer.save(user=request.user)
-        return Response(FamilyCategorySerializer(cat).data, status=status.HTTP_201_CREATED)
+        return Response(
+            FamilyCategorySerializer(cat).data, status=status.HTTP_201_CREATED
+        )
 
     def patch(self, request, id):
         try:
             cat = FamilyCategory.objects.get(id=id)
         except FamilyCategory.DoesNotExist:
-            return Response({"detail": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Category not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         serializer = FamilyCategorySerializer(cat, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -72,7 +105,9 @@ class FamilyCategoryView(APIView):
         try:
             cat = FamilyCategory.objects.get(id=id)
         except FamilyCategory.DoesNotExist:
-            return Response({"detail": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Category not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         cat.delete()
         return Response(status=status.HTTP_200_OK)
 
@@ -81,22 +116,29 @@ class FamilyCategoryView(APIView):
 # Family Members
 # ---------------------------------------------------------------------------
 
+
 class FamilyMemberView(APIView):
     def get(self, request):
         qs = FamilyMember.objects.filter(user=request.user)
-        return Response(FamilyMemberSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+        return Response(
+            FamilyMemberSerializer(qs, many=True).data, status=status.HTTP_200_OK
+        )
 
     def post(self, request):
         serializer = FamilyMemberSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         member = serializer.save(user=request.user, created_by=request.user)
-        return Response(FamilyMemberSerializer(member).data, status=status.HTTP_201_CREATED)
+        return Response(
+            FamilyMemberSerializer(member).data, status=status.HTTP_201_CREATED
+        )
 
     def patch(self, request, id):
         try:
             member = FamilyMember.objects.get(id=id, user=request.user)
         except FamilyMember.DoesNotExist:
-            return Response({"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         serializer = FamilyMemberSerializer(member, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -106,7 +148,9 @@ class FamilyMemberView(APIView):
         try:
             member = FamilyMember.objects.get(id=id, user=request.user)
         except FamilyMember.DoesNotExist:
-            return Response({"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Member not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         member.delete()
         return Response(status=status.HTTP_200_OK)
 
@@ -114,6 +158,7 @@ class FamilyMemberView(APIView):
 # ---------------------------------------------------------------------------
 # Income & Expenses
 # ---------------------------------------------------------------------------
+
 
 class FamilyTransactionView(APIView):
     def get(self, request):
@@ -133,7 +178,9 @@ class FamilyTransactionView(APIView):
             qs = qs.filter(transaction_date__gte=start)
         if end:
             qs = qs.filter(transaction_date__lte=end)
-        return Response(FamilyTransactionSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+        return Response(
+            FamilyTransactionSerializer(qs, many=True).data, status=status.HTTP_200_OK
+        )
 
     def post(self, request):
         raw_data = request.data
@@ -150,7 +197,11 @@ class FamilyTransactionView(APIView):
             top_date = raw_data.get("date") or raw_data.get("transaction_date")
             top_remarks = raw_data.get("remarks") or raw_data.get("description") or ""
 
-            if "items" in raw_data and isinstance(raw_data["items"], list) and len(raw_data["items"]) > 0:
+            if (
+                "items" in raw_data
+                and isinstance(raw_data["items"], list)
+                and len(raw_data["items"]) > 0
+            ):
                 items_list = raw_data["items"]
             else:
                 items_list = [raw_data]
@@ -166,7 +217,12 @@ class FamilyTransactionView(APIView):
                 if not tx_date:
                     tx_date = timezone.now().date()
 
-                amount = float(item.get("amount") or item.get("price") or item.get("row_total") or 0)
+                amount = float(
+                    item.get("amount")
+                    or item.get("price")
+                    or item.get("row_total")
+                    or 0
+                )
                 if amount <= 0:
                     continue
 
@@ -201,7 +257,10 @@ class FamilyTransactionView(APIView):
                     "payment_method": item.get("payment_method") or "CASH",
                     "scope": scope,
                     "is_private": bool(item.get("is_private", False)),
-                    "notes": item.get("notes") or item.get("remarks") or item.get("name") or top_remarks,
+                    "notes": item.get("notes")
+                    or item.get("remarks")
+                    or item.get("name")
+                    or top_remarks,
                     "member": member_id,
                 }
 
@@ -211,7 +270,9 @@ class FamilyTransactionView(APIView):
                 created_txs.append(FamilyTransactionSerializer(tx_obj).data)
 
         return Response(
-            created_txs if len(created_txs) > 1 else (created_txs[0] if created_txs else "Transaction created"),
+            created_txs
+            if len(created_txs) > 1
+            else (created_txs[0] if created_txs else "Transaction created"),
             status=status.HTTP_201_CREATED,
         )
 
@@ -219,7 +280,9 @@ class FamilyTransactionView(APIView):
         try:
             tx = FamilyTransaction.objects.get(id=id, user=request.user)
         except FamilyTransaction.DoesNotExist:
-            return Response({"detail": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         serializer = FamilyTransactionSerializer(tx, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -229,7 +292,9 @@ class FamilyTransactionView(APIView):
         try:
             tx = FamilyTransaction.objects.get(id=id, user=request.user)
         except FamilyTransaction.DoesNotExist:
-            return Response({"detail": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         tx.delete()
         return Response(status=status.HTTP_200_OK)
 
@@ -238,10 +303,13 @@ class FamilyTransactionView(APIView):
 # Investments
 # ---------------------------------------------------------------------------
 
+
 class FamilyInvestmentView(APIView):
     def get(self, request):
         qs = FamilyInvestment.objects.filter(user=request.user)
-        return Response(FamilyInvestmentSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+        return Response(
+            FamilyInvestmentSerializer(qs, many=True).data, status=status.HTTP_200_OK
+        )
 
     def post(self, request):
         is_many = isinstance(request.data, list)
@@ -249,6 +317,7 @@ class FamilyInvestmentView(APIView):
 
         created_investments = []
         from django.db import transaction
+
         with transaction.atomic():
             for item in items_data:
                 serializer = FamilyInvestmentSerializer(data=item)
@@ -258,13 +327,18 @@ class FamilyInvestmentView(APIView):
 
         if is_many:
             return Response(created_investments, status=status.HTTP_201_CREATED)
-        return Response(created_investments[0] if created_investments else {}, status=status.HTTP_201_CREATED)
+        return Response(
+            created_investments[0] if created_investments else {},
+            status=status.HTTP_201_CREATED,
+        )
 
     def patch(self, request, id):
         try:
             inv = FamilyInvestment.objects.get(id=id, user=request.user)
         except FamilyInvestment.DoesNotExist:
-            return Response({"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         serializer = FamilyInvestmentSerializer(inv, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
@@ -274,7 +348,9 @@ class FamilyInvestmentView(APIView):
         try:
             inv = FamilyInvestment.objects.get(id=id, user=request.user)
         except FamilyInvestment.DoesNotExist:
-            return Response({"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         inv.delete()
         return Response(status=status.HTTP_200_OK)
 
@@ -283,13 +359,16 @@ class FamilyInvestmentView(APIView):
 # Budget / Savings Goals
 # ---------------------------------------------------------------------------
 
+
 class FamilyBudgetView(APIView):
     def get(self, request):
         qs = FamilyBudget.objects.filter(user=request.user)
         month = request.query_params.get("month")
         if month:
             qs = qs.filter(month=month)
-        return Response(FamilyBudgetSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+        return Response(
+            FamilyBudgetSerializer(qs, many=True).data, status=status.HTTP_200_OK
+        )
 
     def post(self, request):
         serializer = FamilyBudgetSerializer(data=request.data)
@@ -307,7 +386,9 @@ class FamilyBudgetView(APIView):
         try:
             budget = FamilyBudget.objects.get(id=id, user=request.user)
         except FamilyBudget.DoesNotExist:
-            return Response({"detail": "Budget not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Budget not found."}, status=status.HTTP_404_NOT_FOUND
+            )
         budget.delete()
         return Response(status=status.HTTP_200_OK)
 
@@ -316,20 +397,33 @@ class FamilyBudgetView(APIView):
 # Family Dashboard Summary
 # ---------------------------------------------------------------------------
 
+
 class FamilySummaryView(APIView):
     def get(self, request):
         all_members = FamilyMember.objects.filter(user=request.user)
-        transactions = FamilyTransaction.objects.filter(user=request.user, is_private=False)
-        investments = FamilyInvestment.objects.filter(user=request.user, is_private=False)
+        transactions = FamilyTransaction.objects.filter(
+            user=request.user, is_private=False
+        )
+        investments = FamilyInvestment.objects.filter(
+            user=request.user, is_private=False
+        )
 
-        income_total = transactions.filter(transaction_type="INCOME").aggregate(
-            total=Sum("amount")
-        )["total"] or 0
-        expense_total = transactions.filter(transaction_type="EXPENSE").aggregate(
-            total=Sum("amount")
-        )["total"] or 0
+        income_total = (
+            transactions.filter(transaction_type="INCOME").aggregate(
+                total=Sum("amount")
+            )["total"]
+            or 0
+        )
+        expense_total = (
+            transactions.filter(transaction_type="EXPENSE").aggregate(
+                total=Sum("amount")
+            )["total"]
+            or 0
+        )
 
-        invested_total = investments.aggregate(total=Sum("invested_amount"))["total"] or 0
+        invested_total = (
+            investments.aggregate(total=Sum("invested_amount"))["total"] or 0
+        )
         value_total = investments.aggregate(total=Sum("current_value"))["total"] or 0
 
         budgets = FamilyBudget.objects.filter(user=request.user)
@@ -356,11 +450,36 @@ class FamilySummaryView(APIView):
         member_summaries = []
         for mem in all_members:
             mt = transactions.filter(member=mem)
-            inc = mt.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))["total"] or 0
-            exp = mt.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))["total"] or 0
-            personal_exp = mt.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
-            shared_exp = mt.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
-            inv_value = investments.filter(member=mem).aggregate(total=Sum("current_value"))["total"] or 0
+            inc = (
+                mt.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))[
+                    "total"
+                ]
+                or 0
+            )
+            exp = (
+                mt.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))[
+                    "total"
+                ]
+                or 0
+            )
+            personal_exp = (
+                mt.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(
+                    total=Sum("amount")
+                )["total"]
+                or 0
+            )
+            shared_exp = (
+                mt.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(
+                    total=Sum("amount")
+                )["total"]
+                or 0
+            )
+            inv_value = (
+                investments.filter(member=mem).aggregate(total=Sum("current_value"))[
+                    "total"
+                ]
+                or 0
+            )
             member_summaries.append(
                 {
                     "member_id": mem.id,
@@ -378,8 +497,18 @@ class FamilySummaryView(APIView):
 
         if transactions.filter(member__isnull=True).exists():
             ut = transactions.filter(member__isnull=True)
-            inc = ut.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))["total"] or 0
-            exp = ut.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))["total"] or 0
+            inc = (
+                ut.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))[
+                    "total"
+                ]
+                or 0
+            )
+            exp = (
+                ut.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))[
+                    "total"
+                ]
+                or 0
+            )
             member_summaries.append(
                 {
                     "member_id": None,
@@ -409,10 +538,30 @@ class FamilySummaryView(APIView):
             .order_by("-month")[:6]
         )
 
-        personal_expense_total = transactions.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
-        shared_expense_total = transactions.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
-        personal_income_total = transactions.filter(transaction_type="INCOME", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
-        shared_income_total = transactions.filter(transaction_type="INCOME", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
+        personal_expense_total = (
+            transactions.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(
+                total=Sum("amount")
+            )["total"]
+            or 0
+        )
+        shared_expense_total = (
+            transactions.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(
+                total=Sum("amount")
+            )["total"]
+            or 0
+        )
+        personal_income_total = (
+            transactions.filter(transaction_type="INCOME", scope="PERSONAL").aggregate(
+                total=Sum("amount")
+            )["total"]
+            or 0
+        )
+        shared_income_total = (
+            transactions.filter(transaction_type="INCOME", scope="SHARED").aggregate(
+                total=Sum("amount")
+            )["total"]
+            or 0
+        )
 
         data = {
             "member_count": all_members.count(),
@@ -449,3 +598,279 @@ class FamilySummaryView(APIView):
             ],
         }
         return Response(data, status=status.HTTP_200_OK)
+
+
+import urllib.request
+import re
+from django.core.cache import cache
+
+NEPALI_DIGITS_TRANS = str.maketrans("०१२३४५६७८९", "0123456789")
+
+
+def _parse_nepali_number(val: str) -> float:
+    if not val:
+        return 0.0
+    clean = val.translate(NEPALI_DIGITS_TRANS)
+    clean = re.sub(r"[^\d.]", "", clean)
+    try:
+        return float(clean)
+    except (ValueError, TypeError):
+        return 0.0
+
+import datetime
+import time
+from apps.family.models import KalimatiScrapeLog, KalimatiPriceHistory
+
+def _get_ts():
+    return datetime.datetime.now().strftime("%H:%M:%S")
+
+def truncate_old_kalimati_history():
+    cutoff = datetime.date.today() - datetime.timedelta(days=10)
+    KalimatiPriceHistory.objects.filter(date__lt=cutoff).delete()
+
+def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO"):
+    lang = "en" if str(lang).lower() == "en" else "np"
+    today = datetime.date.today()
+    cache_key = f"kalimati_prices_cache_{lang}_{today}"
+
+    # 1. Check Redis Cache first
+    if not force:
+        try:
+            cached = cache.get(cache_key)
+            if cached and isinstance(cached, dict) and cached.get("success"):
+                res_data = dict(cached)
+                res_data["from_cache"] = True
+                res_data["source_type"] = "REDIS_CACHE"
+                return res_data
+        except Exception as cache_err:
+            print("Redis cache read warning:", cache_err)
+
+    # 2. Check DB History Table for Today
+    db_items = list(KalimatiPriceHistory.objects.filter(date=today, lang=lang))
+    if db_items and not force:
+        items = _format_history_items(db_items, today, lang)
+        data = {
+            "success": True,
+            "lang": lang,
+            "date_bs": f"{today} (Stored Rate)",
+            "source": "Kalimati Fruits & Vegetable Market Development Board",
+            "source_url": "https://kalimatimarket.gov.np/price",
+            "total_items": len(items),
+            "items": items,
+            "from_cache": False,
+            "source_type": "DATABASE",
+        }
+        try:
+            cache.set(cache_key, data, 86400)
+        except Exception as cache_err:
+            print("Redis cache write warning:", cache_err)
+        return data
+
+    # 3. Not scraped yet today -> Scrape from live website
+    logs = [f"[{_get_ts()}] Starting single daily scrape for lang={lang} (today={today}, mode={triggered_by})"]
+    try:
+        scrape_log = KalimatiScrapeLog.objects.create(
+            status="IN_PROGRESS",
+            lang=lang,
+            triggered_by=triggered_by,
+            total_items=0,
+            step_logs=logs,
+        )
+    except Exception as db_err:
+        scrape_log = None
+        logs.append(f"[{_get_ts()}] DB Log Notice: {db_err}")
+
+    cookie_jar = http.cookiejar.CookieJar()
+    opener = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(cookie_jar))
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"}
+
+    try:
+        if lang == "en":
+            logs.append(f"[{_get_ts()}] Setting language cookie: https://kalimatimarket.gov.np/lang/en")
+            lang_req = urllib.request.Request("https://kalimatimarket.gov.np/lang/en", headers=headers)
+            opener.open(lang_req, timeout=10)
+        else:
+            try:
+                lang_req = urllib.request.Request("https://kalimatimarket.gov.np/lang/np", headers=headers)
+                opener.open(lang_req, timeout=5)
+            except Exception:
+                pass
+
+        url = "https://kalimatimarket.gov.np/price"
+        logs.append(f"[{_get_ts()}] Requesting {url}")
+        req = urllib.request.Request(url, headers=headers)
+        with opener.open(req, timeout=12) as response:
+            html = response.read().decode("utf-8")
+            logs.append(f"[{_get_ts()}] Downloaded {len(html)} bytes")
+
+            date_match = re.search(r"(संकलित दैनिक थोक मूल्य बारे जानकारी|Daily Wholesale Price Information) - ([^<]+)", html, re.IGNORECASE)
+            date_bs = date_match.group(2).strip() if date_match else ("Daily Wholesale Prices" if lang == "en" else "सोधिएका कृषि उपज थोक मूल्य")
+
+            rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.DOTALL)
+            history_objs = []
+            for r in rows:
+                cols = [re.sub(r"<[^>]+>", "", cell).strip() for cell in re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", r, re.DOTALL)]
+                if len(cols) >= 5 and cols[0] not in ("कृषि उपज", "Commodity", "Particulars"):
+                    commodity = cols[0]
+                    unit = cols[1]
+                    min_val = _parse_nepali_number(cols[2])
+                    max_val = _parse_nepali_number(cols[3])
+                    avg_val = _parse_nepali_number(cols[4])
+
+                    history_objs.append(
+                        KalimatiPriceHistory(
+                            commodity=commodity,
+                            unit=unit,
+                            date=today,
+                            min_price=min_val,
+                            max_price=max_val,
+                            avg_price=avg_val,
+                            min_price_str=cols[2],
+                            max_price_str=cols[3],
+                            avg_price_str=cols[4],
+                            lang=lang,
+                        )
+                    )
+
+            # Save / update in DB table (unique on commodity, date, lang)
+            KalimatiPriceHistory.objects.bulk_create(
+                history_objs,
+                update_conflicts=True,
+                unique_fields=["commodity", "date", "lang"],
+                update_fields=["unit", "min_price", "max_price", "avg_price", "min_price_str", "max_price_str", "avg_price_str"],
+            )
+            logs.append(f"[{_get_ts()}] Saved {len(history_objs)} records to DB table kalimati_price_history")
+
+            # Truncate data older than 10 days
+            truncate_old_kalimati_history()
+            logs.append(f"[{_get_ts()}] Truncated price history older than 10 days")
+
+            # Format items with 1d, 3d, 7d, 10d changes
+            all_today_db = list(KalimatiPriceHistory.objects.filter(date=today, lang=lang))
+            items = _format_history_items(all_today_db, today, lang)
+
+            if scrape_log:
+                scrape_log.status = "SUCCESS"
+                scrape_log.total_items = len(items)
+                scrape_log.step_logs = logs
+                scrape_log.save()
+
+            res_data = {
+                "success": True,
+                "lang": lang,
+                "date_bs": date_bs,
+                "source": "Kalimati Fruits & Vegetable Market Development Board",
+                "source_url": "https://kalimatimarket.gov.np/price",
+                "total_items": len(items),
+                "items": items,
+                "from_cache": False,
+                "source_type": "LIVE_SCRAPE",
+            }
+
+            try:
+                cache.set(cache_key, res_data, 86400)
+            except Exception as cache_err:
+                print("Redis cache write warning:", cache_err)
+            return res_data
+
+    except Exception as e:
+        err_msg = str(e)
+        logs.append(f"[{_get_ts()}] ERROR: {err_msg}")
+        if scrape_log:
+            scrape_log.status = "ERROR"
+            scrape_log.error_message = err_msg
+            scrape_log.step_logs = logs
+            scrape_log.save()
+
+        return {
+            "success": False,
+            "lang": lang,
+            "error": err_msg,
+            "date_bs": "Daily Wholesale Prices" if lang == "en" else "कालीमाटी बजार थोक मूल्य",
+            "source": "Kalimati Fruits & Vegetable Market Development Board",
+            "source_url": "https://kalimatimarket.gov.np/price",
+            "total_items": 0,
+            "items": [],
+        }
+
+def _format_history_items(today_records, today, lang):
+    # Lookup historical records for 1d, 3d, 7d, 10d
+    d1 = today - datetime.timedelta(days=1)
+    d3 = today - datetime.timedelta(days=3)
+    d7 = today - datetime.timedelta(days=7)
+    d10 = today - datetime.timedelta(days=10)
+
+    past_records = list(
+        KalimatiPriceHistory.objects.filter(
+            lang=lang, date__in=[d1, d3, d7, d10]
+        ).values("commodity", "date", "avg_price")
+    )
+
+    past_map = {}
+    for p in past_records:
+        key = (p["commodity"], p["date"])
+        past_map[key] = float(p["avg_price"])
+
+    items = []
+    for rec in today_records:
+        comm = rec.commodity
+        curr_avg = float(rec.avg_price)
+
+        p1 = past_map.get((comm, d1))
+        p3 = past_map.get((comm, d3))
+        p7 = past_map.get((comm, d7))
+        p10 = past_map.get((comm, d10))
+
+        change_1d = round(curr_avg - p1, 2) if p1 is not None else 0.0
+        change_3d = round(curr_avg - p3, 2) if p3 is not None else 0.0
+        change_7d = round(curr_avg - p7, 2) if p7 is not None else 0.0
+        change_10d = round(curr_avg - p10, 2) if p10 is not None else 0.0
+
+        items.append({
+            "id": rec.id,
+            "commodity": rec.commodity,
+            "unit": rec.unit,
+            "date": str(rec.date),
+            "min_price": float(rec.min_price),
+            "max_price": float(rec.max_price),
+            "avg_price": curr_avg,
+            "min_price_str": rec.min_price_str,
+            "max_price_str": rec.max_price_str,
+            "avg_price_str": rec.avg_price_str,
+            "change_1d": change_1d,
+            "change_3d": change_3d,
+            "change_7d": change_7d,
+            "change_10d": change_10d,
+        })
+    return items
+
+class KalimatiPriceView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, format=None):
+        lang = request.query_params.get("lang", "np").lower()
+        if lang not in ("np", "en"):
+            lang = "np"
+        force = request.query_params.get("force", "false").lower() in ("true", "1")
+        data = fetch_or_scrape_kalimati_prices(lang=lang, force=force, triggered_by="USER_AUTO")
+        return Response(data, status=status.HTTP_200_OK)
+
+class KalimatiScrapeLogView(APIView):
+    permission_classes = [AllowAny]
+
+    def get(self, request, format=None):
+        logs = KalimatiScrapeLog.objects.all()[:30]
+        data = [
+            {
+                "id": l.id,
+                "status": l.status,
+                "lang": l.lang,
+                "triggered_by": l.triggered_by,
+                "total_items": l.total_items,
+                "error_message": l.error_message,
+                "step_logs": l.step_logs,
+                "created_at": l.created_at.strftime("%Y-%m-%d %H:%M:%S") if l.created_at else "",
+            }
+            for l in logs
+        ]
+        return Response({"success": True, "logs": data}, status=status.HTTP_200_OK)

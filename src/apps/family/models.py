@@ -199,3 +199,47 @@ class FamilyCategory(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.type})"
+
+class KalimatiScrapeLog(models.Model):
+    STATUS_CHOICES = [
+        ("SUCCESS", "Success"),
+        ("ERROR", "Error"),
+        ("IN_PROGRESS", "In Progress"),
+    ]
+
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="IN_PROGRESS")
+    lang = models.CharField(max_length=10, default="both")
+    triggered_by = models.CharField(max_length=50, default="MANUAL")
+    total_items = models.IntegerField(default=0)
+    error_message = models.TextField(null=True, blank=True)
+    step_logs = models.JSONField(default=list)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"family_data"."kalimati_scrape_log"'
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"Kalimati Scrape [{self.status}] ({self.lang}) at {self.created_at}"
+
+
+class KalimatiPriceHistory(models.Model):
+    commodity = models.CharField(max_length=255)
+    unit = models.CharField(max_length=50)
+    date = models.DateField()
+    min_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    max_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    avg_price = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    min_price_str = models.CharField(max_length=50, null=True, blank=True)
+    max_price_str = models.CharField(max_length=50, null=True, blank=True)
+    avg_price_str = models.CharField(max_length=50, null=True, blank=True)
+    lang = models.CharField(max_length=10, default="np")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"family_data"."kalimati_price_history"'
+        unique_together = [("commodity", "date", "lang")]
+        ordering = ["-date", "commodity"]
+
+    def __str__(self):
+        return f"{self.commodity} ({self.date}): Rs {self.avg_price}"

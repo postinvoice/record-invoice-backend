@@ -20,7 +20,7 @@ else
   echo "Checking Redis connection..."
   if python -c "
 import os, sys, redis
-broker_url = os.environ.get('CELERY_BROKER_URL', 'redis://:recinv@cache:6379/0')
+broker_url = os.environ.get('REDIS_URL', os.environ.get('CELERY_BROKER_URL', 'redis://:recinv@cache:6379/0'))
 try:
     ssl_opts = {}
     if broker_url.startswith('rediss://'):

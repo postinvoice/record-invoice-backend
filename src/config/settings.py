@@ -82,16 +82,23 @@ FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:9200")
 
 # SECURITY WARNING: don't run with debug turned on in production!
 
-CELERY_BROKER_URL = os.environ.get("CELERY_BROKER_URL", "redis://:recinv@recinv_cache:6379/0")
+CELERY_BROKER_URL = os.environ.get(
+    "CELERY_BROKER_URL", "redis://:recinv@cache:6379/0"
+)
 CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND") or CELERY_BROKER_URL
 
+REDIS_URL = os.environ.get("REDIS_URL", CELERY_BROKER_URL)
+
+CACHES = {
+    "default": {
+        "BACKEND": "django.core.cache.backends.redis.RedisCache",
+        "LOCATION": REDIS_URL,
+    }
+}
+
 if CELERY_BROKER_URL and CELERY_BROKER_URL.startswith("rediss://"):
-    CELERY_BROKER_USE_SSL = {
-        'ssl_cert_reqs': 'none'
-    }
-    CELERY_REDIS_BACKEND_USE_SSL = {
-        'ssl_cert_reqs': 'none'
-    }
+    CELERY_BROKER_USE_SSL = {"ssl_cert_reqs": "none"}
+    CELERY_REDIS_BACKEND_USE_SSL = {"ssl_cert_reqs": "none"}
 CELERY_ACCEPT_CONTENT = ["json", "application/json"]
 CELERY_TASK_SERIALIZER = os.environ.get("CELERY_TASK_SERIALIZER") or "json"
 CELERY_RESULT_SERIALIZER = os.environ.get("CELERY_RESULT_SERIALIZER") or "json"
@@ -215,7 +222,6 @@ TEMPLATES = [
 WSGI_APPLICATION = "config.wsgi.application"
 
 AUTH_USER_MODEL = "account.User"
-
 
 
 TEMPLATED_EMAIL_BACKEND = "templated_email.backends.vanilla_django.TemplateBackend"
@@ -386,6 +392,8 @@ try:
             cred = credentials.Certificate(cred_dict)
             firebase_admin.initialize_app(cred)
         else:
-            print("Warning: Firebase Admin not initialized. Provide FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_SERVICE_ACCOUNT_JSON in .env")
+            print(
+                "Warning: Firebase Admin not initialized. Provide FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_SERVICE_ACCOUNT_JSON in .env"
+            )
 except Exception as e:
     print(f"Failed to initialize Firebase Admin SDK: {e}")
