@@ -648,11 +648,27 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
     # 2. Check DB History Table for Today
     db_items = list(KalimatiPriceHistory.objects.filter(date=today, lang=lang))
     if db_items and not force:
+        last_log = KalimatiScrapeLog.objects.filter(status="SUCCESS", lang=lang).order_by("-created_at").first()
+        scraped_at_dt = last_log.created_at if last_log else (db_items[0].created_at if db_items and hasattr(db_items[0], "created_at") else None)
+        scraped_at = scraped_at_dt.isoformat() if scraped_at_dt else None
+        scraped_at_formatted = scraped_at_dt.strftime("%Y-%m-%d %H:%M:%S") if scraped_at_dt else None
+
+        as_of_date = str(today)
+        if last_log and last_log.step_logs:
+            for line in last_log.step_logs:
+                if "As of Date BS:" in str(line):
+                    as_of_date = str(line).split("As of Date BS:")[-1].strip()
+                    break
+
         items = _format_history_items(db_items, today, lang)
         data = {
             "success": True,
             "lang": lang,
-            "date_bs": f"{today} (Stored Rate)",
+            "as_of_date": as_of_date,
+            "scraped_at": scraped_at,
+            "scraped_at_formatted": scraped_at_formatted,
+            "date_bs": as_of_date,
+            "date": str(today),
             "source": "Kalimati Fruits & Vegetable Market Development Board",
             "source_url": "https://kalimatimarket.gov.np/price",
             "total_items": len(items),
@@ -667,6 +683,10 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
         return data
 
     # 3. Not scraped yet today -> Scrape from live website
+    now_dt = datetime.datetime.now()
+    scraped_at = now_dt.isoformat()
+    scraped_at_formatted = now_dt.strftime("%Y-%m-%d %H:%M:%S")
+
     logs = [f"[{_get_ts()}] Starting single daily scrape for lang={lang} (today={today}, mode={triggered_by})"]
     try:
         scrape_log = KalimatiScrapeLog.objects.create(
@@ -705,6 +725,7 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
 
             date_match = re.search(r"(संकलित दैनिक थोक मूल्य बारे जानकारी|Daily Wholesale Price Information) - ([^<]+)", html, re.IGNORECASE)
             date_bs = date_match.group(2).strip() if date_match else ("Daily Wholesale Prices" if lang == "en" else "सोधिएका कृषि उपज थोक मूल्य")
+            logs.append(f"[{_get_ts()}] As of Date BS: {date_bs}")
 
             rows = re.findall(r"<tr[^>]*>(.*?)</tr>", html, re.DOTALL)
             history_objs = []
@@ -758,7 +779,11 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
             res_data = {
                 "success": True,
                 "lang": lang,
+                "as_of_date": date_bs,
+                "scraped_at": scraped_at,
+                "scraped_at_formatted": scraped_at_formatted,
                 "date_bs": date_bs,
+                "date": str(today),
                 "source": "Kalimati Fruits & Vegetable Market Development Board",
                 "source_url": "https://kalimatimarket.gov.np/price",
                 "total_items": len(items),
@@ -786,6 +811,9 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
             "success": False,
             "lang": lang,
             "error": err_msg,
+            "as_of_date": "Daily Wholesale Prices" if lang == "en" else "कालीमाटी बजार थोक मूल्य",
+            "scraped_at": scraped_at,
+            "scraped_at_formatted": scraped_at_formatted,
             "date_bs": "Daily Wholesale Prices" if lang == "en" else "कालीमाटी बजार थोक मूल्य",
             "source": "Kalimati Fruits & Vegetable Market Development Board",
             "source_url": "https://kalimatimarket.gov.np/price",
@@ -841,6 +869,7 @@ def _format_history_items(today_records, today, lang):
             "change_3d": change_3d,
             "change_7d": change_7d,
             "change_10d": change_10d,
+            "created_at": rec.created_at.isoformat() if hasattr(rec, "created_at") and rec.created_at else None,
         })
     return items
 
