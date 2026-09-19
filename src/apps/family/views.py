@@ -661,10 +661,13 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
                     break
 
         items = _format_history_items(db_items, today, lang)
+        as_of_label = f"As of Date: {as_of_date}" if lang == "en" else f"मिति (As of Date): {as_of_date}"
         data = {
             "success": True,
             "lang": lang,
             "as_of_date": as_of_date,
+            "as_of": as_of_date,
+            "as_of_label": as_of_label,
             "scraped_at": scraped_at,
             "scraped_at_formatted": scraped_at_formatted,
             "date_bs": as_of_date,
@@ -776,10 +779,13 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
                 scrape_log.step_logs = logs
                 scrape_log.save()
 
+            as_of_label = f"As of Date: {date_bs}" if lang == "en" else f"मिति (As of Date): {date_bs}"
             res_data = {
                 "success": True,
                 "lang": lang,
                 "as_of_date": date_bs,
+                "as_of": date_bs,
+                "as_of_label": as_of_label,
                 "scraped_at": scraped_at,
                 "scraped_at_formatted": scraped_at_formatted,
                 "date_bs": date_bs,
@@ -807,14 +813,17 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
             scrape_log.step_logs = logs
             scrape_log.save()
 
+        fallback_title = "Daily Wholesale Prices" if lang == "en" else "कालीमाटी बजार थोक मूल्य"
         return {
             "success": False,
             "lang": lang,
             "error": err_msg,
-            "as_of_date": "Daily Wholesale Prices" if lang == "en" else "कालीमाटी बजार थोक मूल्य",
+            "as_of_date": fallback_title,
+            "as_of": fallback_title,
+            "as_of_label": f"As of: {fallback_title}",
             "scraped_at": scraped_at,
             "scraped_at_formatted": scraped_at_formatted,
-            "date_bs": "Daily Wholesale Prices" if lang == "en" else "कालीमाटी बजार थोक मूल्य",
+            "date_bs": fallback_title,
             "source": "Kalimati Fruits & Vegetable Market Development Board",
             "source_url": "https://kalimatimarket.gov.np/price",
             "total_items": 0,
