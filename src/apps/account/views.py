@@ -1526,7 +1526,7 @@ class MyOrganizationsView(APIView):
                         organization=port, user=user, defaults={"role": "OWNER"}
                     )
 
-        memberships = OrganizationMember.objects.filter(user=user).exclude(organization__account_type="FRIEND").select_related("organization")
+        memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
 
         data = []
         for m in memberships:
@@ -1668,25 +1668,78 @@ class SwitchOrganizationView(APIView):
 
     def post(self, request):
         org_id = request.data.get("organization_id") or request.data.get("org_id")
-        if not org_id:
-            return Response({"error": "organization_id is required"}, status=status.HTTP_400_BAD_REQUEST)
+        account_type = request.data.get("account_type")
 
-        try:
-            org_id = int(org_id)
-        except (ValueError, TypeError):
-            return Response({"error": "Invalid organization_id"}, status=status.HTTP_400_BAD_REQUEST)
+        target_org = None
+        member = None
 
-        member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
-        if not member:
-            org = Organization.objects.filter(id=org_id, user=request.user).first()
-            if org:
-                member, _ = OrganizationMember.objects.get_or_create(
-                    organization=org, user=request.user, defaults={"role": "OWNER"}
-                )
+        if org_id:
+            try:
+                org_id = int(org_id)
+            except (ValueError, TypeError):
+                return Response({"error": "Invalid organization_id"}, status=status.HTTP_400_BAD_REQUEST)
+
+            member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
+            if not member:
+                org = Organization.objects.filter(id=org_id, user=request.user).first()
+                if org:
+                    member, _ = OrganizationMember.objects.get_or_create(
+                        organization=org, user=request.user, defaults={"role": "OWNER"}
+                    )
+                else:
+                    return Response({"error": "Not a member of this organization"}, status=status.HTTP_403_FORBIDDEN)
+            target_org = member.organization
+
+        elif account_type:
+            account_type = str(account_type).strip().upper()
+            if account_type not in ("BUSINESS", "FAMILY", "FRIEND", "COUPLES", "PERSONAL"):
+                return Response({"error": "Invalid account_type"}, status=status.HTTP_400_BAD_REQUEST)
+
+            member = OrganizationMember.objects.filter(
+                user=request.user,
+                organization__account_type=account_type,
+                organization__archive=False,
+            ).select_related("organization").first()
+
+            if member:
+                target_org = member.organization
             else:
-                return Response({"error": "Not a member of this organization"}, status=status.HTTP_403_FORBIDDEN)
+                org = Organization.objects.filter(
+                    user=request.user,
+                    account_type=account_type,
+                    archive=False,
+                ).first()
 
-        target_org = member.organization
+                if org:
+                    member, _ = OrganizationMember.objects.get_or_create(
+                        organization=org, user=request.user, defaults={"role": "OWNER"}
+                    )
+                    target_org = org
+                else:
+                    if account_type == "FAMILY":
+                        org_name = f"{request.user.name or request.user.username}'s Family"
+                    elif account_type == "FRIEND":
+                        org_name = f"{request.user.name or request.user.username}'s Friend Zone"
+                    elif account_type == "COUPLES":
+                        org_name = f"{request.user.name or request.user.username}'s Couple Space"
+                    else:
+                        org_name = f"{request.user.name or request.user.username}'s Organization"
+
+                    target_org = Organization.objects.create(
+                        user=request.user,
+                        created_by=request.user,
+                        name=org_name,
+                        organization_name=org_name,
+                        account_type=account_type,
+                        email=request.user.email,
+                    )
+                    member = OrganizationMember.objects.create(
+                        organization=target_org,
+                        user=request.user,
+                        role="OWNER",
+                    )
+        else:
+            return Response({"error": "organization_id or account_type is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         if getattr(target_org, 'require_otp_for_switch', False):
             from apps.account.models import get_organization_associated_emails

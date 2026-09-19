@@ -10,18 +10,25 @@ def get_nepal_fiscal_year_api(request):
     
     country = request.query_params.get("country")
     start_month = request.query_params.get("fiscal_year_start_month")
+    context = (request.query_params.get("context") or request.query_params.get("scope") or "ORGANIZATION").upper()
     
-    # Try fetching from active organization if authenticated and not in query
+    # Try fetching based on context if not explicitly provided in query params
     if not country or not start_month:
         try:
-            from apps.account.models import get_active_organization
             if request.user and request.user.is_authenticated:
-                org = get_active_organization(request.user, request=request)
-                if org:
-                    if not country and getattr(org, "country", None):
-                        country = org.country
-                    if not start_month and getattr(org, "fiscal_year_start_month", None):
-                        start_month = org.fiscal_year_start_month
+                if context in ["FAMILY", "FRIEND", "PERSONAL"]:
+                    # Family and Friends depends on where user is from
+                    if not country and getattr(request.user, "country", None):
+                        country = request.user.country
+                else:
+                    # Organization depends on country where active organization is located
+                    from apps.account.models import get_active_organization
+                    org = get_active_organization(request.user, request=request)
+                    if org:
+                        if not country and getattr(org, "country", None):
+                            country = org.country
+                        if not start_month and getattr(org, "fiscal_year_start_month", None):
+                            start_month = org.fiscal_year_start_month
         except Exception:
             pass
 
@@ -31,7 +38,8 @@ def get_nepal_fiscal_year_api(request):
     except (ValueError, TypeError):
         start_month = 4
 
-    is_nepal = country.lower() == "nepal"
+    c_lower = country.lower()
+    is_nepal = c_lower == "nepal" or c_lower == "np" or "nepal" in c_lower
 
     if is_nepal:
         today = nepali_datetime.date.today()
@@ -60,7 +68,7 @@ def get_nepal_fiscal_year_api(request):
             "start_date_ad": fy_start.isoformat(),
             "previous_fiscal_year": previous_fiscal_year,
             "previous_start_date_ad": prev_fy_start.isoformat(),
-            "country": "Nepal",
+            "country": country,
             "is_nepali_calendar": True,
             "fiscal_year_start_month": 4,
         })

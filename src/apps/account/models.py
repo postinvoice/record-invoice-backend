@@ -99,6 +99,7 @@ class User(AbstractBaseUser):
     first_name = models.TextField(null=True, blank=True)
     last_name = models.TextField(null=True, blank=True)
     address = models.TextField(null=True, blank=True)
+    country = models.CharField(max_length=100, default="Nepal", null=True, blank=True)
     active_organization = models.ForeignKey(
         "Organization",
         on_delete=models.SET_NULL,

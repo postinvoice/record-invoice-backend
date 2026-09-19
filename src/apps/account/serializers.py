@@ -344,6 +344,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "account_type",
             "business_category",
             "address",
+            "country",
             "organization_id",
             "organization_email",
             "organization_email_verified",
@@ -448,6 +449,8 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             result.append({
                 "id": org.id,
                 "name": org.name,
+                "country": getattr(org, "country", "Nepal") or "Nepal",
+                "fiscal_year_start_month": getattr(org, "fiscal_year_start_month", 4) or 4,
                 "email": org_email,
                 "is_varified": org_verified,
                 "is_verified": org_verified,
