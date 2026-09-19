@@ -856,9 +856,11 @@ class KalimatiPriceView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
 class KalimatiScrapeLogView(APIView):
-    permission_classes = [AllowAny]
+    permission_classes = [IsAuthenticated]
 
     def get(self, request, format=None):
+        if not (request.user and request.user.is_authenticated and (getattr(request.user, 'is_superuser', False) or getattr(request.user, 'is_admin', False))):
+            return Response({"detail": "Forbidden. Superuser access required."}, status=status.HTTP_403_FORBIDDEN)
         logs = KalimatiScrapeLog.objects.all()[:30]
         data = [
             {

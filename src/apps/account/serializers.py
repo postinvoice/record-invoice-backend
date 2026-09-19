@@ -353,6 +353,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "organization_set",
             "email_verified",
             "is_varified",
+            "is_superuser",
             "active_organization_role",
             "organizations",
         ]

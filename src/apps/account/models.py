@@ -70,6 +70,7 @@ class UserManager(BaseUserManager):
         )
         """We will set it to true"""
         user.is_admin = True
+        user.is_superuser = True
         user.save(using=self._db)
         return user
 
@@ -109,6 +110,7 @@ class User(AbstractBaseUser):
     )
     is_active = models.BooleanField(default=True)
     is_admin = models.BooleanField(default=False)
+    is_superuser = models.BooleanField(default=False)
     created_at = models.DateField(auto_now_add=True)
     is_varified = models.BooleanField(default=False)
     updated_at = models.DateField(auto_now=True)
