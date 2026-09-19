@@ -26,7 +26,9 @@ class FamilyMember(models.Model):
         blank=True,
     )
     name = models.CharField(max_length=255)
-    relation = models.CharField(max_length=20, choices=RELATION_CHOICES, default="OTHER")
+    relation = models.CharField(
+        max_length=20, choices=RELATION_CHOICES, default="OTHER"
+    )
     date_of_birth = models.DateField(null=True, blank=True)
     phone = models.CharField(max_length=30, null=True, blank=True)
     email = models.EmailField(null=True, blank=True)
@@ -62,6 +64,13 @@ class FamilyTransaction(models.Model):
         FamilyMember,
         on_delete=models.SET_NULL,
         related_name="transactions",
+        null=True,
+        blank=True,
+    )
+    paid_by = models.ForeignKey(
+        FamilyMember,
+        on_delete=models.SET_NULL,
+        related_name="paid_transactions",
         null=True,
         blank=True,
     )
@@ -116,7 +125,9 @@ class FamilyInvestment(models.Model):
         blank=True,
     )
     name = models.CharField(max_length=255)
-    investment_type = models.CharField(max_length=30, choices=TYPE_CHOICES, default="OTHER")
+    investment_type = models.CharField(
+        max_length=30, choices=TYPE_CHOICES, default="OTHER"
+    )
     invested_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     current_value = models.DecimalField(max_digits=15, decimal_places=2, default=0)
     start_date = models.DateField(null=True, blank=True)
@@ -200,6 +211,7 @@ class FamilyCategory(models.Model):
     def __str__(self):
         return f"{self.name} ({self.type})"
 
+
 class KalimatiScrapeLog(models.Model):
     STATUS_CHOICES = [
         ("SUCCESS", "Success"),
@@ -207,7 +219,9 @@ class KalimatiScrapeLog(models.Model):
         ("IN_PROGRESS", "In Progress"),
     ]
 
-    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="IN_PROGRESS")
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="IN_PROGRESS"
+    )
     lang = models.CharField(max_length=10, default="both")
     triggered_by = models.CharField(max_length=50, default="MANUAL")
     total_items = models.IntegerField(default=0)

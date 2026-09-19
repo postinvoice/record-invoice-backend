@@ -36,6 +36,7 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
 
 class FamilyTransactionSerializer(serializers.ModelSerializer):
     member_name = serializers.CharField(source="member.name", read_only=True)
+    paid_by_name = serializers.CharField(source="paid_by.name", read_only=True)
 
     class Meta:
         model = FamilyTransaction
@@ -43,6 +44,8 @@ class FamilyTransactionSerializer(serializers.ModelSerializer):
             "id",
             "member",
             "member_name",
+            "paid_by",
+            "paid_by_name",
             "transaction_type",
             "category",
             "amount",
@@ -53,7 +56,7 @@ class FamilyTransactionSerializer(serializers.ModelSerializer):
             "notes",
             "created_at",
         ]
-        read_only_fields = ["id", "created_at", "member_name"]
+        read_only_fields = ["id", "created_at", "member_name", "paid_by_name"]
 
 
 class FamilyInvestmentSerializer(serializers.ModelSerializer):

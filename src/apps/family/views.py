@@ -120,6 +120,16 @@ class FamilyCategoryView(APIView):
 class FamilyMemberView(APIView):
     def get(self, request):
         qs = FamilyMember.objects.filter(user=request.user)
+        if not qs.filter(relation="HEAD").exists():
+            # Auto-create the user as Head of Family
+            FamilyMember.objects.create(
+                user=request.user,
+                created_by=request.user,
+                name=request.user.first_name or request.user.username or "Self",
+                relation="HEAD",
+                email=request.user.email
+            )
+            qs = FamilyMember.objects.filter(user=request.user)
         return Response(
             FamilyMemberSerializer(qs, many=True).data, status=status.HTTP_200_OK
         )
@@ -169,6 +179,9 @@ class FamilyTransactionView(APIView):
         member = request.query_params.get("member")
         if member:
             qs = qs.filter(member_id=member)
+        paid_by = request.query_params.get("paid_by")
+        if paid_by:
+            qs = qs.filter(paid_by_id=paid_by)
         scope = request.query_params.get("scope")
         if scope in ("PERSONAL", "SHARED"):
             qs = qs.filter(scope=scope)
@@ -247,6 +260,13 @@ class FamilyTransactionView(APIView):
                 if isinstance(member_id, dict):
                     member_id = member_id.get("id") or member_id.get("value")
 
+                paid_by_id = item.get("paid_by") or item.get("paid_by_id") or item.get("paidBy")
+                if isinstance(paid_by_id, dict):
+                    paid_by_id = paid_by_id.get("id") or paid_by_id.get("value")
+
+                if not paid_by_id and member_id:
+                    paid_by_id = member_id
+
                 scope = item.get("scope") or "PERSONAL"
 
                 tx_data = {
@@ -262,6 +282,7 @@ class FamilyTransactionView(APIView):
                     or item.get("name")
                     or top_remarks,
                     "member": member_id,
+                    "paid_by": paid_by_id,
                 }
 
                 serializer = FamilyTransactionSerializer(data=tx_data)
