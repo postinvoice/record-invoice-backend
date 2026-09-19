@@ -28,7 +28,7 @@ def drop_old_familybudget_unique_together(apps, schema_editor):
                     SELECT indexname
                     FROM pg_indexes
                     WHERE tablename = 'family_budget'
-                      AND indexdef LIKE '%organization_id%'
+                      AND indexdef LIKE '%%organization_id%%'
                 ) LOOP
                     EXECUTE 'DROP INDEX IF EXISTS "family_data".' || quote_ident(r.indexname);
                 END LOOP;
