@@ -1563,10 +1563,19 @@ class QuotationApiView(APIView):
                 if request_data.get("send_email"):
                     send_quotation_email(**context)
 
-                return Response(
-                    {"message": f"The quotation has been emailed to {receiver_email}."},
-                    status=status.HTTP_200_OK,
-                )
+                from apps.sales.utils.report_utils import generate_quotation_pdf
+                pdf_bytes = generate_quotation_pdf(context)
+
+                export_format = (request.query_params.get("export") or request_data.get("export") or "pdf").lower()
+                if export_format == "json":
+                    return Response(
+                        {"message": "Quotation created successfully.", "context": context},
+                        status=status.HTTP_200_OK,
+                    )
+
+                response = HttpResponse(pdf_bytes, content_type="application/pdf")
+                response["Content-Disposition"] = 'attachment; filename="Price_Quotation.pdf"'
+                return response
 
         except IntegrityError as e:
             if "unique_bill_number_per_user" in str(e):

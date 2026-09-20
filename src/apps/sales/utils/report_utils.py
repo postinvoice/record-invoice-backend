@@ -700,3 +700,236 @@ def generate_ledger_pdf(ledger_entries, client_info, date_range, summary, organi
     doc.build(story)
     buffer.seek(0)
     return buffer.getvalue()
+
+
+def generate_quotation_pdf(quotation_data):
+    """
+    Generates a professional PDF binary stream for a Sales Quotation.
+    """
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=36,
+        leftMargin=36,
+        topMargin=36,
+        bottomMargin=36,
+    )
+
+    styles = getSampleStyleSheet()
+
+    style_org = ParagraphStyle(
+        "QuotOrg",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=16,
+        leading=20,
+        textColor=colors.HexColor("#1E3A8A"),
+    )
+
+    style_title = ParagraphStyle(
+        "QuotTitle",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=18,
+        leading=22,
+        alignment=2,  # Right aligned
+        textColor=colors.HexColor("#2563EB"),
+    )
+
+    style_sub = ParagraphStyle(
+        "QuotSub",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=9.5,
+        leading=14,
+        textColor=colors.HexColor("#475569"),
+    )
+
+    style_section = ParagraphStyle(
+        "SectionHeader",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=11,
+        leading=15,
+        textColor=colors.HexColor("#1E3A8A"),
+        spaceBefore=8,
+        spaceAfter=4,
+    )
+
+    style_cell = ParagraphStyle(
+        "CellNormal",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        leading=11,
+        textColor=colors.HexColor("#1E293B"),
+    )
+
+    style_cell_center = ParagraphStyle(
+        "CellCenter",
+        parent=style_cell,
+        alignment=1,
+    )
+
+    style_cell_right = ParagraphStyle(
+        "CellRight",
+        parent=style_cell,
+        alignment=2,
+    )
+
+    style_header_cell = ParagraphStyle(
+        "HeaderCell",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=9,
+        leading=12,
+        textColor=colors.white,
+        alignment=1,
+    )
+
+    story = []
+
+    # Header Card: Organization Name (Left) & PRICE QUOTATION Title (Right)
+    org_name = quotation_data.get("sender_org") or "ORGANIZATION QUOTATION"
+    q_date = quotation_data.get("quotation_date") or datetime.now().strftime("%Y-%m-%d")
+    if "T" in str(q_date):
+        q_date = str(q_date).split("T")[0]
+
+    header_table_data = [
+        [
+            Paragraph(str(org_name).upper(), style_org),
+            Paragraph("PRICE QUOTATION", style_title),
+        ],
+        [
+            Paragraph(f"<b>Issued By:</b> {quotation_data.get('sender_name', 'Sales Team')}", style_sub),
+            Paragraph(f"<b>Date:</b> {q_date}", ParagraphStyle("RightSub", parent=style_sub, alignment=2)),
+        ],
+    ]
+
+    header_table = Table(header_table_data, colWidths=[320, 200])
+    header_table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 2),
+            ]
+        )
+    )
+    story.append(header_table)
+    story.append(Spacer(1, 10))
+    story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#1E3A8A"), spaceAfter=12))
+
+    # Recipient Details (Quotation To)
+    receiver_name = quotation_data.get("receiver_name") or "Valued Client"
+    if isinstance(receiver_name, (tuple, list)):
+        receiver_name = receiver_name[0] if receiver_name else "Valued Client"
+
+    receiver_email = quotation_data.get("receiver_org_email") or ""
+    if isinstance(receiver_email, (tuple, list)):
+        receiver_email = receiver_email[0] if receiver_email else ""
+
+    receiver_address = quotation_data.get("receiver_address") or ""
+
+    to_parts = [f"<b>Quotation To:</b> {receiver_name}"]
+    if receiver_address:
+        to_parts.append(f"<b>Address:</b> {receiver_address}")
+    if receiver_email:
+        to_parts.append(f"<b>Email:</b> {receiver_email}")
+
+    story.append(Paragraph(" &nbsp;&nbsp;|&nbsp;&nbsp; ".join(to_parts), style_sub))
+    story.append(Spacer(1, 12))
+
+    # Items / Products Table
+    story.append(Paragraph("Quotation Breakdown", style_section))
+
+    headers = ["S.N.", "Item / Product Description", "Quantity", "Rate (NPR)", "Amount (NPR)"]
+    table_data = [[Paragraph(h, style_header_cell) for h in headers]]
+
+    items = quotation_data.get("items", [])
+    subtotal = 0.0
+
+    if not items:
+        table_data.append([Paragraph("-", style_cell_center), Paragraph("No items added.", style_cell), Paragraph("-", style_cell_center), Paragraph("-", style_cell_right), Paragraph("-", style_cell_right)])
+    else:
+        for idx, item in enumerate(items, start=1):
+            prod_name = item.get("product_name") or f"Product #{item.get('product')}"
+            qty = int(item.get("quantity") or 1)
+            rate = float(item.get("rate") or 0.0)
+            row_tot = float(item.get("row_total") or (qty * rate))
+            subtotal += row_tot
+
+            table_data.append(
+                [
+                    Paragraph(str(idx), style_cell_center),
+                    Paragraph(prod_name, style_cell),
+                    Paragraph(str(qty), style_cell_center),
+                    Paragraph(f"{rate:,.2f}", style_cell_right),
+                    Paragraph(f"<b>{row_tot:,.2f}</b>", style_cell_right),
+                ]
+            )
+
+    items_table = Table(table_data, colWidths=[35, 245, 60, 90, 90])
+    items_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ]
+        )
+    )
+    story.append(items_table)
+    story.append(Spacer(1, 10))
+
+    # Financial Totals Summary Table
+    shipping = float(quotation_data.get("shipping_charge") or 0.0)
+    grand_total = float(quotation_data.get("total_amount") or (subtotal + shipping))
+
+    totals_data = [
+        [Paragraph("<b>Subtotal:</b>", style_cell_right), Paragraph(f"NPR {subtotal:,.2f}", style_cell_right)],
+    ]
+    if shipping > 0:
+        totals_data.append([Paragraph("<b>Shipping Charge:</b>", style_cell_right), Paragraph(f"NPR {shipping:,.2f}", style_cell_right)])
+
+    totals_data.append([
+        Paragraph("<font size=10 color='#1E3A8A'><b>Grand Total:</b></font>", style_cell_right),
+        Paragraph(f"<font size=10 color='#1E3A8A'><b>NPR {grand_total:,.2f}</b></font>", style_cell_right),
+    ])
+
+    totals_table = Table(totals_data, colWidths=[130, 90])
+    totals_table.setStyle(
+        TableStyle(
+            [
+                ("ALIGN", (0, 0), (-1, -1), "RIGHT"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("LINEABOVE", (0, -1), (-1, -1), 1, colors.HexColor("#1E3A8A")),
+                ("TOPPADDING", (0, 0), (-1, -1), 4),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 4),
+            ]
+        )
+    )
+
+    # Position totals on the right side
+    wrapper_table = Table([[Paragraph("", style_cell), totals_table]], colWidths=[300, 220])
+    wrapper_table.setStyle(TableStyle([("VALIGN", (0, 0), (-1, -1), "TOP")]))
+    story.append(wrapper_table)
+    story.append(Spacer(1, 14))
+
+    # Remarks & Notes
+    remarks = quotation_data.get("remarks")
+    if remarks:
+        story.append(Paragraph(f"<b>Remarks / Notes:</b> {remarks}", style_sub))
+        story.append(Spacer(1, 10))
+
+    story.append(HRFlowable(width="100%", thickness=0.5, color=colors.HexColor("#CBD5E1"), spaceAfter=8))
+    story.append(Paragraph("<i>Note: This is an official price quotation. Please contact us for order confirmation.</i>", ParagraphStyle("FooterNote", parent=style_sub, alignment=1, fontSize=8)))
+
+    doc.build(story)
+    buffer.seek(0)
+    return buffer.getvalue()
+
