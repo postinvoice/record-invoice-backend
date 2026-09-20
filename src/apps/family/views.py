@@ -688,7 +688,7 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
     if not force:
         try:
             cached = cache.get(cache_key)
-            if cached and isinstance(cached, dict) and cached.get("success"):
+            if cached and isinstance(cached, dict) and "success" in cached:
                 res_data = dict(cached)
                 res_data["from_cache"] = True
                 res_data["source_type"] = "REDIS_CACHE"
@@ -850,6 +850,9 @@ def fetch_or_scrape_kalimati_prices(lang="np", force=False, triggered_by="AUTO")
                         )
                     )
 
+            if not history_objs:
+                raise Exception("No data found from scraping.")
+
             # Save / update in DB table (unique on commodity, date, lang)
             KalimatiPriceHistory.objects.bulk_create(
                 history_objs,
@@ -1005,6 +1008,16 @@ class KalimatiPriceView(APIView):
         data = fetch_or_scrape_kalimati_prices(
             lang=lang, force=force, triggered_by="USER_AUTO"
         )
+        
+        today = datetime.datetime.now().date()
+        np_log = KalimatiScrapeLog.objects.filter(lang="np", created_at__date=today).order_by("-created_at").first()
+        en_log = KalimatiScrapeLog.objects.filter(lang="en", created_at__date=today).order_by("-created_at").first()
+        
+        data["scrap_status"] = {
+            "np": np_log.status if np_log else "PENDING",
+            "en": en_log.status if en_log else "PENDING",
+        }
+        
         return Response(data, status=status.HTTP_200_OK)
 
 
