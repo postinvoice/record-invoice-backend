@@ -78,6 +78,7 @@ class FamilyTransaction(models.Model):
     category = models.CharField(max_length=100, null=True, blank=True)
     amount = models.DecimalField(max_digits=15, decimal_places=2)
     transaction_date = models.DateField()
+    transaction_bs_date = models.CharField(max_length=100, null=True, blank=True)
     payment_method = models.CharField(max_length=50, null=True, blank=True)
     scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default="PERSONAL")
     is_private = models.BooleanField(default=False)
@@ -94,6 +95,20 @@ class FamilyTransaction(models.Model):
     class Meta:
         db_table = '"family_data"."family_transaction"'
         ordering = ["-transaction_date"]
+
+    def save(self, *args, **kwargs):
+        if self.transaction_date:
+            try:
+                import nepali_datetime
+                date_val = self.transaction_date
+                if hasattr(date_val, "date"):
+                    date_val = date_val.date()
+                self.transaction_bs_date = str(
+                    nepali_datetime.date.from_datetime_date(date_val)
+                )
+            except Exception:
+                pass
+        super().save(*args, **kwargs)
 
     def __str__(self):
         return f"{self.get_transaction_type_display()} {self.amount} - {self.category}"

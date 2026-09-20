@@ -50,13 +50,20 @@ class FamilyTransactionSerializer(serializers.ModelSerializer):
             "category",
             "amount",
             "transaction_date",
+            "transaction_bs_date",
             "payment_method",
             "scope",
             "is_private",
             "notes",
             "created_at",
         ]
-        read_only_fields = ["id", "created_at", "member_name", "paid_by_name"]
+        read_only_fields = [
+            "id",
+            "created_at",
+            "member_name",
+            "paid_by_name",
+            "transaction_bs_date",
+        ]
 
 
 class FamilyInvestmentSerializer(serializers.ModelSerializer):
