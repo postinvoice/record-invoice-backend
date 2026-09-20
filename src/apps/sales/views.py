@@ -3357,6 +3357,47 @@ class ClientReportAPIView(APIView):
                 "remarks": pay.remarks or "",
             })
 
+        # Fetch Credit Notes (Sales Returns)
+        credit_notes_qs = CreditNote.objects.filter(org_filter).select_related("client", "invoice")
+        if client_id and str(client_id).lower() not in ["all", "null", "undefined", ""]:
+            credit_notes_qs = credit_notes_qs.filter(client_id=client_id)
+
+        if start_date:
+            try:
+                s_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+                credit_notes_qs = credit_notes_qs.filter(date_issued__gte=s_dt)
+            except ValueError:
+                pass
+
+        if end_date:
+            try:
+                e_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+                credit_notes_qs = credit_notes_qs.filter(date_issued__lte=e_dt)
+            except ValueError:
+                pass
+
+        credit_notes_qs = credit_notes_qs.order_by("-date_issued", "-id")
+
+        credit_notes_data = []
+        total_credit_notes = 0.0
+        for cn in credit_notes_qs:
+            cn_amt = float(cn.total_amount or 0.0)
+            if cn.status != "cancelled":
+                total_credit_notes += cn_amt
+
+            cn_date_str = cn.date_issued.strftime("%Y-%m-%d") if cn.date_issued else ""
+            credit_notes_data.append({
+                "id": cn.id,
+                "credit_note_no": cn.credit_note_no,
+                "date_issued": cn_date_str,
+                "invoice_bill_number": cn.invoice.bill_number if cn.invoice else "-",
+                "client_name": cn.client.client_name if cn.client else "N/A",
+                "total_amount": cn_amt,
+                "reason": cn.reason or "",
+                "status": cn.status or "issued",
+            })
+
+        net_sales = total_sales - total_credit_notes
         org_name = active_org.organization_name if active_org else "My Business"
 
         report_data = {
@@ -3367,11 +3408,14 @@ class ClientReportAPIView(APIView):
             "summary": {
                 "total_invoices_count": len(invoices_data),
                 "total_sales": round(total_sales, 2),
+                "total_credit_notes": round(total_credit_notes, 2),
+                "net_sales": round(net_sales, 2),
                 "total_paid": round(total_paid, 2),
                 "total_dues": round(total_dues, 2),
                 "overdue_dues": round(overdue_dues, 2),
             },
             "invoices": invoices_data,
+            "credit_notes": credit_notes_data,
             "payments": payments_data,
         }
 

@@ -7,7 +7,7 @@ from openpyxl.styles import Font, Alignment, PatternFill, Border, Side
 from openpyxl.utils import get_column_letter
 
 # PDF generator using reportlab
-from reportlab.lib.pagesizes import letter, A4
+from reportlab.lib.pagesizes import A4
 from reportlab.lib import colors
 from reportlab.platypus import (
     SimpleDocTemplate,
@@ -16,7 +16,6 @@ from reportlab.platypus import (
     Table,
     TableStyle,
     HRFlowable,
-    KeepTogether,
 )
 from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
@@ -37,16 +36,15 @@ def generate_client_report_excel(report_data):
     LIGHT_BLUE = "EFF6FF"
     SECTION_HEADER = "3B82F6"
     GRAY_BORDER = "CBD5E1"
+    PURPLE_HEADER = "6B21A8"
 
     font_title = Font(name="Calibri", size=16, bold=True, color="1E3A8A")
     font_subtitle = Font(name="Calibri", size=11, italic=True, color="475569")
-    font_bold = Font(name="Calibri", size=11, bold=True)
     font_regular = Font(name="Calibri", size=11)
     font_header = Font(name="Calibri", size=11, bold=True, color="FFFFFF")
 
     fill_header = PatternFill(start_color=NAVY_HEADER, end_color=NAVY_HEADER, fill_type="solid")
     fill_kpi = PatternFill(start_color=LIGHT_BLUE, end_color=LIGHT_BLUE, fill_type="solid")
-    fill_section = PatternFill(start_color=SECTION_HEADER, end_color=SECTION_HEADER, fill_type="solid")
 
     thin_border_side = Side(border_style="thin", color=GRAY_BORDER)
     thin_border = Border(left=thin_border_side, right=thin_border_side, top=thin_border_side, bottom=thin_border_side)
@@ -70,7 +68,9 @@ def generate_client_report_excel(report_data):
     summary = report_data.get("summary", {})
     kpi_items = [
         ("Total Invoices", summary.get("total_invoices_count", 0)),
-        ("Total Sales (NPR)", f"{summary.get('total_sales', 0.0):,.2f}"),
+        ("Gross Sales (NPR)", f"{summary.get('total_sales', 0.0):,.2f}"),
+        ("Sales Returns (NPR)", f"{summary.get('total_credit_notes', 0.0):,.2f}"),
+        ("Net Sales (NPR)", f"{summary.get('net_sales', 0.0):,.2f}"),
         ("Total Paid (NPR)", f"{summary.get('total_paid', 0.0):,.2f}"),
         ("Outstanding Dues (NPR)", f"{summary.get('total_dues', 0.0):,.2f}"),
         ("Overdue Amount (NPR)", f"{summary.get('overdue_dues', 0.0):,.2f}"),
@@ -146,6 +146,47 @@ def generate_client_report_excel(report_data):
 
     current_row += 2
 
+    # --- Credit Notes (Sales Returns) Table ---
+    ws.cell(row=current_row, column=1, value="SALES RETURNS (CREDIT NOTES)").font = Font(name="Calibri", size=12, bold=True, color="6B21A8")
+    current_row += 1
+
+    headers_cn = ["Credit Note #", "Date Issued", "Invoice Bill #", "Client Name", "Total Amount (NPR)", "Reason", "Status"]
+    for col_idx, h in enumerate(headers_cn, start=1):
+        cell = ws.cell(row=current_row, column=col_idx, value=h)
+        cell.font = font_header
+        cell.fill = PatternFill(start_color=PURPLE_HEADER, end_color=PURPLE_HEADER, fill_type="solid")
+        cell.alignment = align_center
+        cell.border = thin_border
+
+    current_row += 1
+
+    credit_notes = report_data.get("credit_notes", [])
+    if not credit_notes:
+        ws.cell(row=current_row, column=1, value="No sales returns / credit notes found.").font = font_subtitle
+        current_row += 1
+    else:
+        for cn in credit_notes:
+            ws.cell(row=current_row, column=1, value=cn.get("credit_note_no", "-")).alignment = align_center
+            ws.cell(row=current_row, column=2, value=cn.get("date_issued", "-")).alignment = align_center
+            ws.cell(row=current_row, column=3, value=cn.get("invoice_bill_number", "-")).alignment = align_center
+            ws.cell(row=current_row, column=4, value=cn.get("client_name", "-")).alignment = align_left
+
+            cell_cn_amt = ws.cell(row=current_row, column=5, value=float(cn.get("total_amount", 0)))
+            cell_cn_amt.number_format = "#,##0.00"
+            cell_cn_amt.alignment = align_right
+
+            ws.cell(row=current_row, column=6, value=cn.get("reason", "-")).alignment = align_left
+            ws.cell(row=current_row, column=7, value=cn.get("status", "-")).alignment = align_center
+
+            for c in range(1, 8):
+                cell_item = ws.cell(row=current_row, column=c)
+                cell_item.font = font_regular
+                cell_item.border = thin_border
+
+            current_row += 1
+
+    current_row += 2
+
     # --- Payments Table ---
     ws.cell(row=current_row, column=1, value="PAYMENTS RECEIVED").font = Font(name="Calibri", size=12, bold=True, color="1E3A8A")
     current_row += 1
@@ -190,8 +231,7 @@ def generate_client_report_excel(report_data):
         col_letter = get_column_letter(col[0].column)
         for cell in col:
             val_str = str(cell.value or "")
-            if len(val_str) > max_len:
-                max_len = len(val_str)
+            max_len = max(max_len, len(val_str))
         ws.column_dimensions[col_letter].width = max(max_len + 4, 12)
 
     buffer = io.BytesIO()
@@ -293,26 +333,30 @@ def generate_client_report_pdf(report_data):
     story.append(Spacer(1, 10))
     story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#1E3A8A"), spaceAfter=12))
 
-    # Executive Summary Cards Table
+    # Executive Summary Cards Table (7 Columns)
     summary = report_data.get("summary", {})
     summary_data = [
         [
-            Paragraph("<b>Total Invoices</b>", style_cell_center),
-            Paragraph("<b>Total Sales</b>", style_cell_center),
+            Paragraph("<b>Invoices</b>", style_cell_center),
+            Paragraph("<b>Gross Sales</b>", style_cell_center),
+            Paragraph("<b>Sales Returns</b>", style_cell_center),
+            Paragraph("<b>Net Sales</b>", style_cell_center),
             Paragraph("<b>Total Paid</b>", style_cell_center),
-            Paragraph("<b>Outstanding Dues</b>", style_cell_center),
-            Paragraph("<b>Overdue Amount</b>", style_cell_center),
+            Paragraph("<b>Dues</b>", style_cell_center),
+            Paragraph("<b>Overdue</b>", style_cell_center),
         ],
         [
-            Paragraph(f"<font size=11 color='#1E3A8A'><b>{summary.get('total_invoices_count', 0)}</b></font>", style_cell_center),
-            Paragraph(f"<font size=11 color='#1E3A8A'><b>NPR {summary.get('total_sales', 0.0):,.2f}</b></font>", style_cell_center),
-            Paragraph(f"<font size=11 color='#16A34A'><b>NPR {summary.get('total_paid', 0.0):,.2f}</b></font>", style_cell_center),
-            Paragraph(f"<font size=11 color='#D97706'><b>NPR {summary.get('total_dues', 0.0):,.2f}</b></font>", style_cell_center),
-            Paragraph(f"<font size=11 color='#DC2626'><b>NPR {summary.get('overdue_dues', 0.0):,.2f}</b></font>", style_cell_center),
+            Paragraph(f"<font size=10 color='#1E3A8A'><b>{summary.get('total_invoices_count', 0)}</b></font>", style_cell_center),
+            Paragraph(f"<font size=10 color='#1E3A8A'><b>NPR {summary.get('total_sales', 0.0):,.2f}</b></font>", style_cell_center),
+            Paragraph(f"<font size=10 color='#6B21A8'><b>NPR {summary.get('total_credit_notes', 0.0):,.2f}</b></font>", style_cell_center),
+            Paragraph(f"<font size=10 color='#2563EB'><b>NPR {summary.get('net_sales', 0.0):,.2f}</b></font>", style_cell_center),
+            Paragraph(f"<font size=10 color='#16A34A'><b>NPR {summary.get('total_paid', 0.0):,.2f}</b></font>", style_cell_center),
+            Paragraph(f"<font size=10 color='#D97706'><b>NPR {summary.get('total_dues', 0.0):,.2f}</b></font>", style_cell_center),
+            Paragraph(f"<font size=10 color='#DC2626'><b>NPR {summary.get('overdue_dues', 0.0):,.2f}</b></font>", style_cell_center),
         ],
     ]
 
-    summary_table = Table(summary_data, colWidths=[100, 105, 105, 105, 105])
+    summary_table = Table(summary_data, colWidths=[55, 80, 80, 80, 80, 75, 75])
     summary_table.setStyle(
         TableStyle(
             [
@@ -368,7 +412,46 @@ def generate_client_report_pdf(report_data):
         )
     )
     story.append(inv_table)
-    story.append(Spacer(1, 16))
+    story.append(Spacer(1, 14))
+
+    # Sales Returns (Credit Notes) Section
+    story.append(Paragraph("Sales Returns (Credit Notes)", style_section))
+
+    cn_table_headers = ["Credit Note #", "Date Issued", "Invoice Bill #", "Total (NPR)", "Reason", "Status"]
+    cn_table_data = [[Paragraph(h, style_header_cell) for h in cn_table_headers]]
+
+    credit_notes = report_data.get("credit_notes", [])
+    if not credit_notes:
+        cn_table_data.append([Paragraph("No credit notes found.", style_cell_center)] + [Paragraph("-", style_cell_center)] * 5)
+    else:
+        for cn in credit_notes:
+            cn_table_data.append(
+                [
+                    Paragraph(str(cn.get("credit_note_no", "-")), style_cell_center),
+                    Paragraph(str(cn.get("date_issued", "-")), style_cell_center),
+                    Paragraph(str(cn.get("invoice_bill_number", "-")), style_cell_center),
+                    Paragraph(f"{float(cn.get('total_amount', 0)):,.2f}", style_cell_right),
+                    Paragraph(str(cn.get("reason", "-")), style_cell),
+                    Paragraph(str(cn.get("status", "-")), style_cell_center),
+                ]
+            )
+
+    cn_table = Table(cn_table_data, colWidths=[80, 75, 75, 85, 140, 65])
+    cn_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#6B21A8")),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(cn_table)
+    story.append(Spacer(1, 14))
 
     # Payments Section
     story.append(Paragraph("Payments Received", style_section))
