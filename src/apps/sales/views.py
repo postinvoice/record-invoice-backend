@@ -3,6 +3,7 @@ import traceback
 from itertools import chain
 from apps.sales.models import InvoiceProduct
 from django.shortcuts import render
+from django.http import HttpResponse
 from django.db import connection, router, transaction, IntegrityError
 from django.db.models import Sum, Q, F
 from django.db.models.functions import TruncDate, TruncMonth
@@ -3233,3 +3234,161 @@ class OrganizationEmailUpdateView(APIView):
                 {"message": "Email verified and updated successfully", "is_verified": True, "email": new_email},
                 status=status.HTTP_200_OK,
             )
+
+
+class ClientReportAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.sales.utils.report_utils import (
+            generate_client_report_excel,
+            generate_client_report_pdf,
+        )
+
+        client_id = request.query_params.get("client") or request.query_params.get("client_id")
+        start_date = request.query_params.get("start_date")
+        end_date = request.query_params.get("end_date")
+        export_format = (request.query_params.get("export") or request.query_params.get("format") or "json").lower()
+
+        active_org = get_active_organization(request.user, request=request)
+        org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
+
+        # Build Invoices Query
+        invoices_qs = (
+            Invoice.objects.filter(org_filter)
+            .select_related("client")
+            .prefetch_related("products__product", "payment")
+        )
+
+        client_info = None
+        if client_id and str(client_id).lower() not in ["all", "null", "undefined", ""]:
+            invoices_qs = invoices_qs.filter(client_id=client_id)
+            try:
+                client_obj = Client.objects.get(Q(id=client_id) & org_filter)
+                client_info = {
+                    "id": client_obj.id,
+                    "client_name": client_obj.client_name,
+                    "contact_no": client_obj.contact_no,
+                    "email_address": client_obj.email_address,
+                    "address_line_1": client_obj.address_line_1,
+                    "pan_number": client_obj.pan_number,
+                    "vat_number": client_obj.vat_number,
+                    "payment_terms": client_obj.payment_terms,
+                }
+            except Client.DoesNotExist:
+                client_info = {"client_name": "Selected Client"}
+        else:
+            client_info = {"client_name": "All Clients"}
+
+        # Date range filtering
+        if start_date:
+            try:
+                s_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+                invoices_qs = invoices_qs.filter(date__date__gte=s_dt)
+            except ValueError:
+                pass
+
+        if end_date:
+            try:
+                e_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+                invoices_qs = invoices_qs.filter(date__date__lte=e_dt)
+            except ValueError:
+                pass
+
+        invoices_qs = invoices_qs.order_by("-date", "-bill_number")
+
+        # Invoices list formatting
+        invoices_data = []
+        total_sales = 0.0
+        total_paid = 0.0
+        total_dues = 0.0
+        overdue_dues = 0.0
+
+        for inv in invoices_qs:
+            tot = float(inv.total_amount or 0.0)
+            paid = float(inv.total_paid_amount or 0.0)
+            due = float(inv.due_amount or 0.0)
+
+            total_sales += tot
+            total_paid += paid
+            total_dues += due
+            if inv.invoice_status == "OVERDUE":
+                overdue_dues += due
+
+            inv_date_str = inv.date.strftime("%Y-%m-%d") if inv.date else ""
+
+            products = []
+            for p in inv.products.all():
+                products.append({
+                    "product_name": p.product.name if p.product else "N/A",
+                    "quantity": p.quantity,
+                    "rate": p.rate,
+                    "row_total": p.row_total,
+                })
+
+            invoices_data.append({
+                "id": inv.id,
+                "bill_number": inv.bill_number,
+                "date": inv_date_str,
+                "bs_date": str(inv.bs_date or ""),
+                "client_name": inv.client.client_name if inv.client else (inv.retailer_name or "N/A"),
+                "total_amount": tot,
+                "total_paid_amount": paid,
+                "due_amount": due,
+                "payment_terms": inv.payment_terms or "-",
+                "invoice_status": inv.invoice_status or "-",
+                "products": products,
+            })
+
+        # Fetch payments associated with filtered invoices
+        invoice_ids = [inv["id"] for inv in invoices_data]
+        payments_qs = Payment.objects.filter(invoice_id__in=invoice_ids).select_related("invoice").order_by("-payment_date")
+
+        payments_data = []
+        for pay in payments_qs:
+            p_date = pay.payment_date.strftime("%Y-%m-%d %H:%M") if pay.payment_date else ""
+            payments_data.append({
+                "id": pay.id,
+                "invoice_bill_number": pay.invoice.bill_number if pay.invoice else "-",
+                "payment_date": p_date,
+                "amount_paid": float(pay.amount_paid or 0.0),
+                "payment_method": pay.payment_method or "-",
+                "payment_status": pay.payment_status or "-",
+                "remarks": pay.remarks or "",
+            })
+
+        org_name = active_org.organization_name if active_org else "My Business"
+
+        report_data = {
+            "organization_name": org_name,
+            "client_info": client_info,
+            "start_date": start_date or "Beginning",
+            "end_date": end_date or "Present",
+            "summary": {
+                "total_invoices_count": len(invoices_data),
+                "total_sales": round(total_sales, 2),
+                "total_paid": round(total_paid, 2),
+                "total_dues": round(total_dues, 2),
+                "overdue_dues": round(overdue_dues, 2),
+            },
+            "invoices": invoices_data,
+            "payments": payments_data,
+        }
+
+        if export_format == "excel":
+            excel_bytes = generate_client_report_excel(report_data)
+            response = HttpResponse(
+                excel_bytes,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            response["Content-Disposition"] = f'attachment; filename="Client_Report_{start_date or "all"}_to_{end_date or "all"}.xlsx"'
+            return response
+
+        elif export_format == "pdf":
+            pdf_bytes = generate_client_report_pdf(report_data)
+            response = HttpResponse(pdf_bytes, content_type="application/pdf")
+            response["Content-Disposition"] = f'attachment; filename="Client_Report_{start_date or "all"}_to_{end_date or "all"}.pdf"'
+            return response
+
+        return Response(report_data, status=status.HTTP_200_OK)
+

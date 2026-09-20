@@ -24,6 +24,7 @@ from apps.sales.views import (
     OrganizationArchiveView,
     OrganizationSetPinView,
     OrganizationEmailUpdateView,
+    ClientReportAPIView,
 )
 
 router = DefaultRouter()
@@ -52,6 +53,7 @@ urlpatterns = [
     path("fiscal-year/", get_nepal_fiscal_year_api),
     path("top-clients/", TopClientsApiView.as_view()),
     path("monthly-sales-dues-overdues/", MonthlySalesDuesOverDues.as_view()),
+    path("client-report/", ClientReportAPIView.as_view(), name="client-report"),
     # path("clients/", InvoicePaymentAPIView.as_view()),
     path("credit-note/", CreditNoteAPIView.as_view()),
     path("yto-claim/", YtoClaimAPIView.as_view()),
