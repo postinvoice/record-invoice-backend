@@ -22,11 +22,11 @@ from reportlab.lib.styles import getSampleStyleSheet, ParagraphStyle
 
 def generate_client_report_excel(report_data):
     """
-    Generates an Excel binary stream for the Client Sales Report.
+    Generates an Excel binary stream for the Statement of Account / Sales Report.
     """
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.title = "Client Sales Report"
+    ws.title = "Statement of Account"
 
     # Ensure grid lines are visible
     ws.views.sheetView[0].showGridLines = True
@@ -34,7 +34,6 @@ def generate_client_report_excel(report_data):
     # Color Palette & Styles
     NAVY_HEADER = "1E3A8A"
     LIGHT_BLUE = "EFF6FF"
-    SECTION_HEADER = "3B82F6"
     GRAY_BORDER = "CBD5E1"
     PURPLE_HEADER = "6B21A8"
 
@@ -55,8 +54,12 @@ def generate_client_report_excel(report_data):
 
     current_row = 1
 
-    # --- Title & Metadata ---
-    ws.cell(row=current_row, column=1, value="CLIENT SALES & PAYMENT REPORT").font = font_title
+    # --- Organization Name & Title ---
+    org_name = report_data.get("organization_name", "Organization Report")
+    ws.cell(row=current_row, column=1, value=org_name.upper()).font = Font(name="Calibri", size=14, bold=True, color="475569")
+    current_row += 1
+
+    ws.cell(row=current_row, column=1, value="STATEMENT OF ACCOUNT").font = font_title
     current_row += 1
 
     client_name = report_data.get("client_info", {}).get("client_name", "All Clients")
@@ -242,7 +245,7 @@ def generate_client_report_excel(report_data):
 
 def generate_client_report_pdf(report_data):
     """
-    Generates a PDF binary stream for the Client Sales Report.
+    Generates a PDF binary stream for the Statement of Account / Sales Report.
     """
     buffer = io.BytesIO()
     doc = SimpleDocTemplate(
@@ -257,6 +260,15 @@ def generate_client_report_pdf(report_data):
     styles = getSampleStyleSheet()
 
     # Custom styles
+    style_org = ParagraphStyle(
+        "ReportOrg",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=14,
+        leading=18,
+        textColor=colors.HexColor("#475569"),
+    )
+
     style_title = ParagraphStyle(
         "ReportTitle",
         parent=styles["Normal"],
@@ -320,15 +332,17 @@ def generate_client_report_pdf(report_data):
     story = []
 
     # Title & Metadata Header
-    story.append(Paragraph("CLIENT SALES & PAYMENT REPORT", style_title))
+    org_name = report_data.get("organization_name", "Organization Report")
+    story.append(Paragraph(org_name.upper(), style_org))
+    story.append(Spacer(1, 2))
+    story.append(Paragraph("STATEMENT OF ACCOUNT", style_title))
     story.append(Spacer(1, 4))
 
     client_info = report_data.get("client_info", {})
     client_name = client_info.get("client_name", "All Clients")
     date_str = f"From: <b>{report_data.get('start_date', 'N/A')}</b> to <b>{report_data.get('end_date', 'N/A')}</b>"
-    org_name = report_data.get("organization_name", "Organization Report")
 
-    meta_text = f"<b>Organization:</b> {org_name} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Client:</b> {client_name} &nbsp;&nbsp;|&nbsp;&nbsp; {date_str}"
+    meta_text = f"<b>Client / Customer:</b> {client_name} &nbsp;&nbsp;|&nbsp;&nbsp; {date_str}"
     story.append(Paragraph(meta_text, style_sub))
     story.append(Spacer(1, 10))
     story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#1E3A8A"), spaceAfter=12))
@@ -490,6 +504,198 @@ def generate_client_report_pdf(report_data):
         )
     )
     story.append(pay_table)
+
+    doc.build(story)
+    buffer.seek(0)
+    return buffer.getvalue()
+
+
+def generate_ledger_pdf(ledger_entries, client_info, date_range, summary, organization_name):
+    """
+    Generates a PDF binary stream for the Client Ledger Statement.
+    Designed specifically to be given to clients upon request.
+    """
+    buffer = io.BytesIO()
+    doc = SimpleDocTemplate(
+        buffer,
+        pagesize=A4,
+        rightMargin=36,
+        leftMargin=36,
+        topMargin=36,
+        bottomMargin=36,
+    )
+
+    styles = getSampleStyleSheet()
+
+    # Custom styles
+    style_org = ParagraphStyle(
+        "LedgerOrg",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=15,
+        leading=19,
+        textColor=colors.HexColor("#1E3A8A"),
+    )
+
+    style_title = ParagraphStyle(
+        "LedgerTitle",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=16,
+        leading=20,
+        textColor=colors.HexColor("#0F172A"),
+    )
+
+    style_sub = ParagraphStyle(
+        "LedgerSub",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=9.5,
+        leading=14,
+        textColor=colors.HexColor("#475569"),
+    )
+
+    style_cell = ParagraphStyle(
+        "CellNormal",
+        parent=styles["Normal"],
+        fontName="Helvetica",
+        fontSize=8.5,
+        leading=11,
+        textColor=colors.HexColor("#1E293B"),
+    )
+
+    style_cell_center = ParagraphStyle(
+        "CellCenter",
+        parent=style_cell,
+        alignment=1,  # Center
+    )
+
+    style_cell_right = ParagraphStyle(
+        "CellRight",
+        parent=style_cell,
+        alignment=2,  # Right
+    )
+
+    style_header_cell = ParagraphStyle(
+        "HeaderCell",
+        parent=styles["Normal"],
+        fontName="Helvetica-Bold",
+        fontSize=9,
+        leading=12,
+        textColor=colors.white,
+        alignment=1,
+    )
+
+    story = []
+
+    # Header: Organization Name & Title
+    story.append(Paragraph(organization_name.upper(), style_org))
+    story.append(Spacer(1, 2))
+    story.append(Paragraph("CLIENT STATEMENT OF ACCOUNT / LEDGER", style_title))
+    story.append(Spacer(1, 6))
+
+    # Client Meta details
+    client_name = client_info.get("client_name", "All Parties")
+    c_contact = client_info.get("contact_no", "")
+    c_email = client_info.get("email_address", "")
+    c_address = client_info.get("address_line_1", "")
+    c_pan = client_info.get("pan_number") or client_info.get("vat_number") or ""
+
+    meta_parts = [f"<b>Client:</b> {client_name}"]
+    if c_address:
+        meta_parts.append(f"<b>Address:</b> {c_address}")
+    if c_contact:
+        meta_parts.append(f"<b>Contact:</b> {c_contact}")
+    if c_pan:
+        meta_parts.append(f"<b>PAN/VAT:</b> {c_pan}")
+
+    meta_text_1 = " &nbsp;&nbsp;|&nbsp;&nbsp; ".join(meta_parts)
+    meta_text_2 = f"<b>Statement Period:</b> {date_range.get('from_date', 'N/A')} to {date_range.get('to_date', 'N/A')} &nbsp;&nbsp;|&nbsp;&nbsp; <b>Generated:</b> {datetime.now().strftime('%Y-%m-%d')}"
+
+    story.append(Paragraph(meta_text_1, style_sub))
+    story.append(Paragraph(meta_text_2, style_sub))
+    story.append(Spacer(1, 8))
+    story.append(HRFlowable(width="100%", thickness=1.5, color=colors.HexColor("#1E3A8A"), spaceAfter=12))
+
+    # Summary KPI Table
+    tot_debit = summary.get("total_debit", 0.0)
+    tot_credit = summary.get("total_credit", 0.0)
+    net_bal = summary.get("net_balance", 0.0)
+
+    summary_data = [
+        [
+            Paragraph("<b>Total Debit (Charges)</b>", style_cell_center),
+            Paragraph("<b>Total Credit (Payments)</b>", style_cell_center),
+            Paragraph("<b>Closing Balance Outstanding</b>", style_cell_center),
+        ],
+        [
+            Paragraph(f"<font size=11 color='#1E3A8A'><b>NPR {tot_debit:,.2f}</b></font>", style_cell_center),
+            Paragraph(f"<font size=11 color='#16A34A'><b>NPR {tot_credit:,.2f}</b></font>", style_cell_center),
+            Paragraph(f"<font size=11 color='{ '#DC2626' if net_bal > 0 else '#16A34A' }'><b>NPR {net_bal:,.2f}</b></font>", style_cell_center),
+        ],
+    ]
+
+    summary_table = Table(summary_data, colWidths=[170, 170, 180])
+    summary_table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), colors.HexColor("#F8FAFC")),
+                ("BOX", (0, 0), (-1, -1), 1, colors.HexColor("#CBD5E1")),
+                ("INNERGRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#CBD5E1")),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+            ]
+        )
+    )
+    story.append(summary_table)
+    story.append(Spacer(1, 14))
+
+    # Ledger Transactions Table
+    headers = ["Date", "Doc No", "Description", "Type", "Debit (NPR)", "Credit (NPR)", "Balance (NPR)"]
+    table_data = [[Paragraph(h, style_header_cell) for h in headers]]
+
+    if not ledger_entries:
+        table_data.append([Paragraph("No transactions recorded for this period.", style_cell_center)] + [Paragraph("-", style_cell_center)] * 6)
+    else:
+        for item in ledger_entries:
+            tx_type = item.get("transaction_type", "")
+            debit_val = float(item.get("total_amount", 0)) if tx_type == "debit" else 0.0
+            credit_val = float(item.get("amount_paid", 0)) if tx_type == "credit" else 0.0
+            bal_val = float(item.get("balance", 0.0))
+
+            dt_str = str(item.get("transaction_date") or "").split("T")[0]
+            doc_no = str(item.get("bill_number") or "-")
+            desc = str(item.get("description") or "-")
+
+            table_data.append(
+                [
+                    Paragraph(dt_str, style_cell_center),
+                    Paragraph(f"<b>#{doc_no}</b>", style_cell_center),
+                    Paragraph(desc, style_cell),
+                    Paragraph(tx_type.upper(), style_cell_center),
+                    Paragraph(f"{debit_val:,.2f}" if debit_val > 0 else "-", style_cell_right),
+                    Paragraph(f"{credit_val:,.2f}" if credit_val > 0 else "-", style_cell_right),
+                    Paragraph(f"<b>{bal_val:,.2f}</b>", style_cell_right),
+                ]
+            )
+
+    table = Table(table_data, colWidths=[65, 65, 140, 50, 65, 65, 70])
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1E3A8A")),
+                ("ALIGN", (0, 0), (-1, -1), "CENTER"),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+                ("GRID", (0, 0), (-1, -1), 0.5, colors.HexColor("#E2E8F0")),
+                ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#F8FAFC")]),
+                ("TOPPADDING", (0, 0), (-1, -1), 5),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 5),
+            ]
+        )
+    )
+    story.append(table)
 
     doc.build(story)
     buffer.seek(0)

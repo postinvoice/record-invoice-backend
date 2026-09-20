@@ -2014,6 +2014,88 @@ class LedgerViewSet(ReadOnlyModelViewSet):
 
         return Response(ledger)
 
+    @action(detail=False, methods=["get"], url_path="export-pdf")
+    def export_pdf(self, request):
+        from apps.sales.utils.report_utils import generate_ledger_pdf
+
+        response = self.list(request)
+        if response.status_code != 200:
+            return response
+
+        ledger_data = response.data
+        if not ledger_data or not isinstance(ledger_data, list):
+            return Response({"detail": "No ledger entries to export."}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Re-sort chronologically oldest first to calculate running balance correctly
+        sorted_entries = sorted(
+            ledger_data,
+            key=lambda x: str(x.get("transaction_date") or "")
+        )
+
+        balance = 0.0
+        tot_debit = 0.0
+        tot_credit = 0.0
+
+        computed_entries = []
+        for entry in sorted_entries:
+            tx_type = entry.get("transaction_type")
+            debit = float(entry.get("total_amount") or 0) if tx_type == "debit" else 0.0
+            credit = float(entry.get("amount_paid") or 0) if tx_type == "credit" else 0.0
+
+            tot_debit += debit
+            tot_credit += credit
+            balance += (debit - credit)
+
+            entry_copy = dict(entry)
+            entry_copy["balance"] = balance
+            computed_entries.append(entry_copy)
+
+        # Re-sort descending (newest first) for document display
+        computed_entries.sort(key=lambda x: str(x.get("transaction_date") or ""), reverse=True)
+
+        client_id = request.query_params.get("client_id", None)
+        active_org = get_active_organization(request.user, request=request)
+        org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
+
+        client_info = {}
+        if client_id:
+            try:
+                c_obj = Client.objects.get(Q(id=client_id) & org_filter)
+                client_info = {
+                    "id": c_obj.id,
+                    "client_name": c_obj.client_name,
+                    "contact_no": c_obj.contact_no,
+                    "email_address": c_obj.email_address,
+                    "address_line_1": c_obj.address_line_1,
+                    "pan_number": c_obj.pan_number,
+                    "vat_number": c_obj.vat_number,
+                }
+            except Client.DoesNotExist:
+                client_info = {"client_name": "Selected Client"}
+        else:
+            client_info = {"client_name": "All Parties"}
+
+        date_range = {
+            "from_date": request.query_params.get("from_date", "N/A"),
+            "to_date": request.query_params.get("to_date", "N/A"),
+        }
+
+        summary = {
+            "total_debit": round(tot_debit, 2),
+            "total_credit": round(tot_credit, 2),
+            "net_balance": round(balance, 2),
+        }
+
+        org_name = active_org.organization_name if active_org else "My Business"
+
+        pdf_bytes = generate_ledger_pdf(computed_entries, client_info, date_range, summary, org_name)
+
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        filename = f"Statement_of_Account_{date_range['from_date']}_to_{date_range['to_date']}.pdf"
+        resp["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return resp
+
+
 
 class SalesProductView(APIView):
     def get(self, request):
