@@ -267,20 +267,30 @@ class FamilyTransactionView(APIView):
                 if not paid_by_id and member_id:
                     paid_by_id = member_id
 
-                # Validate member_id and paid_by_id
-                if member_id:
+                def resolve_family_member_id(member_id_val, user):
+                    """Resolve a member ID to a FamilyMember ID.
+                    Accepts either a FamilyMember ID or a User ID."""
+                    if not member_id_val:
+                        return None
                     try:
-                        if not FamilyMember.objects.filter(id=int(member_id)).exists():
-                            member_id = None
+                        member_id_int = int(member_id_val)
+                        # First try to find by FamilyMember ID
+                        fm = FamilyMember.objects.filter(id=member_id_int, user=user).first()
+                        if fm:
+                            return fm.id
+                        # If not found, try to find by User ID
+                        fm = FamilyMember.objects.filter(user_id=member_id_int, user=user).first()
+                        if fm:
+                            return fm.id
+                        return None
                     except (ValueError, TypeError):
-                        member_id = None
+                        return None
 
-                if paid_by_id:
-                    try:
-                        if not FamilyMember.objects.filter(id=int(paid_by_id)).exists():
-                            paid_by_id = None
-                    except (ValueError, TypeError):
-                        paid_by_id = None
+                member_id = resolve_family_member_id(member_id, request.user)
+                paid_by_id = resolve_family_member_id(paid_by_id, request.user)
+
+                if not paid_by_id and member_id:
+                    paid_by_id = member_id
 
                 scope = item.get("scope") or "PERSONAL"
 
@@ -343,7 +353,30 @@ class FamilyTransactionView(APIView):
             return Response(
                 {"detail": "Transaction not found."}, status=status.HTTP_404_NOT_FOUND
             )
-        serializer = FamilyTransactionSerializer(tx, data=request.data, partial=True)
+
+        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+
+        def resolve_family_member_id(member_id_val, user):
+            if not member_id_val:
+                return None
+            try:
+                member_id_int = int(member_id_val)
+                fm = FamilyMember.objects.filter(id=member_id_int, user=user).first()
+                if fm:
+                    return fm.id
+                fm = FamilyMember.objects.filter(user_id=member_id_int, user=user).first()
+                if fm:
+                    return fm.id
+                return None
+            except (ValueError, TypeError):
+                return None
+
+        if "member" in data:
+            data["member"] = resolve_family_member_id(data["member"], request.user)
+        if "paid_by" in data:
+            data["paid_by"] = resolve_family_member_id(data["paid_by"], request.user)
+
+        serializer = FamilyTransactionSerializer(tx, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -378,9 +411,29 @@ class FamilyInvestmentView(APIView):
         created_investments = []
         from django.db import transaction
 
+        def resolve_family_member_id(member_id_val, user):
+            if not member_id_val:
+                return None
+            try:
+                member_id_int = int(member_id_val)
+                fm = FamilyMember.objects.filter(id=member_id_int, user=user).first()
+                if fm:
+                    return fm.id
+                fm = FamilyMember.objects.filter(user_id=member_id_int, user=user).first()
+                if fm:
+                    return fm.id
+                return None
+            except (ValueError, TypeError):
+                return None
+
         with transaction.atomic():
             for item in items_data:
-                serializer = FamilyInvestmentSerializer(data=item)
+                data = item.copy() if hasattr(item, "copy") else dict(item)
+                if "member" in data:
+                    data["member"] = resolve_family_member_id(data["member"], request.user)
+                if "paid_by" in data:
+                    data["paid_by"] = resolve_family_member_id(data["paid_by"], request.user)
+                serializer = FamilyInvestmentSerializer(data=data)
                 serializer.is_valid(raise_exception=True)
                 inv = serializer.save(user=request.user, created_by=request.user)
                 created_investments.append(FamilyInvestmentSerializer(inv).data)
@@ -399,7 +452,30 @@ class FamilyInvestmentView(APIView):
             return Response(
                 {"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND
             )
-        serializer = FamilyInvestmentSerializer(inv, data=request.data, partial=True)
+
+        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+
+        def resolve_family_member_id(member_id_val, user):
+            if not member_id_val:
+                return None
+            try:
+                member_id_int = int(member_id_val)
+                fm = FamilyMember.objects.filter(id=member_id_int, user=user).first()
+                if fm:
+                    return fm.id
+                fm = FamilyMember.objects.filter(user_id=member_id_int, user=user).first()
+                if fm:
+                    return fm.id
+                return None
+            except (ValueError, TypeError):
+                return None
+
+        if "member" in data:
+            data["member"] = resolve_family_member_id(data["member"], request.user)
+        if "paid_by" in data:
+            data["paid_by"] = resolve_family_member_id(data["paid_by"], request.user)
+
+        serializer = FamilyInvestmentSerializer(inv, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
