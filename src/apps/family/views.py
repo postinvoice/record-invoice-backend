@@ -305,19 +305,26 @@ class FamilyTransactionView(APIView):
                 tx_obj = serializer.save(user=request.user, created_by=request.user)
                 created_txs.append(FamilyTransactionSerializer(tx_obj).data)
 
-                # Auto-add personal expense if shared expense is paid by a specific member
-                if scope == "SHARED" and tx_type.upper() == "EXPENSE" and paid_by_id:
-                    personal_tx_data = tx_data.copy()
-                    personal_tx_data["scope"] = "PERSONAL"
-                    personal_tx_data["member"] = paid_by_id
-                    personal_tx_data["paid_by"] = paid_by_id
+                # Auto-add personal expense if shared expense is for a specific member
+                if scope == "SHARED" and tx_type.upper() == "EXPENSE":
+                    personal_member_ids = set()
+                    if member_id:
+                        personal_member_ids.add(int(member_id))
+                    if paid_by_id:
+                        personal_member_ids.add(int(paid_by_id))
                     
-                    original_notes = personal_tx_data.get("notes") or ""
-                    personal_tx_data["notes"] = f"{original_notes} (Auto-added from shared expense)".strip()
-                    
-                    p_serializer = FamilyTransactionSerializer(data=personal_tx_data)
-                    if p_serializer.is_valid():
-                        p_serializer.save(user=request.user, created_by=request.user)
+                    for personal_member_id in personal_member_ids:
+                        personal_tx_data = tx_data.copy()
+                        personal_tx_data["scope"] = "PERSONAL"
+                        personal_tx_data["member"] = personal_member_id
+                        personal_tx_data["paid_by"] = personal_member_id
+                        
+                        original_notes = personal_tx_data.get("notes") or ""
+                        personal_tx_data["notes"] = f"{original_notes} (Auto-added from shared expense)".strip()
+                        
+                        p_serializer = FamilyTransactionSerializer(data=personal_tx_data)
+                        if p_serializer.is_valid():
+                            p_serializer.save(user=request.user, created_by=request.user)
 
         return Response(
             created_txs
