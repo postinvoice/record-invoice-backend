@@ -1,11 +1,14 @@
+from django.conf import settings
+from django.core.mail import send_mail
 from django.db.models import Sum
 from django.db.models.functions import TruncMonth
+from django.utils import timezone
+from django.utils.html import escape
+import urllib.parse
+import uuid
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
-
-from apps.account.models import OrganizationInvite
-from apps.account.email import send_organization_invitation_email
 
 from apps.friends.models import (
     FriendGroup,
@@ -19,6 +22,64 @@ from apps.friends.serializers import (
     FriendExpenseSerializer,
     FriendSettlementSerializer,
 )
+
+
+def send_friend_invitation_email(email, group_name, inviter_name, group_id):
+    """Send a simple invitation email for friend groups (no organization required)."""
+    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:9200").rstrip("/")
+
+    token = uuid.uuid4().hex[:32]
+    params = urllib.parse.urlencode({
+        "token": token,
+        "group_id": group_id,
+        "group_name": group_name,
+        "email": email,
+    })
+    accept_link = f"{frontend_url}/#/friends/accept-invite?{params}"
+
+    subject = f"Invitation to join {group_name} on Record Invoice"
+    message = (
+        f"Hello,\n\n"
+        f"{inviter_name} has invited you to join the friend group \"{group_name}\" on Record Invoice.\n\n"
+        f"Click the link below to accept the invitation and access the group:\n"
+        f"{accept_link}\n\n"
+        f"Your invitation token: {token}\n"
+        f"This invitation will expire in 7 days.\n\n"
+        f"If you did not expect this invitation, you can safely ignore this email.\n\n"
+        f"Kind regards,\n"
+        f"Record Invoice\n"
+    )
+
+    html_message = f"""
+    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 8px; background-color: #ffffff;">
+        <h2 style="color: #111827; margin-top: 0;">Record Invoice</h2>
+        <p style="color: #4b5563; font-size: 15px;">Hello,</p>
+        <p style="color: #4b5563; font-size: 15px;">
+            <strong>{escape(inviter_name)}</strong> has invited you to join <strong>{escape(group_name)}</strong> on Record Invoice.
+        </p>
+        <div style="background-color: #f3f4f6; padding: 16px 20px; border-radius: 6px; margin: 20px 0;">
+            <p style="margin: 0 0 8px 0; font-size: 14px; color: #374151;"><strong>Group:</strong> {escape(group_name)}</p>
+            <p style="margin: 0; font-size: 13px; color: #6b7280;">Expires in 7 days</p>
+        </div>
+        <p style="margin: 24px 0;">
+            <a href="{accept_link}" style="display: inline-block; padding: 12px 24px; background-color: #2563eb; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 15px;">Accept Invitation</a>
+        </p>
+        <p style="color: #6b7280; font-size: 13px;">Or copy and paste this token into your dashboard: <code style="background: #e5e7eb; padding: 2px 6px; border-radius: 4px; font-weight: bold;">{escape(token)}</code></p>
+        <p style="color: #6b7280; font-size: 13px; margin-top: 24px;">If you did not expect this invitation, you can safely ignore this email.</p>
+        <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;" />
+        <p style="color: #9ca3af; font-size: 12px; margin-bottom: 0;">Kind regards,<br>Record Invoice Team</p>
+    </div>
+    """
+
+    try:
+        sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
+        send_mail(subject, message, sender, [email], html_message=html_message)
+        return True, None
+    except Exception as e:
+        error_msg = str(e)
+        if "API key is invalid" in error_msg or "401" in error_msg:
+            error_msg = "Email service configuration error (Invalid API Key). Please contact the administrator."
+        return False, error_msg
 
 
 # ---------------------------------------------------------------------------
@@ -57,17 +118,10 @@ class FriendGroupView(APIView):
                             "created_by": request.user,
                         },
                     )
-                    # Send Organisation Invite email
+                    # Send friend group invitation email
                     try:
-                        invite, created = OrganizationInvite.objects.get_or_create(
-                            email__iexact=email,
-                            defaults={
-                                "email": email,
-                                "invited_by": request.user,
-                                "role": "MEMBER",
-                            },
-                        )
-                        send_organization_invitation_email(invite)
+                        inviter_name = request.user.name or request.user.username or "A friend"
+                        send_friend_invitation_email(email, group.name, inviter_name, group.id)
                     except Exception as e:
                         print(f"Error sending friend group invitation to {email}: {e}")
 
@@ -113,15 +167,9 @@ class FriendMemberView(APIView):
         if member.email and member.email.strip():
             email = member.email.strip()
             try:
-                invite, created = OrganizationInvite.objects.get_or_create(
-                    email__iexact=email,
-                    defaults={
-                        "email": email,
-                        "invited_by": request.user,
-                        "role": "MEMBER",
-                    },
-                )
-                send_organization_invitation_email(invite)
+                inviter_name = request.user.name or request.user.username or "A friend"
+                group_name = member.group.name if member.group else "friend group"
+                send_friend_invitation_email(email, group_name, inviter_name, member.group_id)
             except Exception as e:
                 print(f"Error sending friend invitation email to {email}: {e}")
 
