@@ -306,14 +306,17 @@ class FamilyTransactionView(APIView):
                 created_txs.append(FamilyTransactionSerializer(tx_obj).data)
 
                 # Auto-add personal expense if shared expense is for a specific member
+                # The personal expense should be added for the person who actually paid (paid_by)
+                # If paid_by is not set but member is set, add for member
+                # If both are the same, only add once
                 if scope == "SHARED" and tx_type.upper() == "EXPENSE":
-                    personal_member_ids = set()
-                    if member_id:
-                        personal_member_ids.add(int(member_id))
+                    personal_member_id = None
                     if paid_by_id:
-                        personal_member_ids.add(int(paid_by_id))
+                        personal_member_id = int(paid_by_id)
+                    elif member_id:
+                        personal_member_id = int(member_id)
                     
-                    for personal_member_id in personal_member_ids:
+                    if personal_member_id:
                         personal_tx_data = tx_data.copy()
                         personal_tx_data["scope"] = "PERSONAL"
                         personal_tx_data["member"] = personal_member_id
