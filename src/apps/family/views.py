@@ -267,6 +267,21 @@ class FamilyTransactionView(APIView):
                 if not paid_by_id and member_id:
                     paid_by_id = member_id
 
+                # Validate member_id and paid_by_id
+                if member_id:
+                    try:
+                        if not FamilyMember.objects.filter(id=int(member_id)).exists():
+                            member_id = None
+                    except (ValueError, TypeError):
+                        member_id = None
+
+                if paid_by_id:
+                    try:
+                        if not FamilyMember.objects.filter(id=int(paid_by_id)).exists():
+                            paid_by_id = None
+                    except (ValueError, TypeError):
+                        paid_by_id = None
+
                 scope = item.get("scope") or "PERSONAL"
 
                 tx_data = {
@@ -281,8 +296,8 @@ class FamilyTransactionView(APIView):
                     or item.get("remarks")
                     or item.get("name")
                     or top_remarks,
-                    "member": member_id,
-                    "paid_by": paid_by_id,
+                    "member": member_id if member_id else None,
+                    "paid_by": paid_by_id if paid_by_id else None,
                 }
 
                 serializer = FamilyTransactionSerializer(data=tx_data)
