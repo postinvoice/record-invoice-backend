@@ -37,9 +37,11 @@ def get_family_user_ids(user):
 
     user_ids = {user.id}
 
+    user_email = user.email.strip().lower() if getattr(user, "email", None) else None
+
     q = Q(user=user) | Q(created_by=user)
-    if getattr(user, "email", None):
-        q |= Q(email__iexact=user.email)
+    if user_email:
+        q |= Q(email__iexact=user_email) | Q(email__iexact=user_email + " ")
 
     fms = FamilyMember.objects.filter(q)
 
@@ -61,8 +63,8 @@ def get_family_user_ids(user):
             for fm in all_family_members
             if fm.email and fm.email.strip()
         }
-        if getattr(user, "email", None) and user.email.strip():
-            emails.add(user.email.strip().lower())
+        if user_email:
+            emails.add(user_email)
 
         if emails:
             linked_user_ids = User.objects.filter(email__in=list(emails)).values_list(
@@ -192,6 +194,9 @@ class FamilyMemberView(APIView):
     def post(self, request):
         serializer = FamilyMemberSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data.get("email")
+        if email:
+            serializer.validated_data["email"] = email.strip()
         member = serializer.save(user=request.user, created_by=request.user)
         return Response(
             FamilyMemberSerializer(member).data, status=status.HTTP_201_CREATED
@@ -213,6 +218,9 @@ class FamilyMemberView(APIView):
             )
         serializer = FamilyMemberSerializer(member, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
+        email = serializer.validated_data.get("email")
+        if email:
+            serializer.validated_data["email"] = email.strip()
         serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
 
