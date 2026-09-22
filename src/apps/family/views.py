@@ -450,24 +450,38 @@ class FamilyTransactionView(APIView):
         data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
 
         def resolve_family_member_id(member_id_val, user):
+            """Resolve member_id_val to FamilyMember ID.
+            Accepts either a FamilyMember ID or a User ID."""
             if not member_id_val:
                 return None
             try:
                 member_id_int = int(member_id_val)
                 family_user_ids = get_family_user_ids(user)
+                
+                # 1. Try direct FamilyMember ID lookup across family users
                 fm = FamilyMember.objects.filter(
                     id=member_id_int, user_id__in=family_user_ids
                 ).first()
                 if fm:
                     return fm.id
+                
+                # 2. Try User ID lookup across family users
                 fm = FamilyMember.objects.filter(
                     user_id=member_id_int, user_id__in=family_user_ids
                 ).first()
                 if fm:
                     return fm.id
+                
+                # 3. Fallback: direct FamilyMember ID (any user)
                 fm = FamilyMember.objects.filter(id=member_id_int).first()
                 if fm:
                     return fm.id
+                
+                # 4. Fallback: User ID (any user)
+                fm = FamilyMember.objects.filter(user_id=member_id_int).first()
+                if fm:
+                    return fm.id
+                    
                 return None
             except (ValueError, TypeError):
                 return None
@@ -478,12 +492,18 @@ class FamilyTransactionView(APIView):
                 data["member"] = resolved_member
             else:
                 data.pop("member", None)
+        
         if "paid_by" in data:
             resolved_paid_by = resolve_family_member_id(data["paid_by"], request.user)
             if resolved_paid_by is not None:
                 data["paid_by"] = resolved_paid_by
-            else:
-                data.pop("paid_by", None)
+            elif data["paid_by"] is not None:
+                # If paid_by was explicitly sent but couldn't resolve, 
+                # fall back to member if available, or keep as null
+                if "member" in data and data["member"]:
+                    data["paid_by"] = data["member"]
+                else:
+                    data["paid_by"] = None
 
         serializer = FamilyTransactionSerializer(tx, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
