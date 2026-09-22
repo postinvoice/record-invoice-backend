@@ -28,6 +28,7 @@ def get_family_user_ids(user):
     """
     Returns a set of User IDs that belong to the family network of `user`.
     Links users by FamilyMember entries (user, created_by, email matching registered user email).
+    Includes invited members who have registered (email matches FamilyMember email).
     """
     from django.contrib.auth import get_user_model
     User = get_user_model()
@@ -39,35 +40,55 @@ def get_family_user_ids(user):
 
     user_email = user.email.strip().lower() if getattr(user, "email", None) else None
 
+    # Build query for FamilyMembers linked to this user
     q = Q(user=user) | Q(created_by=user)
     if user_email:
-        q |= Q(email__iexact=user_email) | Q(email__iexact=user_email + " ")
+        q |= Q(email__iexact=user_email) | Q(email__iexact=user_email + " ") | Q(email__iexact=" " + user_email)
 
     fms = FamilyMember.objects.filter(q)
 
     owner_user_ids = set()
+    member_emails = set()
+    if user_email:
+        member_emails.add(user_email)
+    
     for fm in fms:
         if fm.user_id:
             owner_user_ids.add(fm.user_id)
         if fm.created_by_id:
             owner_user_ids.add(fm.created_by_id)
+        if fm.email and fm.email.strip():
+            member_emails.add(fm.email.strip().lower())
+
+    user_ids.update(owner_user_ids)
+
+    # Also get FamilyMembers where email matches any known member email
+    # This catches invited members who registered but FamilyMember.user_id wasn't set
+    if member_emails:
+        matching_fms = FamilyMember.objects.filter(email__in=list(member_emails))
+        for fm in matching_fms:
+            if fm.user_id:
+                owner_user_ids.add(fm.user_id)
+            if fm.created_by_id:
+                owner_user_ids.add(fm.created_by_id)
+            if fm.email and fm.email.strip():
+                member_emails.add(fm.email.strip().lower())
 
     user_ids.update(owner_user_ids)
 
     if owner_user_ids:
+        # Get all family members for these owner users
         all_family_members = FamilyMember.objects.filter(
             Q(user_id__in=owner_user_ids) | Q(created_by_id__in=owner_user_ids)
         )
-        emails = {
-            fm.email.strip().lower()
-            for fm in all_family_members
-            if fm.email and fm.email.strip()
-        }
-        if user_email:
-            emails.add(user_email)
+        # Collect all emails (normalized)
+        for fm in all_family_members:
+            if fm.email and fm.email.strip():
+                member_emails.add(fm.email.strip().lower())
 
-        if emails:
-            linked_user_ids = User.objects.filter(email__in=list(emails)).values_list(
+        if member_emails:
+            # Find all users with these emails
+            linked_user_ids = User.objects.filter(email__in=list(member_emails)).values_list(
                 "id", flat=True
             )
             user_ids.update(linked_user_ids)
