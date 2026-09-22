@@ -383,14 +383,19 @@ import firebase_admin
 from firebase_admin import credentials
 import json
 
-FIREBASE_SERVICE_ACCOUNT_JSON = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON", "")
+FIREBASE_SERVICE_ACCOUNT_JSON = os.environ.get("FIREBASE_SERVICE_ACCOUNT_JSON", "").strip()
 
 try:
     if not firebase_admin._apps:
         if FIREBASE_SERVICE_ACCOUNT_JSON:
-            cred_dict = json.loads(FIREBASE_SERVICE_ACCOUNT_JSON)
-            cred = credentials.Certificate(cred_dict)
-            firebase_admin.initialize_app(cred)
+            try:
+                cred_dict = json.loads(FIREBASE_SERVICE_ACCOUNT_JSON)
+                cred = credentials.Certificate(cred_dict)
+                firebase_admin.initialize_app(cred)
+            except json.JSONDecodeError:
+                print(
+                    "Warning: FIREBASE_SERVICE_ACCOUNT_JSON is not valid JSON. Skipping Firebase Admin SDK initialization."
+                )
         else:
             print(
                 "Warning: Firebase Admin not initialized. Provide FIREBASE_SERVICE_ACCOUNT_PATH or FIREBASE_SERVICE_ACCOUNT_JSON in .env"
