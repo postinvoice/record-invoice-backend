@@ -423,11 +423,27 @@ class FamilyMembersView(APIView):
 
 
 class FamilyExpenseView(APIView):
-    def get(self, request):
+    def get(self, request, id=None):
         families = get_user_families(request.user)
         family_ids = families.values_list("id", flat=True)
 
-        qs = FamilyExpense.objects.filter(family_id__in=family_ids)
+        if id is not None:
+            expense = (
+                FamilyExpense.objects.filter(id=id, family_id__in=family_ids)
+                .select_related("category", "paid_by", "family", "created_by")
+                .first()
+            )
+            if not expense:
+                return Response(
+                    {"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND
+                )
+            return Response(
+                FamilyExpenseSerializer(expense).data, status=status.HTTP_200_OK
+            )
+
+        qs = FamilyExpense.objects.filter(family_id__in=family_ids).select_related(
+            "category", "paid_by", "family", "created_by"
+        )
 
         family_id = request.query_params.get("family")
         if family_id:
@@ -435,18 +451,86 @@ class FamilyExpenseView(APIView):
 
         category = request.query_params.get("category")
         if category:
-            qs = qs.filter(category_id=category)
+            try:
+                cat_id = int(category)
+                qs = qs.filter(category_id=cat_id)
+            except (ValueError, TypeError):
+                qs = qs.filter(category__name__iexact=category)
 
-        paid_by = request.query_params.get("paid_by")
+        paid_by = (
+            request.query_params.get("paid_by")
+            or request.query_params.get("member")
+            or request.query_params.get("member_id")
+        )
         if paid_by:
-            qs = qs.filter(paid_by_id=paid_by)
+            try:
+                m_id = int(paid_by)
+                qs = qs.filter(Q(paid_by_id=m_id) | Q(paid_by__user_id=m_id))
+            except (ValueError, TypeError):
+                qs = qs.filter(paid_by__name__icontains=paid_by)
 
-        start = request.query_params.get("start")
-        end = request.query_params.get("end")
+        start = request.query_params.get("start") or request.query_params.get("from_date")
+        end = request.query_params.get("end") or request.query_params.get("to_date")
         if start:
             qs = qs.filter(expense_date__gte=start)
         if end:
             qs = qs.filter(expense_date__lte=end)
+
+        search = request.query_params.get("search") or request.query_params.get("q")
+        if search:
+            search = search.strip()
+            qs = qs.filter(
+                Q(name__icontains=search)
+                | Q(description__icontains=search)
+                | Q(notes__icontains=search)
+                | Q(category__name__icontains=search)
+                | Q(paid_by__name__icontains=search)
+            )
+
+        payment_method = request.query_params.get("payment_method")
+        if payment_method:
+            qs = qs.filter(payment_method__iexact=payment_method)
+
+        scope = request.query_params.get("scope")
+        if scope and scope.upper() == "PERSONAL":
+            user_email = (
+                request.user.email.strip().lower()
+                if getattr(request.user, "email", None)
+                else None
+            )
+            user_email_q = (
+                (
+                    Q(email__iexact=user_email)
+                    | Q(email__iexact=" " + user_email)
+                    | Q(email__iexact=user_email + " ")
+                )
+                if user_email
+                else Q()
+            )
+            user_member_ids = list(
+                FamilyMember.objects.filter(family_id__in=family_ids)
+                .filter(Q(user=request.user) | user_email_q)
+                .values_list("id", flat=True)
+            )
+            qs = qs.filter(
+                Q(paid_by_id__in=user_member_ids) | Q(created_by=request.user)
+            )
+
+        ordering = request.query_params.get("ordering")
+        allowed_ordering = {
+            "expense_date",
+            "-expense_date",
+            "amount",
+            "-amount",
+            "created_at",
+            "-created_at",
+            "name",
+            "-name",
+        }
+        if ordering and ordering in allowed_ordering:
+            qs = qs.order_by(ordering)
+        else:
+            qs = qs.order_by("-expense_date", "-created_at")
 
         return Response(
             FamilyExpenseSerializer(qs, many=True).data, status=status.HTTP_200_OK
@@ -474,6 +558,10 @@ class FamilyExpenseView(APIView):
             else:
                 items_list = [raw_data]
 
+        user_families = list(get_user_families(request.user))
+        family_map = {f.id: f for f in user_families}
+        first_family = user_families[0] if user_families else None
+
         created_expenses = []
         with transaction.atomic():
             for item in items_list:
@@ -494,17 +582,15 @@ class FamilyExpenseView(APIView):
                     continue
 
                 family_id = item.get("family")
-                if not family_id:
-                    # Try to get user's first family
-                    families = get_user_families(request.user)
-                    if families.exists():
-                        family_id = families.first().id
-                    else:
-                        continue
+                family = None
+                if family_id:
+                    try:
+                        family = family_map.get(int(family_id))
+                    except (ValueError, TypeError):
+                        pass
+                else:
+                    family = first_family
 
-                # Verify user has access to this family
-                user_families = get_user_families(request.user)
-                family = user_families.filter(id=family_id).first()
                 if not family:
                     continue
 
@@ -522,17 +608,14 @@ class FamilyExpenseView(APIView):
                 if isinstance(paid_by_id, dict):
                     paid_by_id = paid_by_id.get("id") or paid_by_id.get("value")
 
-                # Resolve paid_by to FamilyMember
                 resolved_paid_by_id = None
                 if paid_by_id:
                     try:
                         member_id_int = int(paid_by_id)
-                        # Try to find by FamilyMember ID
                         fm = FamilyMember.objects.filter(id=member_id_int, family=family).first()
                         if fm:
                             resolved_paid_by_id = fm.id
                         else:
-                            # Try by User ID
                             fm = FamilyMember.objects.filter(user_id=member_id_int, family=family).first()
                             if fm:
                                 resolved_paid_by_id = fm.id
@@ -556,22 +639,30 @@ class FamilyExpenseView(APIView):
                 serializer = FamilyExpenseSerializer(data=expense_data)
                 serializer.is_valid(raise_exception=True)
                 expense_obj = serializer.save(created_by=request.user)
-                created_expenses.append(FamilyExpenseSerializer(expense_obj).data)
+                created_expenses.append(expense_obj)
 
-        return Response(
-            created_expenses
-            if len(created_expenses) > 1
-            else (created_expenses[0] if created_expenses else "Expense created"),
-            status=status.HTTP_201_CREATED,
-        )
+        if created_expenses:
+            created_ids = [e.id for e in created_expenses]
+            loaded_qs = FamilyExpense.objects.filter(id__in=created_ids).select_related(
+                "category", "paid_by", "family", "created_by"
+            )
+            serialized_data = FamilyExpenseSerializer(loaded_qs, many=True).data
+            return Response(
+                serialized_data if len(serialized_data) > 1 else serialized_data[0],
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response("Expense created", status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
         families = get_user_families(request.user)
         family_ids = families.values_list("id", flat=True)
 
         try:
-            expense = FamilyExpense.objects.get(
-                Q(id=id) & Q(family_id__in=family_ids)
+            expense = (
+                FamilyExpense.objects.filter(id=id, family_id__in=family_ids)
+                .select_related("category", "paid_by", "family", "created_by")
+                .get()
             )
         except FamilyExpense.DoesNotExist:
             return Response(
@@ -606,8 +697,13 @@ class FamilyExpenseView(APIView):
 
         serializer = FamilyExpenseSerializer(expense, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        saved_obj = serializer.save()
+        refreshed = (
+            FamilyExpense.objects.filter(id=saved_obj.id)
+            .select_related("category", "paid_by", "family", "created_by")
+            .first()
+        )
+        return Response(FamilyExpenseSerializer(refreshed).data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
         families = get_user_families(request.user)
@@ -626,11 +722,27 @@ class FamilyExpenseView(APIView):
 
 
 class FamilyIncomeView(APIView):
-    def get(self, request):
+    def get(self, request, id=None):
         families = get_user_families(request.user)
         family_ids = families.values_list("id", flat=True)
 
-        qs = FamilyIncome.objects.filter(family_id__in=family_ids)
+        if id is not None:
+            income = (
+                FamilyIncome.objects.filter(id=id, family_id__in=family_ids)
+                .select_related("category", "received_by", "family", "created_by")
+                .first()
+            )
+            if not income:
+                return Response(
+                    {"detail": "Income not found."}, status=status.HTTP_404_NOT_FOUND
+                )
+            return Response(
+                FamilyIncomeSerializer(income).data, status=status.HTTP_200_OK
+            )
+
+        qs = FamilyIncome.objects.filter(family_id__in=family_ids).select_related(
+            "category", "received_by", "family", "created_by"
+        )
 
         family_id = request.query_params.get("family")
         if family_id:
@@ -638,18 +750,86 @@ class FamilyIncomeView(APIView):
 
         category = request.query_params.get("category")
         if category:
-            qs = qs.filter(category_id=category)
+            try:
+                cat_id = int(category)
+                qs = qs.filter(category_id=cat_id)
+            except (ValueError, TypeError):
+                qs = qs.filter(category__name__iexact=category)
 
-        received_by = request.query_params.get("received_by")
+        received_by = (
+            request.query_params.get("received_by")
+            or request.query_params.get("member")
+            or request.query_params.get("member_id")
+        )
         if received_by:
-            qs = qs.filter(received_by_id=received_by)
+            try:
+                m_id = int(received_by)
+                qs = qs.filter(Q(received_by_id=m_id) | Q(received_by__user_id=m_id))
+            except (ValueError, TypeError):
+                qs = qs.filter(received_by__name__icontains=received_by)
 
-        start = request.query_params.get("start")
-        end = request.query_params.get("end")
+        start = request.query_params.get("start") or request.query_params.get("from_date")
+        end = request.query_params.get("end") or request.query_params.get("to_date")
         if start:
             qs = qs.filter(income_date__gte=start)
         if end:
             qs = qs.filter(income_date__lte=end)
+
+        search = request.query_params.get("search") or request.query_params.get("q")
+        if search:
+            search = search.strip()
+            qs = qs.filter(
+                Q(name__icontains=search)
+                | Q(description__icontains=search)
+                | Q(notes__icontains=search)
+                | Q(category__name__icontains=search)
+                | Q(received_by__name__icontains=search)
+            )
+
+        payment_method = request.query_params.get("payment_method")
+        if payment_method:
+            qs = qs.filter(payment_method__iexact=payment_method)
+
+        scope = request.query_params.get("scope")
+        if scope and scope.upper() == "PERSONAL":
+            user_email = (
+                request.user.email.strip().lower()
+                if getattr(request.user, "email", None)
+                else None
+            )
+            user_email_q = (
+                (
+                    Q(email__iexact=user_email)
+                    | Q(email__iexact=" " + user_email)
+                    | Q(email__iexact=user_email + " ")
+                )
+                if user_email
+                else Q()
+            )
+            user_member_ids = list(
+                FamilyMember.objects.filter(family_id__in=family_ids)
+                .filter(Q(user=request.user) | user_email_q)
+                .values_list("id", flat=True)
+            )
+            qs = qs.filter(
+                Q(received_by_id__in=user_member_ids) | Q(created_by=request.user)
+            )
+
+        ordering = request.query_params.get("ordering")
+        allowed_ordering = {
+            "income_date",
+            "-income_date",
+            "amount",
+            "-amount",
+            "created_at",
+            "-created_at",
+            "name",
+            "-name",
+        }
+        if ordering and ordering in allowed_ordering:
+            qs = qs.order_by(ordering)
+        else:
+            qs = qs.order_by("-income_date", "-created_at")
 
         return Response(
             FamilyIncomeSerializer(qs, many=True).data, status=status.HTTP_200_OK
@@ -677,6 +857,10 @@ class FamilyIncomeView(APIView):
             else:
                 items_list = [raw_data]
 
+        user_families = list(get_user_families(request.user))
+        family_map = {f.id: f for f in user_families}
+        first_family = user_families[0] if user_families else None
+
         created_incomes = []
         with transaction.atomic():
             for item in items_list:
@@ -697,15 +881,15 @@ class FamilyIncomeView(APIView):
                     continue
 
                 family_id = item.get("family")
-                if not family_id:
-                    families = get_user_families(request.user)
-                    if families.exists():
-                        family_id = families.first().id
-                    else:
-                        continue
+                family = None
+                if family_id:
+                    try:
+                        family = family_map.get(int(family_id))
+                    except (ValueError, TypeError):
+                        pass
+                else:
+                    family = first_family
 
-                user_families = get_user_families(request.user)
-                family = user_families.filter(id=family_id).first()
                 if not family:
                     continue
 
@@ -754,22 +938,30 @@ class FamilyIncomeView(APIView):
                 serializer = FamilyIncomeSerializer(data=income_data)
                 serializer.is_valid(raise_exception=True)
                 income_obj = serializer.save(created_by=request.user)
-                created_incomes.append(FamilyIncomeSerializer(income_obj).data)
+                created_incomes.append(income_obj)
 
-        return Response(
-            created_incomes
-            if len(created_incomes) > 1
-            else (created_incomes[0] if created_incomes else "Income created"),
-            status=status.HTTP_201_CREATED,
-        )
+        if created_incomes:
+            created_ids = [i.id for i in created_incomes]
+            loaded_qs = FamilyIncome.objects.filter(id__in=created_ids).select_related(
+                "category", "received_by", "family", "created_by"
+            )
+            serialized_data = FamilyIncomeSerializer(loaded_qs, many=True).data
+            return Response(
+                serialized_data if len(serialized_data) > 1 else serialized_data[0],
+                status=status.HTTP_201_CREATED,
+            )
+
+        return Response("Income created", status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
         families = get_user_families(request.user)
         family_ids = families.values_list("id", flat=True)
 
         try:
-            income = FamilyIncome.objects.get(
-                Q(id=id) & Q(family_id__in=family_ids)
+            income = (
+                FamilyIncome.objects.filter(id=id, family_id__in=family_ids)
+                .select_related("category", "received_by", "family", "created_by")
+                .get()
             )
         except FamilyIncome.DoesNotExist:
             return Response(
@@ -804,8 +996,13 @@ class FamilyIncomeView(APIView):
 
         serializer = FamilyIncomeSerializer(income, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save()
-        return Response(serializer.data, status=status.HTTP_200_OK)
+        saved_obj = serializer.save()
+        refreshed = (
+            FamilyIncome.objects.filter(id=saved_obj.id)
+            .select_related("category", "received_by", "family", "created_by")
+            .first()
+        )
+        return Response(FamilyIncomeSerializer(refreshed).data, status=status.HTTP_200_OK)
 
     def delete(self, request, id):
         families = get_user_families(request.user)

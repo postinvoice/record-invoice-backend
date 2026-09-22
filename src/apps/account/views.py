@@ -104,9 +104,6 @@ class UserRegistrationView(APIView):
 
                     from apps.account.models import Organization
                     reg_org = Organization.objects.filter(user=user).order_by("-id").first()
-                    reg_account_type = serializer.validated_data.get("account_type", "BUSINESS")
-                    if reg_account_type not in ("BUSINESS", "FAMILY", "FRIEND", "COUPLES"):
-                        reg_account_type = "BUSINESS"
 
                     from apps.account.models import OTP
                     last_otp = OTP.objects.filter(user=user).order_by("-id").first()
@@ -131,7 +128,7 @@ class UserRegistrationView(APIView):
                         "status": status.HTTP_201_CREATED,
                         "organization_id": reg_org.id if reg_org else None,
                         "organization_name": reg_org.name if reg_org else f"{user.name or user.username}'s Organization",
-                        "account_type": reg_org.account_type if reg_org else reg_account_type,
+                        "account_type": "BUSINESS",
                     }
 
                     return Response(
@@ -265,12 +262,12 @@ class UserLoginView(APIView):
                     "organization": {
                         "id": active_org.id if active_org else None,
                         "name": active_org.name if active_org else None,
-                        "account_type": active_org.account_type if active_org else None,
+                        "account_type": "BUSINESS" if active_org else None,
                     },
                     "message": "Login Successful",
                     "organization_id": active_org.id if active_org else None,
                     "organization_name": active_org.name if active_org else None,
-                    "account_type": active_org.account_type if active_org else None,
+                    "account_type": "BUSINESS" if active_org else None,
                     "prompt_pin_creation": prompt_pin_creation,
                 },
                 status=status.HTTP_200_OK,
@@ -320,7 +317,7 @@ class UserProfileView(APIView):
 
     def get(self, request, format=None):
         user = request.user
-        serializer = UserProfileViewSerializer(user)
+        serializer = UserProfileViewSerializer(user, context={"request": request})
         return Response(serializer.data, status=status.HTTP_200_OK)
 
     def post(self, request, format=None):
@@ -334,7 +331,9 @@ class UserProfileView(APIView):
 
     def _update_profile(self, request):
         user = request.user
-        serializer = UserProfileViewSerializer(user, data=request.data, partial=True)
+        serializer = UserProfileViewSerializer(
+            user, data=request.data, partial=True, context={"request": request}
+        )
         if serializer.is_valid():
             serializer.save()
             return Response(serializer.data, status=status.HTTP_200_OK)
@@ -1531,7 +1530,7 @@ class MyOrganizationsView(APIView):
                 "id": org.id,
                 "name": org.name,
                 "organization_name": org.organization_name or org.name,
-                "account_type": org.account_type or "BUSINESS",
+                "account_type": "BUSINESS",
                 "business_category": org.business_category or "",
                 "created_by": org.created_by_id or org.user_id or user.id,
                 "created_at": org.created_at.isoformat() if org.created_at else timezone.now().isoformat(),
@@ -1559,12 +1558,6 @@ class CreateOrganizationView(APIView):
         if not org:
             return Response({"error": "No active organization found"}, status=status.HTTP_404_NOT_FOUND)
 
-        account_type = request.data.get("account_type")
-        if account_type:
-            if account_type not in ("BUSINESS", "FAMILY", "FRIEND", "COUPLES"):
-                return Response({"error": "Invalid account_type"}, status=status.HTTP_400_BAD_REQUEST)
-            org.account_type = account_type
-
         if request.data.get("name"):
             org.name = request.data.get("name")
         if request.data.get("organization_name"):
@@ -1578,7 +1571,7 @@ class CreateOrganizationView(APIView):
                 "id": org.id,
                 "name": org.name,
                 "organization_name": org.organization_name,
-                "account_type": org.account_type,
+                "account_type": "BUSINESS",
                 "business_category": org.business_category,
                 "email": org.email,
             },
@@ -1592,9 +1585,6 @@ class CreateOrganizationView(APIView):
 
         org_name = request.data.get("organization_name", name)
         business_category = request.data.get("business_category", "Services")
-        account_type = request.data.get("account_type", "BUSINESS")
-        if account_type not in ("BUSINESS", "FAMILY", "FRIEND", "COUPLES"):
-            account_type = "BUSINESS"
 
         org = Organization.objects.create(
             user=request.user,
@@ -1602,7 +1592,6 @@ class CreateOrganizationView(APIView):
             name=name,
             organization_name=org_name,
             business_category=business_category,
-            account_type=account_type,
             email=request.user.email,
         )
 
@@ -1612,34 +1601,14 @@ class CreateOrganizationView(APIView):
             role="OWNER",
         )
 
-        if account_type == "FAMILY":
-            # Create a personal account as well
-            personal_org = Organization.objects.create(
-                user=request.user,
-                created_by=request.user,
-                name=f"{request.user.name}'s Personal",
-                organization_name=f"{request.user.name}'s Personal",
-                business_category="Other",
-                account_type="PERSONAL",
-                email=request.user.email,
-            )
-            OrganizationMember.objects.create(
-                organization=personal_org,
-                user=request.user,
-                role="OWNER",
-            )
-            # Maybe the active organization should be the family one?
-            request.user.active_organization = org
-        else:
-            request.user.active_organization = org
-            
+        request.user.active_organization = org
         request.user.save(update_fields=["active_organization"])
 
         data = {
             "id": org.id,
             "name": org.name,
             "organization_name": org.organization_name,
-            "account_type": org.account_type,
+            "account_type": "BUSINESS",
             "business_category": org.business_category,
             "created_by": request.user.id,
             "created_at": org.created_at.isoformat() if org.created_at else timezone.now().isoformat(),
@@ -1660,7 +1629,6 @@ class SwitchOrganizationView(APIView):
 
     def post(self, request):
         org_id = request.data.get("organization_id") or request.data.get("org_id")
-        account_type = request.data.get("account_type")
 
         target_org = None
         member = None
@@ -1681,57 +1649,20 @@ class SwitchOrganizationView(APIView):
                 else:
                     return Response({"error": "Not a member of this organization"}, status=status.HTTP_403_FORBIDDEN)
             target_org = member.organization
-
-        elif account_type:
-            account_type = str(account_type).strip().upper()
-            if account_type not in ("BUSINESS", "FAMILY", "FRIEND", "COUPLES", "PERSONAL"):
-                return Response({"error": "Invalid account_type"}, status=status.HTTP_400_BAD_REQUEST)
-
-            member = OrganizationMember.objects.filter(
-                user=request.user,
-                organization__account_type=account_type,
-                organization__archive=False,
-            ).select_related("organization").first()
-
+        else:
+            # Fallback to user's first available organization
+            member = OrganizationMember.objects.filter(user=request.user, organization__archive=False).select_related("organization").first()
             if member:
                 target_org = member.organization
             else:
-                org = Organization.objects.filter(
-                    user=request.user,
-                    account_type=account_type,
-                    archive=False,
-                ).first()
-
+                org = Organization.objects.filter(user=request.user, archive=False).first()
                 if org:
                     member, _ = OrganizationMember.objects.get_or_create(
                         organization=org, user=request.user, defaults={"role": "OWNER"}
                     )
                     target_org = org
                 else:
-                    if account_type == "FAMILY":
-                        org_name = f"{request.user.name or request.user.username}'s Family"
-                    elif account_type == "FRIEND":
-                        org_name = f"{request.user.name or request.user.username}'s Friend Zone"
-                    elif account_type == "COUPLES":
-                        org_name = f"{request.user.name or request.user.username}'s Couple Space"
-                    else:
-                        org_name = f"{request.user.name or request.user.username}'s Organization"
-
-                    target_org = Organization.objects.create(
-                        user=request.user,
-                        created_by=request.user,
-                        name=org_name,
-                        organization_name=org_name,
-                        account_type=account_type,
-                        email=request.user.email,
-                    )
-                    member = OrganizationMember.objects.create(
-                        organization=target_org,
-                        user=request.user,
-                        role="OWNER",
-                    )
-        else:
-            return Response({"error": "organization_id or account_type is required"}, status=status.HTTP_400_BAD_REQUEST)
+                    return Response({"error": "organization_id is required"}, status=status.HTTP_400_BAD_REQUEST)
 
         if getattr(target_org, 'require_otp_for_switch', False):
             from apps.account.models import get_organization_associated_emails
@@ -1824,12 +1755,12 @@ class SwitchOrganizationView(APIView):
                 "id": target_org.id,
                 "name": target_org.name,
                 "email": target_org.email,
-                "account_type": target_org.account_type,
+                "account_type": "BUSINESS",
                 "is_default": target_org.is_default,
             },
             "organization_id": target_org.id,
             "organization_name": target_org.name,
-            "account_type": target_org.account_type,
+            "account_type": "BUSINESS",
             "role": member.role,
             "members": members_data,
         }, status=status.HTTP_200_OK)
@@ -2172,24 +2103,6 @@ class AcceptInviteView(APIView):
 
             request.user.active_organization = invite.organization
             request.user.save(update_fields=["active_organization"])
-
-            if invite.organization.account_type == "FAMILY":
-                has_personal = Organization.objects.filter(user=request.user, account_type="PERSONAL").exists()
-                if not has_personal:
-                    personal_org = Organization.objects.create(
-                        user=request.user,
-                        created_by=request.user,
-                        name=f"{request.user.name}'s Personal",
-                        organization_name=f"{request.user.name}'s Personal",
-                        business_category="Other",
-                        account_type="PERSONAL",
-                        email=request.user.email,
-                    )
-                    OrganizationMember.objects.create(
-                        organization=personal_org,
-                        user=request.user,
-                        role="OWNER",
-                    )
 
         members_qs = OrganizationMember.objects.filter(organization=invite.organization).select_related("user")
         members_data = []

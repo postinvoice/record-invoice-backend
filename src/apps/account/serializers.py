@@ -49,7 +49,7 @@ class UserRegistationSerializer(serializers.ModelSerializer):
     username = serializers.CharField(required=False, allow_blank=True)
     name = serializers.CharField(required=False, allow_blank=True)
     password2 = serializers.CharField(style={"input_type": "password"}, write_only=True, required=False, allow_blank=True)
-    account_type = serializers.ChoiceField(choices=["BUSINESS", "FAMILY", "FRIEND", "COUPLES"], required=False, default="BUSINESS")
+    account_type = serializers.CharField(required=False, default="BUSINESS")
 
     class Meta:
         model = User
@@ -108,22 +108,13 @@ class UserRegistationSerializer(serializers.ModelSerializer):
         )
 
         from apps.account.models import Organization, OrganizationMember
-        account_type = validated_data.get("account_type", "BUSINESS")
-        if account_type == "FAMILY":
-            org_name = f"{user.name or user.username}'s Family"
-        elif account_type == "FRIEND":
-            org_name = f"{user.name or user.username}'s Friend Zone"
-        elif account_type == "COUPLES":
-            org_name = f"{user.name or user.username}'s Couple Space"
-        else:
-            org_name = f"{user.name or user.username}'s Organization"
+        org_name = f"{user.name or user.username}'s Organization"
         org = Organization.objects.create(
             user=user,
             created_by=user,
             name=org_name,
             organization_name=org_name,
             email=user.email,
-            account_type=account_type,
             is_initial_default=True,
             is_default=True,
             is_varified=False,
@@ -384,38 +375,36 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
                 raise serializers.ValidationError("A user with this email already exists.")
         return value
 
+    def _get_active_org(self, obj):
+        if not hasattr(self, "_cached_active_org"):
+            from apps.account.models import get_active_organization
+            request = self.context.get("request") if self.context else None
+            self._cached_active_org = get_active_organization(obj, request=request)
+        return self._cached_active_org
+
     def get_organization_id(self, obj):
-        from apps.account.models import get_active_organization
-        org = get_active_organization(obj)
+        org = self._get_active_org(obj)
         return org.id if org else None
 
     def get_organization_name(self, obj):
-        from apps.account.models import get_active_organization
-        org = get_active_organization(obj)
+        org = self._get_active_org(obj)
         return org.name if org else None
 
     def get_account_type(self, obj):
-        from apps.account.models import get_active_organization
-        org = get_active_organization(obj)
-        if org:
-            return org.account_type
         return "BUSINESS"
 
     def get_business_category(self, obj):
-        from apps.account.models import get_active_organization
-        org = get_active_organization(obj)
+        org = self._get_active_org(obj)
         return org.business_category if org else None
 
     def get_organization_email(self, obj):
-        from apps.account.models import get_active_organization
-        org = get_active_organization(obj)
+        org = self._get_active_org(obj)
         if org and org.email:
             return org.email
         return obj.email if obj.email else None
 
     def get_organization_email_verified(self, obj):
-        from apps.account.models import get_active_organization
-        org = get_active_organization(obj)
+        org = self._get_active_org(obj)
         if org and org.email:
             return bool(org.is_varified)
         return bool(obj.is_varified)
@@ -424,8 +413,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         return bool(obj.is_varified and obj.email)
 
     def get_email_verified(self, obj):
-        from apps.account.models import get_active_organization
-        org = get_active_organization(obj)
+        org = self._get_active_org(obj)
         if org and org.email:
             return bool(org.is_varified)
         return bool(obj.is_varified and obj.email)
@@ -438,8 +426,8 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         return Organization.objects.filter(user=obj, archive=False).exists()
 
     def get_active_organization_role(self, obj):
-        from apps.account.models import get_active_organization, OrganizationMember
-        org = get_active_organization(obj)
+        from apps.account.models import OrganizationMember
+        org = self._get_active_org(obj)
         if not org:
             return "OWNER"
         member = OrganizationMember.objects.filter(organization=org, user=obj).first()
@@ -447,18 +435,28 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
 
     def get_organizations(self, obj):
         from apps.account.models import OrganizationMember, Organization
+        from django.db.models import Count
         # Auto-bind owned organizations
         owned_orgs = Organization.objects.filter(user=obj, archive=False)
         for org in owned_orgs:
             OrganizationMember.objects.get_or_create(organization=org, user=obj, defaults={"role": "OWNER"})
 
-        memberships = OrganizationMember.objects.filter(user=obj).select_related("organization")
-        active_org_id = obj.active_organization_id or self.get_organization_id(obj)
+        memberships = list(OrganizationMember.objects.filter(user=obj).select_related("organization"))
+        active_org = self._get_active_org(obj)
+        active_org_id = obj.active_organization_id or (active_org.id if active_org else None)
+
+        org_ids = [m.organization_id for m in memberships if m.organization and not m.organization.archive]
+        member_counts = {
+            row["organization_id"]: row["count"]
+            for row in OrganizationMember.objects.filter(organization_id__in=org_ids)
+            .values("organization_id")
+            .annotate(count=Count("id"))
+        }
 
         result = []
         for m in memberships:
             org = m.organization
-            if org.archive:
+            if not org or org.archive:
                 continue
             org_email = org.email if org.email else obj.email
             org_verified = bool(org.is_varified) if org.email else bool(obj.is_varified)
@@ -473,7 +471,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
                 "role": m.role,
                 "is_active": org.id == active_org_id,
                 "is_default": bool(org.id == active_org_id),
-                "member_count": OrganizationMember.objects.filter(organization=org).count(),
+                "member_count": member_counts.get(org.id, 1),
             })
         return result
 

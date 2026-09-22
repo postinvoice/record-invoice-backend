@@ -11,7 +11,7 @@ User = get_user_model()
 class FriendExpenseTests(TestCase):
     def setUp(self):
         self.user = User.objects.create_user(username="testuser", email="test@example.com", password="password123")
-        self.org = Organization.objects.create(name="Test Org", account_type="FRIEND", user=self.user, created_by=self.user)
+        self.org = Organization.objects.create(name="Test Org", user=self.user, created_by=self.user)
         OrganizationMember.objects.create(user=self.user, organization=self.org, role="ADMIN")
         self.client = APIClient()
         self.client.force_authenticate(user=self.user)
