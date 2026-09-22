@@ -21,10 +21,25 @@ def migrate_transactions_to_separate_tables(apps, schema_editor):
         defaults={"type": "INCOME", "user": None}
     )
 
+    Family = apps.get_model('family', 'Family')
+
     # Migrate EXPENSE transactions
     expense_transactions = FamilyTransaction.objects.filter(transaction_type="EXPENSE")
     expense_objects = []
     for tx in expense_transactions:
+        family = None
+        if tx.member and getattr(tx.member, 'family', None):
+            family = tx.member.family
+        elif tx.paid_by and getattr(tx.paid_by, 'family', None):
+            family = tx.paid_by.family
+        elif tx.user:
+            family = Family.objects.filter(created_by=tx.user).first()
+        elif tx.created_by:
+            family = Family.objects.filter(created_by=tx.created_by).first()
+
+        if not family:
+            continue
+
         # Find or create category
         category = expense_cat
         if tx.category:
@@ -35,7 +50,7 @@ def migrate_transactions_to_separate_tables(apps, schema_editor):
             category = cat_obj
 
         expense_objects.append(FamilyExpense(
-            family=tx.member.family if tx.member else None,
+            family=family,
             category=category,
             name=tx.category or "Expense",
             description=tx.notes,
@@ -57,6 +72,19 @@ def migrate_transactions_to_separate_tables(apps, schema_editor):
     income_transactions = FamilyTransaction.objects.filter(transaction_type="INCOME")
     income_objects = []
     for tx in income_transactions:
+        family = None
+        if tx.member and getattr(tx.member, 'family', None):
+            family = tx.member.family
+        elif tx.paid_by and getattr(tx.paid_by, 'family', None):
+            family = tx.paid_by.family
+        elif tx.user:
+            family = Family.objects.filter(created_by=tx.user).first()
+        elif tx.created_by:
+            family = Family.objects.filter(created_by=tx.created_by).first()
+
+        if not family:
+            continue
+
         # Find or create category
         category = income_cat
         if tx.category:
@@ -67,7 +95,7 @@ def migrate_transactions_to_separate_tables(apps, schema_editor):
             category = cat_obj
 
         income_objects.append(FamilyIncome(
-            family=tx.member.family if tx.member else None,
+            family=family,
             category=category,
             name=tx.category or "Income",
             description=tx.notes,
