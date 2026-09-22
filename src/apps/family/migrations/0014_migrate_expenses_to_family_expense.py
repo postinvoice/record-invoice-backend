@@ -40,7 +40,7 @@ def migrate_shared_expenses_to_family_expense(apps, schema_editor):
     # Get all SHARED expense transactions
     shared_expenses = FamilyTransaction.objects.filter(
         transaction_type="EXPENSE", scope="SHARED"
-    ).select_related("user", "member", "paid_by", "category")
+    ).select_related("user", "member", "paid_by")
     
     for tx in shared_expenses:
         # Determine the family for this transaction

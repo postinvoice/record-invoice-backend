@@ -653,46 +653,38 @@ reset_profile = DeleteOrganizationView.as_view()
 class UserChangePasswordView(APIView):
     def post(self, request):
         """
-        Change password without touching ANY data records!
-        Only the key wrapping changes, not the data!
+        Change password (requires old password).
         """
-
         old_password = request.data.get("old_password")
         new_password = request.data.get("new_password")
         if not new_password or not old_password:
             raise ValidationError("Old Password and New Password is required")
 
-        # Get the user's key record
-        # key_record = UserEncryptionKey.objects.get(user=request.user)
+        if not request.user.check_password(old_password):
+            raise ValidationError("Old password is incorrect")
 
-        # Unwrap the encryption key using OLD password
-        # orginal_encryption_key = unwrap_key(
-        #     key_record.wrapped_key,
-        #     old_password,  # "oldpass123"
-        #     key_record.salt,
-        # )
-
-        # Generate new salt for new password
-        # new_salt_bytes = os.urandom(16)  # This returns raw bytes
-        # new_salt = base64.b64encode(new_salt_bytes).decode()  # base64 string
-
-        # Re-wrap the SAME encryption key with NEW password
-        # new_wrapped_key = wrap_key(
-        #     orginal_encryption_key,  # Same key!
-        #     new_password,  # "newpass456"
-        #     new_salt,
-        # )
-        # Update ONLY the key record - NO data records touched!
-        # key_record.wrapped_key = new_wrapped_key
-        # key_record.salt = new_salt
-        # try:
-        # key_record.save()
         request.user.set_password(new_password)
         request.user.save()
-        # update_session_auth_hash(request, request.user)
-        # return Response("DONE")
-        # except Exception as e:
-        # return Response({"detail": e}, status=status.HTTP_200_OK)
+        return Response({"detail": "Password changed successfully"}, status=status.HTTP_200_OK)
+
+
+class UserSetPasswordView(APIView):
+    """
+    Set password for the first time (no old password required).
+    Useful for users who registered via invitation or Google auth.
+    """
+    def post(self, request):
+        new_password = request.data.get("new_password")
+        if not new_password:
+            raise ValidationError("New Password is required")
+
+        # Check if user already has a usable password
+        if request.user.has_usable_password():
+            raise ValidationError("Password already set. Use change-password endpoint instead.")
+
+        request.user.set_password(new_password)
+        request.user.save()
+        return Response({"detail": "Password set successfully"}, status=status.HTTP_200_OK)
 
 
 class SendResetPasswordEmailView(APIView):

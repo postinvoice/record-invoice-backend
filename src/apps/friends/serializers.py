@@ -5,6 +5,7 @@ from rest_framework import serializers
 from apps.friends.models import (
     FriendGroup,
     FriendMember,
+    FriendInvitation,
     FriendExpense,
     FriendExpenseShare,
     FriendSettlement,
@@ -38,8 +39,37 @@ class FriendGroupSerializer(serializers.ModelSerializer):
         return total
 
 
+class FriendInvitationSerializer(serializers.ModelSerializer):
+    group_name = serializers.CharField(source="group.name", read_only=True)
+    invited_by_name = serializers.CharField(source="invited_by.name", read_only=True)
+
+    class Meta:
+        model = FriendInvitation
+        fields = [
+            "id",
+            "group",
+            "group_name",
+            "email",
+            "invited_by",
+            "invited_by_name",
+            "invited_user",
+            "token",
+            "status",
+            "message",
+            "created_at",
+            "accepted_at",
+            "expires_at",
+        ]
+        read_only_fields = [
+            "id", "created_at", "accepted_at", "token", "status", 
+            "group_name", "invited_by_name"
+        ]
+
+
 class FriendMemberSerializer(serializers.ModelSerializer):
     group_name = serializers.CharField(source="group.name", read_only=True)
+    member_user_name = serializers.CharField(source="member_user.name", read_only=True)
+    member_user_email = serializers.CharField(source="member_user.email", read_only=True)
     paid_total = serializers.SerializerMethodField()
     owed_total = serializers.SerializerMethodField()
 
@@ -49,6 +79,11 @@ class FriendMemberSerializer(serializers.ModelSerializer):
             "id",
             "group",
             "group_name",
+            "user",
+            "member_user",
+            "member_user_name",
+            "member_user_email",
+            "created_by",
             "name",
             "phone",
             "email",
@@ -64,6 +99,8 @@ class FriendMemberSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "group_name",
+            "member_user_name",
+            "member_user_email",
             "paid_total",
             "owed_total",
         ]

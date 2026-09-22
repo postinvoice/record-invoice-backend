@@ -16,6 +16,7 @@ from apps.family.models import (
     FamilyBudget,
     FamilyCategory,
     FamilyExpense,
+    FamilyIncome,
 )
 from apps.family.serializers import (
     FamilySerializer,
@@ -25,6 +26,7 @@ from apps.family.serializers import (
     FamilyBudgetSerializer,
     FamilyCategorySerializer,
     FamilyExpenseSerializer,
+    FamilyIncomeSerializer,
 )
 
 
@@ -315,6 +317,27 @@ class FamilyView(APIView):
         return Response(status=status.HTTP_200_OK)
 
 
+class FamilyMembersView(APIView):
+    """Get all members of a specific family for dropdowns (e.g., paid_by in shared expense)"""
+    
+    def get(self, request, family_id):
+        try:
+            family = Family.objects.get(id=family_id)
+            if not FamilyMember.objects.filter(family=family, user=request.user).exists():
+                return Response(
+                    {"detail": "You are not a member of this family."}, 
+                    status=status.HTTP_403_FORBIDDEN
+                )
+        except Family.DoesNotExist:
+            return Response(
+                {"detail": "Family not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+        
+        members = FamilyMember.objects.filter(family=family)
+        serializer = FamilyMemberSerializer(members, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
 # ---------------------------------------------------------------------------
 # Family Expenses
 # ---------------------------------------------------------------------------
@@ -526,8 +549,208 @@ class FamilyExpenseView(APIView):
         return Response(status=status.HTTP_200_OK)
 
 
+class FamilyIncomeView(APIView):
+    def get(self, request):
+        families = get_user_families(request.user)
+        family_ids = families.values_list("id", flat=True)
+
+        qs = FamilyIncome.objects.filter(family_id__in=family_ids)
+
+        family_id = request.query_params.get("family")
+        if family_id:
+            qs = qs.filter(family_id=family_id)
+
+        category = request.query_params.get("category")
+        if category:
+            qs = qs.filter(category_id=category)
+
+        received_by = request.query_params.get("received_by")
+        if received_by:
+            qs = qs.filter(received_by_id=received_by)
+
+        start = request.query_params.get("start")
+        end = request.query_params.get("end")
+        if start:
+            qs = qs.filter(income_date__gte=start)
+        if end:
+            qs = qs.filter(income_date__lte=end)
+
+        return Response(
+            FamilyIncomeSerializer(qs, many=True).data, status=status.HTTP_200_OK
+        )
+
+    def post(self, request):
+        raw_data = request.data
+
+        items_list = []
+        top_date = None
+        top_remarks = ""
+
+        if isinstance(raw_data, list):
+            items_list = raw_data
+        elif isinstance(raw_data, dict):
+            top_date = raw_data.get("income_date") or raw_data.get("date")
+            top_remarks = raw_data.get("remarks") or raw_data.get("description") or ""
+
+            if (
+                "items" in raw_data
+                and isinstance(raw_data["items"], list)
+                and len(raw_data["items"]) > 0
+            ):
+                items_list = raw_data["items"]
+            else:
+                items_list = [raw_data]
+
+        created_incomes = []
+        with transaction.atomic():
+            for item in items_list:
+                if not isinstance(item, dict):
+                    continue
+
+                income_date = item.get("income_date") or item.get("date") or top_date
+                if not income_date:
+                    income_date = timezone.now().date()
+
+                amount = float(
+                    item.get("amount")
+                    or item.get("price")
+                    or item.get("total")
+                    or 0
+                )
+                if amount <= 0:
+                    continue
+
+                family_id = item.get("family")
+                if not family_id:
+                    families = get_user_families(request.user)
+                    if families.exists():
+                        family_id = families.first().id
+                    else:
+                        continue
+
+                try:
+                    family = Family.objects.get(id=family_id, created_by=request.user)
+                except Family.DoesNotExist:
+                    if not FamilyMember.objects.filter(family_id=family_id, user=request.user).exists():
+                        continue
+                    family = Family.objects.get(id=family_id)
+
+                cat_val = item.get("category")
+                category_id = None
+                if isinstance(cat_val, dict):
+                    category_id = cat_val.get("id")
+                elif isinstance(cat_val, (int, str)):
+                    try:
+                        category_id = int(cat_val)
+                    except (ValueError, TypeError):
+                        pass
+
+                received_by_id = item.get("received_by") or item.get("received_by_id") or item.get("receivedBy")
+                if isinstance(received_by_id, dict):
+                    received_by_id = received_by_id.get("id") or received_by_id.get("value")
+
+                resolved_received_by_id = None
+                if received_by_id:
+                    try:
+                        member_id_int = int(received_by_id)
+                        fm = FamilyMember.objects.filter(id=member_id_int, family=family).first()
+                        if fm:
+                            resolved_received_by_id = fm.id
+                        else:
+                            fm = FamilyMember.objects.filter(user_id=member_id_int, family=family).first()
+                            if fm:
+                                resolved_received_by_id = fm.id
+                    except (ValueError, TypeError):
+                        pass
+
+                income_data = {
+                    "family": family.id,
+                    "name": item.get("name") or item.get("description") or "Income",
+                    "description": item.get("description") or item.get("notes") or top_remarks,
+                    "amount": amount,
+                    "income_date": income_date,
+                    "payment_method": item.get("payment_method") or "CASH",
+                    "notes": item.get("notes") or item.get("remarks") or top_remarks,
+                }
+                if category_id is not None:
+                    income_data["category"] = category_id
+                if resolved_received_by_id is not None:
+                    income_data["received_by"] = resolved_received_by_id
+
+                serializer = FamilyIncomeSerializer(data=income_data)
+                serializer.is_valid(raise_exception=True)
+                income_obj = serializer.save(created_by=request.user)
+                created_incomes.append(FamilyIncomeSerializer(income_obj).data)
+
+        return Response(
+            created_incomes
+            if len(created_incomes) > 1
+            else (created_incomes[0] if created_incomes else "Income created"),
+            status=status.HTTP_201_CREATED,
+        )
+
+    def patch(self, request, id):
+        families = get_user_families(request.user)
+        family_ids = families.values_list("id", flat=True)
+
+        try:
+            income = FamilyIncome.objects.get(
+                Q(id=id) & Q(family_id__in=family_ids)
+            )
+        except FamilyIncome.DoesNotExist:
+            return Response(
+                {"detail": "Income not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+
+        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+
+        if "received_by" in data:
+            received_by_id = data["received_by"]
+            if isinstance(received_by_id, dict):
+                received_by_id = received_by_id.get("id") or received_by_id.get("value")
+
+            resolved_received_by_id = None
+            if received_by_id:
+                try:
+                    member_id_int = int(received_by_id)
+                    fm = FamilyMember.objects.filter(id=member_id_int, family=income.family).first()
+                    if fm:
+                        resolved_received_by_id = fm.id
+                    else:
+                        fm = FamilyMember.objects.filter(user_id=member_id_int, family=income.family).first()
+                        if fm:
+                            resolved_received_by_id = fm.id
+                except (ValueError, TypeError):
+                    pass
+
+            if resolved_received_by_id is not None:
+                data["received_by"] = resolved_received_by_id
+            elif data["received_by"] is not None:
+                data["received_by"] = None
+
+        serializer = FamilyIncomeSerializer(income, data=data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, id):
+        families = get_user_families(request.user)
+        family_ids = families.values_list("id", flat=True)
+
+        try:
+            income = FamilyIncome.objects.get(
+                Q(id=id) & Q(family_id__in=family_ids)
+            )
+        except FamilyIncome.DoesNotExist:
+            return Response(
+                {"detail": "Income not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+        income.delete()
+        return Response(status=status.HTTP_200_OK)
+
+
 # ---------------------------------------------------------------------------
-# Income & Expenses
+# Income & Expenses (Legacy - FamilyTransaction)
 # ---------------------------------------------------------------------------
 
 
@@ -1062,6 +1285,9 @@ class FamilySummaryView(APIView):
     def get(self, request):
         family_user_ids = get_family_user_ids(request.user)
         
+        # Get scope filter from query params: personal, shared, combined (default: combined)
+        scope_filter = request.query_params.get("scope", "combined")
+        
         # Get all FamilyMember IDs in this family network
         family_member_ids = FamilyMember.objects.filter(
             Q(user_id__in=family_user_ids) | Q(created_by_id__in=family_user_ids)
@@ -1081,27 +1307,38 @@ class FamilySummaryView(APIView):
         
         all_members = FamilyMember.objects.filter(id__in=all_family_member_ids)
         
-        # Get FamilyExpense for user's families
+        # Get FamilyIncome and FamilyExpense for user's families
+        family_incomes = FamilyIncome.objects.filter(family_id__in=user_family_ids)
         family_expenses = FamilyExpense.objects.filter(family_id__in=user_family_ids)
         
-        transactions = FamilyTransaction.objects.filter(
+        # Get FamilyTransaction for backward compatibility (personal transactions)
+        # Apply scope filter
+        scope_q = Q()
+        if scope_filter == "personal":
+            scope_q &= Q(scope="PERSONAL")
+        elif scope_filter == "shared":
+            scope_q &= Q(scope="SHARED")
+        
+        base_q = (
             Q(user=request.user, is_private=False)
             | (
                 Q(user_id__in=family_user_ids)
-                & Q(scope="SHARED")
                 & Q(is_private=False)
             )
             | (
                 Q(member_id__in=all_family_member_ids)
-                & Q(scope="SHARED")
                 & Q(is_private=False)
             )
             | (
                 Q(paid_by_id__in=all_family_member_ids)
-                & Q(scope="SHARED")
                 & Q(is_private=False)
             )
-        ).distinct()
+        ) & scope_q
+        
+        transactions = FamilyTransaction.objects.filter(base_q).distinct()
+        
+        # For combined scope, don't show income (as per user request)
+        show_income = scope_filter != "combined"
         
         investments = FamilyInvestment.objects.filter(
             Q(user=request.user, is_private=False)
@@ -1109,19 +1346,23 @@ class FamilySummaryView(APIView):
             | (Q(member_id__in=all_family_member_ids) & Q(is_private=False))
         ).distinct()
         
+        # Income from FamilyIncome (shared) + FamilyTransaction (personal)
         income_total = (
-            transactions.filter(transaction_type="INCOME").aggregate(
-                total=Sum("amount")
-            )["total"]
-            or 0
+            family_incomes.aggregate(total=Sum("amount"))["total"] or 0
         )
-        # Include FamilyExpense in expense total
+        if show_income:
+            income_total += (
+                transactions.filter(transaction_type="INCOME").aggregate(
+                    total=Sum("amount")
+                )["total"] or 0
+            )
+        
+        # Expense from FamilyExpense (shared) + FamilyTransaction (personal)
         family_expense_total = family_expenses.aggregate(total=Sum("amount"))["total"] or 0
         expense_total = (
             transactions.filter(transaction_type="EXPENSE").aggregate(
                 total=Sum("amount")
-            )["total"]
-            or 0
+            )["total"] or 0
         ) + family_expense_total
         
         invested_total = (
@@ -1139,151 +1380,165 @@ class FamilySummaryView(APIView):
         budgets = FamilyBudget.objects.filter(user_id__in=all_user_ids)
         budget_total = budgets.aggregate(total=Sum("limit_amount"))["total"] or 0
 
-        def _category_totals(transaction_type):
-            return [
-                {
-                    "category": item["category"] or "Uncategorized",
-                    "total": item["total"],
-                }
-                for item in (
-                    transactions.filter(transaction_type=transaction_type)
-                    .values("category")
-                    .annotate(total=Sum("amount"))
-                    .order_by("-total")
-                )
-                if item["total"]
-            ]
+        def _category_totals_income():
+            # From FamilyIncome (shared)
+            shared_cats = family_incomes.values("category__name").annotate(total=Sum("amount")).order_by("-total")
+            # From FamilyTransaction (personal)
+            personal_cats = transactions.filter(transaction_type="INCOME").values("category").annotate(total=Sum("amount")).order_by("-total")
+            
+            # Combine
+            cat_map = {}
+            for item in shared_cats:
+                name = item["category__name"] or "Uncategorized"
+                cat_map[name] = cat_map.get(name, 0) + item["total"]
+            for item in personal_cats:
+                name = item["category"] or "Uncategorized"
+                cat_map[name] = cat_map.get(name, 0) + item["total"]
+            
+            return [{"category": k, "total": v} for k, v in sorted(cat_map.items(), key=lambda x: -x[1])]
 
-        income_by_category = _category_totals("INCOME")
-        expense_by_category = _category_totals("EXPENSE")
+        def _category_totals_expense():
+            # From FamilyExpense (shared)
+            shared_cats = family_expenses.values("category__name").annotate(total=Sum("amount")).order_by("-total")
+            # From FamilyTransaction (personal)
+            personal_cats = transactions.filter(transaction_type="EXPENSE").values("category").annotate(total=Sum("amount")).order_by("-total")
+            
+            # Combine
+            cat_map = {}
+            for item in shared_cats:
+                name = item["category__name"] or "Uncategorized"
+                cat_map[name] = cat_map.get(name, 0) + item["total"]
+            for item in personal_cats:
+                name = item["category"] or "Uncategorized"
+                cat_map[name] = cat_map.get(name, 0) + item["total"]
+            
+            return [{"category": k, "total": v} for k, v in sorted(cat_map.items(), key=lambda x: -x[1])]
+
+        income_by_category = _category_totals_income()
+        expense_by_category = _category_totals_expense()
 
         member_summaries = []
         for mem in all_members:
+            # Personal transactions for this member
             mt = transactions.filter(member=mem)
             inc = (
-                mt.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))[
-                    "total"
-                ]
-                or 0
+                mt.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))["total"] or 0
             )
             exp = (
-                mt.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))[
-                    "total"
-                ]
-                or 0
+                mt.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))["total"] or 0
             )
             personal_exp = (
-                mt.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(
-                    total=Sum("amount")
-                )["total"]
-                or 0
+                mt.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
             )
             shared_exp = (
-                mt.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(
-                    total=Sum("amount")
-                )["total"]
-                or 0
+                mt.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
             )
+            
+            # Shared family expenses paid by this member
+            shared_family_exp = family_expenses.filter(paid_by=mem).aggregate(total=Sum("amount"))["total"] or 0
+            # Shared family income received by this member
+            shared_family_inc = family_incomes.filter(received_by=mem).aggregate(total=Sum("amount"))["total"] or 0
+            
+            total_exp = exp + shared_family_exp
+            total_inc = inc + shared_family_inc
+            
             inv_value = (
-                investments.filter(member=mem).aggregate(total=Sum("current_value"))[
-                    "total"
-                ]
-                or 0
+                investments.filter(member=mem).aggregate(total=Sum("current_value"))["total"] or 0
             )
-            member_summaries.append(
-                {
-                    "member_id": mem.id,
-                    "member_name": mem.name,
-                    "relation": mem.relation,
-                    "income_total": inc,
-                    "expense_total": exp,
-                    "personal_expense_total": personal_exp,
-                    "shared_expense_total": shared_exp,
-                    "net": inc - exp,
-                    "investment_value_total": inv_value,
-                    "transaction_count": mt.count(),
-                }
-            )
+            member_data = {
+                "member_id": mem.id,
+                "member_name": mem.name,
+                "relation": mem.relation,
+                "expense_total": total_exp,
+                "personal_expense_total": personal_exp,
+                "shared_expense_total": shared_exp + shared_family_exp,
+                "investment_value_total": inv_value,
+                "transaction_count": mt.count(),
+            }
+            if show_income:
+                member_data["income_total"] = total_inc
+                member_data["net"] = total_inc - total_exp
+            else:
+                member_data["net"] = -total_exp
+            member_summaries.append(member_data)
 
+        # Unassigned (no member)
         if transactions.filter(member__isnull=True).exists():
             ut = transactions.filter(member__isnull=True)
             inc = (
-                ut.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))[
-                    "total"
-                ]
-                or 0
+                ut.filter(transaction_type="INCOME").aggregate(total=Sum("amount"))["total"] or 0
             )
             exp = (
-                ut.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))[
-                    "total"
-                ]
-                or 0
+                ut.filter(transaction_type="EXPENSE").aggregate(total=Sum("amount"))["total"] or 0
             )
-            member_summaries.append(
-                {
-                    "member_id": None,
-                    "member_name": "Unassigned",
-                    "relation": None,
-                    "income_total": inc,
-                    "expense_total": exp,
-                    "net": inc - exp,
-                    "investment_value_total": 0,
-                    "transaction_count": ut.count(),
-                }
-            )
+            unassigned_data = {
+                "member_id": None,
+                "member_name": "Unassigned",
+                "relation": None,
+                "expense_total": exp,
+                "net": -exp,
+                "investment_value_total": 0,
+                "transaction_count": ut.count(),
+            }
+            if show_income:
+                unassigned_data["income_total"] = inc
+                unassigned_data["net"] = inc - exp
+            member_summaries.append(unassigned_data)
 
-        monthly_income = (
-            transactions.filter(transaction_type="INCOME")
-            .annotate(month=TruncMonth("transaction_date"))
-            .values("month")
-            .annotate(total=Sum("amount"))
-            .order_by("-month")[:6]
-        )
+        # Monthly income: from FamilyIncome + FamilyTransaction
+        monthly_income_qs = family_incomes.annotate(month=TruncMonth("income_date")).values("month").annotate(total=Sum("amount")).order_by("-month")[:6]
+        if show_income:
+            monthly_tx_income = transactions.filter(transaction_type="INCOME").annotate(month=TruncMonth("transaction_date")).values("month").annotate(total=Sum("amount")).order_by("-month")[:6]
+            # Combine monthly
+            month_map = {}
+            for item in monthly_income_qs:
+                m = item["month"]
+                if m:
+                    month_map[m] = month_map.get(m, 0) + item["total"]
+            for item in monthly_tx_income:
+                m = item["month"]
+                if m:
+                    month_map[m] = month_map.get(m, 0) + item["total"]
+            monthly_income = [{"month": k, "total": v} for k, v in sorted(month_map.items(), key=lambda x: x[0], reverse=True)[:6]]
+        else:
+            monthly_income = [{"month": item["month"], "total": item["total"]} for item in monthly_income_qs if item["month"]]
 
-        monthly_expense = (
-            transactions.filter(transaction_type="EXPENSE")
-            .annotate(month=TruncMonth("transaction_date"))
-            .values("month")
-            .annotate(total=Sum("amount"))
-            .order_by("-month")[:6]
-        )
+        # Monthly expense: from FamilyExpense + FamilyTransaction
+        monthly_expense_qs = family_expenses.annotate(month=TruncMonth("expense_date")).values("month").annotate(total=Sum("amount")).order_by("-month")[:6]
+        monthly_tx_expense = transactions.filter(transaction_type="EXPENSE").annotate(month=TruncMonth("transaction_date")).values("month").annotate(total=Sum("amount")).order_by("-month")[:6]
+        
+        month_map_exp = {}
+        for item in monthly_expense_qs:
+            m = item["month"]
+            if m:
+                month_map_exp[m] = month_map_exp.get(m, 0) + item["total"]
+        for item in monthly_tx_expense:
+            m = item["month"]
+            if m:
+                month_map_exp[m] = month_map_exp.get(m, 0) + item["total"]
+        monthly_expense = [{"month": k, "total": v} for k, v in sorted(month_map_exp.items(), key=lambda x: x[0], reverse=True)[:6]]
 
         personal_expense_total = (
-            transactions.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(
-                total=Sum("amount")
-            )["total"]
-            or 0
+            transactions.filter(transaction_type="EXPENSE", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
         )
-        # Include FamilyExpense in shared expenses
         shared_expense_total = (
-            transactions.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(
-                total=Sum("amount")
-            )["total"]
-            or 0
+            transactions.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
         ) + family_expense_total
         personal_income_total = (
-            transactions.filter(transaction_type="INCOME", scope="PERSONAL").aggregate(
-                total=Sum("amount")
-            )["total"]
-            or 0
-        )
+            transactions.filter(transaction_type="INCOME", scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
+        ) if show_income else 0
         shared_income_total = (
-            transactions.filter(transaction_type="INCOME", scope="SHARED").aggregate(
-                total=Sum("amount")
-            )["total"]
-            or 0
-        )
+            transactions.filter(transaction_type="INCOME", scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
+        ) if show_income else 0
+        # Add family income to shared
+        shared_income_total += family_incomes.aggregate(total=Sum("amount"))["total"] or 0
 
         data = {
             "member_count": all_members.count(),
-            "income_total": income_total,
             "expense_total": expense_total,
             "personal_expense_total": personal_expense_total,
             "shared_expense_total": shared_expense_total,
-            "personal_income_total": personal_income_total,
-            "shared_income_total": shared_income_total,
-            "net_savings": income_total - expense_total,
-            "income_by_category": income_by_category,
+            "net_savings": (income_total - expense_total) if show_income else -expense_total,
             "expense_by_category": expense_by_category,
             "member_summaries": member_summaries,
             "invested_total": invested_total,
@@ -1296,13 +1551,9 @@ class FamilySummaryView(APIView):
             "recent_family_expenses": FamilyExpenseSerializer(
                 family_expenses.order_by("-expense_date")[:5], many=True
             ).data,
-            "monthly_income": [
-                {
-                    "month": item["month"].strftime("%Y-%m") if item["month"] else None,
-                    "total": item["total"],
-                }
-                for item in monthly_income
-            ],
+            "recent_family_incomes": FamilyIncomeSerializer(
+                family_incomes.order_by("-income_date")[:5], many=True
+            ).data,
             "monthly_expense": [
                 {
                     "month": item["month"].strftime("%Y-%m") if item["month"] else None,
@@ -1311,6 +1562,21 @@ class FamilySummaryView(APIView):
                 for item in monthly_expense
             ],
         }
+        
+        if show_income:
+            data.update({
+                "income_total": income_total,
+                "personal_income_total": personal_income_total,
+                "shared_income_total": shared_income_total,
+                "income_by_category": income_by_category,
+                "monthly_income": [
+                    {
+                        "month": item["month"].strftime("%Y-%m") if item["month"] else None,
+                        "total": item["total"],
+                    }
+                    for item in monthly_income
+                ],
+            })
         return Response(data, status=status.HTTP_200_OK)
 
 

@@ -199,6 +199,65 @@ class FamilyExpense(models.Model):
         return f"{self.name} - {self.amount}"
 
 
+class FamilyIncome(models.Model):
+    family = models.ForeignKey(
+        Family,
+        on_delete=models.CASCADE,
+        related_name="incomes",
+    )
+    category = models.ForeignKey(
+        "FamilyCategory",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="family_incomes",
+    )
+    name = models.CharField(max_length=255)
+    description = models.TextField(null=True, blank=True)
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    income_date = models.DateField()
+    income_bs_date = models.CharField(max_length=100, null=True, blank=True)
+    received_by = models.ForeignKey(
+        FamilyMember,
+        on_delete=models.SET_NULL,
+        related_name="received_family_incomes",
+        null=True,
+        blank=True,
+    )
+    payment_method = models.CharField(max_length=50, null=True, blank=True)
+    notes = models.TextField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="family_incomes_created",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"family_data"."family_income"'
+        ordering = ["-income_date"]
+
+    def save(self, *args, **kwargs):
+        if self.income_date:
+            try:
+                import nepali_datetime
+                date_val = self.income_date
+                if hasattr(date_val, "date"):
+                    date_val = date_val.date()
+                self.income_bs_date = str(
+                    nepali_datetime.date.from_datetime_date(date_val)
+                )
+            except Exception:
+                pass
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} - {self.amount}"
+
+
 class FamilyInvestment(models.Model):
     TYPE_CHOICES = [
         ("FIXED_DEPOSIT", "Fixed Deposit"),

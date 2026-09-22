@@ -1,6 +1,7 @@
 from django.urls import path
 from apps.family.views import (
     FamilyView,
+    FamilyMembersView,
     FamilyMemberView,
     FamilyTransactionView,
     FamilyInvestmentView,
@@ -8,6 +9,7 @@ from apps.family.views import (
     FamilySummaryView,
     FamilyCategoryView,
     FamilyExpenseView,
+    FamilyIncomeView,
     KalimatiPriceView,
     KalimatiScrapeLogView,
 )
@@ -18,6 +20,7 @@ urlpatterns = [
     path("categories/<int:id>/", FamilyCategoryView.as_view()),
     path("families/", FamilyView.as_view()),
     path("families/<int:id>/", FamilyView.as_view()),
+    path("families/<int:family_id>/members/", FamilyMembersView.as_view()),
     path("members/", FamilyMemberView.as_view()),
     path("members/<int:id>/", FamilyMemberView.as_view()),
     path("transactions/", FamilyTransactionView.as_view()),
@@ -28,6 +31,8 @@ urlpatterns = [
     path("budgets/<int:id>/", FamilyBudgetView.as_view()),
     path("expenses/", FamilyExpenseView.as_view()),
     path("expenses/<int:id>/", FamilyExpenseView.as_view()),
+    path("incomes/", FamilyIncomeView.as_view()),
+    path("incomes/<int:id>/", FamilyIncomeView.as_view()),
     path("kalimati-prices/", KalimatiPriceView.as_view()),
     path("kalimati-logs/", KalimatiScrapeLogView.as_view()),
 ]

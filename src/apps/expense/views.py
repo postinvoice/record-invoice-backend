@@ -2,7 +2,8 @@ import csv
 import io
 import json
 from datetime import datetime, date as datetime_date
-from django.db import IntegrityError, transaction
+from django.contrib.auth import get_user_model
+from django.db import IntegrityError, models, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_date, parse_datetime
 from nepali_datetime import date as nepali_date
@@ -11,12 +12,16 @@ from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
+User = get_user_model()
+
 from apps.account.models import get_active_organization
-from apps.expense.models import Category, Expense
+from apps.expense.models import Category, Expense, Income, ExpenseScope
 from apps.expense.serializers import (
     CategorySerializer,
     ExpenseSerializer,
+    IncomeSerializer,
 )
+from apps.family.models import Family, FamilyMember
 
 
 def parse_date_value(date_val):
@@ -278,12 +283,48 @@ class ExpenseView(APIView):
     def get(self, request):
         from datetime import datetime, timedelta
         from apps.utils import parse_date_range_bs_to_ad
+        from apps.family.models import FamilyMember
         
         active_org = get_active_organization(request.user, request=request)
+        
+        # Get user's family IDs
+        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        
+        # Base queryset: user's personal expenses + shared expenses from their families
         if active_org:
-            queryset = Expense.objects.filter(organization=active_org)
+            queryset = Expense.objects.filter(
+                models.Q(organization=active_org) | 
+                models.Q(user=request.user) |
+                models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
+            ).distinct()
         else:
-            queryset = Expense.objects.filter(user=request.user)
+            queryset = Expense.objects.filter(
+                models.Q(user=request.user) |
+                models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
+            ).distinct()
+        
+        # Search/filter parameters
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                models.Q(name__icontains=search) |
+                models.Q(description__icontains=search) |
+                models.Q(remarks__icontains=search) |
+                models.Q(category__name__icontains=search) |
+                models.Q(title__icontains=search)
+            )
+        
+        category = request.query_params.get("category")
+        if category:
+            queryset = queryset.filter(category_id=category)
+            
+        scope = request.query_params.get("scope")
+        if scope:
+            queryset = queryset.filter(scope=scope)
+            
+        family_id = request.query_params.get("family")
+        if family_id:
+            queryset = queryset.filter(family_id=family_id)
         
         from_date_str = request.query_params.get("from_date")
         to_date_str = request.query_params.get("to_date")
@@ -313,6 +354,9 @@ class ExpenseView(APIView):
         top_level_remarks = ""
         top_level_shipping = 0
         top_level_date = None
+        top_level_scope = ExpenseScope.PERSONAL
+        top_level_family_id = None
+        top_level_paid_by_id = None
 
         if isinstance(raw_data, list):
             items_list = raw_data
@@ -321,6 +365,9 @@ class ExpenseView(APIView):
             top_level_remarks = raw_data.get("remarks") or ""
             top_level_shipping = raw_data.get("shipping_charge") or 0
             top_level_date = raw_data.get("date")
+            top_level_scope = raw_data.get("scope", ExpenseScope.PERSONAL)
+            top_level_family_id = raw_data.get("family")
+            top_level_paid_by_id = raw_data.get("paid_by")
 
             if "items" in raw_data and isinstance(raw_data["items"], list):
                 items_list = raw_data["items"]
@@ -364,6 +411,46 @@ class ExpenseView(APIView):
 
                     cat_id = resolve_category_id(item)
 
+                    scope = item.get("scope", top_level_scope)
+                    family_id = item.get("family", top_level_family_id)
+                    paid_by_id = item.get("paid_by", top_level_paid_by_id)
+
+                    family = None
+                    paid_by = None
+
+                    if scope == ExpenseScope.SHARED:
+                        if not family_id:
+                            return Response(
+                                {"error": "family is required for shared expenses"},
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
+                        try:
+                            family = Family.objects.get(id=family_id)
+                            if not FamilyMember.objects.filter(family=family, user=request.user).exists():
+                                return Response(
+                                    {"error": "You are not a member of this family"},
+                                    status=status.HTTP_403_FORBIDDEN,
+                                )
+                        except Family.DoesNotExist:
+                            return Response(
+                                {"error": "Family not found"},
+                                status=status.HTTP_404_NOT_FOUND,
+                            )
+                    elif family_id:
+                        return Response(
+                            {"error": "family must be null for personal expenses"},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+
+                    if paid_by_id:
+                        try:
+                            paid_by = User.objects.get(id=paid_by_id)
+                        except User.DoesNotExist:
+                            return Response(
+                                {"error": "paid_by user not found"},
+                                status=status.HTTP_404_NOT_FOUND,
+                            )
+
                     expense_instance = Expense(
                         name=name,
                         price=item_price,
@@ -377,11 +464,38 @@ class ExpenseView(APIView):
                         shipping_charge=str(shipping_charge) if shipping_charge is not None else "0",
                         category_id=cat_id,
                         description=item.get("description") or "",
+                        scope=scope,
+                        family=family,
+                        paid_by=paid_by,
                     )
                     expense_instances.append(expense_instance)
 
                 if expense_instances:
                     created_objs = Expense.objects.bulk_create(expense_instances)
+                    
+                    # Create personal expense copies for paid_by users (for shared expenses where paid_by != user)
+                    personal_expenses = []
+                    for obj in created_objs:
+                        if obj.scope == ExpenseScope.SHARED and obj.paid_by and obj.paid_by != obj.user:
+                            personal_expenses.append(Expense(
+                                user=obj.paid_by,
+                                organization=obj.organization,
+                                scope=ExpenseScope.PERSONAL,
+                                family=None,
+                                paid_by=obj.paid_by,
+                                date=obj.date,
+                                category=obj.category,
+                                name=obj.name,
+                                price=obj.price,
+                                title=obj.title,
+                                remarks=obj.remarks,
+                                description=obj.description,
+                                shipping_charge=obj.shipping_charge,
+                                total_amount=obj.total_amount,
+                            ))
+                    if personal_expenses:
+                        Expense.objects.bulk_create(personal_expenses)
+                    
                     serialized_data = ExpenseSerializer(created_objs, many=True).data
                     return Response(
                         serialized_data if len(serialized_data) > 1 else (serialized_data[0] if serialized_data else "Expense Created"),
@@ -412,11 +526,16 @@ class ExpenseView(APIView):
         if pk is None:
             raise ValidationError("Expense Id is required")
         active_org = get_active_organization(request.user, request=request)
+        from apps.family.models import FamilyMember
+        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        
         try:
-            if active_org:
-                expense = Expense.objects.get(id=pk, organization=active_org)
-            else:
-                expense = Expense.objects.get(id=pk, user=request.user)
+            expense = Expense.objects.filter(
+                models.Q(id=pk) &
+                (models.Q(organization=active_org) | models.Q(user=request.user) | models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids))
+            ).distinct().first()
+            if not expense:
+                raise Expense.DoesNotExist
         except Expense.DoesNotExist:
             return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         if "price" in request.data:
@@ -437,12 +556,302 @@ class ExpenseView(APIView):
             raise ValidationError("Expense Id is required")
 
         active_org = get_active_organization(request.user, request=request)
+        from apps.family.models import FamilyMember
+        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        
         try:
-            if active_org:
-                expense = Expense.objects.get(id=pk, organization=active_org)
-            else:
-                expense = Expense.objects.get(id=pk, user=request.user)
+            expense = Expense.objects.filter(
+                models.Q(id=pk) &
+                (models.Q(organization=active_org) | models.Q(user=request.user) | models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids))
+            ).distinct().first()
+            if not expense:
+                raise Expense.DoesNotExist
         except Expense.DoesNotExist:
             return Response({"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND)
         expense.delete()
+        return Response(status=status.HTTP_200_OK)
+
+
+class IncomeView(APIView):
+    def get(self, request):
+        from datetime import datetime, timedelta
+        from apps.utils import parse_date_range_bs_to_ad
+        from apps.family.models import FamilyMember
+        
+        active_org = get_active_organization(request.user, request=request)
+        
+        # Get user's family IDs
+        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        
+        # Base queryset: user's personal income + shared income from their families
+        if active_org:
+            queryset = Income.objects.filter(
+                models.Q(organization=active_org) | 
+                models.Q(user=request.user) |
+                models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
+            ).distinct()
+        else:
+            queryset = Income.objects.filter(
+                models.Q(user=request.user) |
+                models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
+            ).distinct()
+        
+        # Search/filter parameters
+        search = request.query_params.get("search")
+        if search:
+            queryset = queryset.filter(
+                models.Q(name__icontains=search) |
+                models.Q(description__icontains=search) |
+                models.Q(remarks__icontains=search) |
+                models.Q(category__name__icontains=search) |
+                models.Q(title__icontains=search)
+            )
+        
+        category = request.query_params.get("category")
+        if category:
+            queryset = queryset.filter(category_id=category)
+            
+        scope = request.query_params.get("scope")
+        if scope:
+            queryset = queryset.filter(scope=scope)
+            
+        family_id = request.query_params.get("family")
+        if family_id:
+            queryset = queryset.filter(family_id=family_id)
+        
+        from_date_str = request.query_params.get("from_date")
+        to_date_str = request.query_params.get("to_date")
+        
+        from_date, to_date = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+        
+        if from_date:
+            queryset = queryset.filter(date__gte=from_date)
+        else:
+            from django.utils import timezone
+            thirty_days_ago = timezone.now() - timedelta(days=30)
+            queryset = queryset.filter(date__gte=thirty_days_ago)
+            
+        if to_date:
+            queryset = queryset.filter(date__lte=to_date)
+            
+        queryset = queryset.order_by("-date")
+        serializer = IncomeSerializer(queryset, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        active_org = get_active_organization(request.user, request=request)
+
+        raw_data = request.data
+        items_list = []
+        top_level_title = ""
+        top_level_remarks = ""
+        top_level_date = None
+        top_level_scope = ExpenseScope.PERSONAL
+        top_level_family_id = None
+        top_level_received_by_id = None
+
+        if isinstance(raw_data, list):
+            items_list = raw_data
+        elif isinstance(raw_data, dict):
+            top_level_title = raw_data.get("title") or ""
+            top_level_remarks = raw_data.get("remarks") or ""
+            top_level_date = raw_data.get("date")
+            top_level_scope = raw_data.get("scope", ExpenseScope.PERSONAL)
+            top_level_family_id = raw_data.get("family")
+            top_level_received_by_id = raw_data.get("received_by")
+
+            if "items" in raw_data and isinstance(raw_data["items"], list):
+                items_list = raw_data["items"]
+            elif "incomes" in raw_data and isinstance(raw_data["incomes"], list):
+                items_list = raw_data["incomes"]
+            elif "data" in raw_data and isinstance(raw_data["data"], list):
+                items_list = raw_data["data"]
+            else:
+                items_list = [raw_data]
+
+        income_instances = []
+
+        try:
+            with transaction.atomic():
+                for item in items_list:
+                    if not isinstance(item, dict):
+                        continue
+
+                    item_date_val = item.get("date") or top_level_date
+                    dt_aware, bs_date = parse_date_value(item_date_val)
+
+                    name = item.get("name") or item.get("title") or top_level_title or "Income"
+                    title = item.get("title") or top_level_title or name
+                    remarks = (
+                        item.get("remarks")
+                        if item.get("remarks") is not None
+                        else top_level_remarks
+                    )
+
+                    item_amount = float(
+                        item.get("amount")
+                        or item.get("price")
+                        or item.get("row_total")
+                        or item.get("total_amount")
+                        or 0
+                    )
+
+                    cat_id = resolve_category_id(item)
+
+                    scope = item.get("scope", top_level_scope)
+                    family_id = item.get("family", top_level_family_id)
+                    received_by_id = item.get("received_by", top_level_received_by_id)
+
+                    family = None
+                    received_by = None
+
+                    if scope == ExpenseScope.SHARED:
+                        if not family_id:
+                            return Response(
+                                {"error": "family is required for shared income"},
+                                status=status.HTTP_400_BAD_REQUEST,
+                            )
+                        try:
+                            family = Family.objects.get(id=family_id)
+                            if not FamilyMember.objects.filter(family=family, user=request.user).exists():
+                                return Response(
+                                    {"error": "You are not a member of this family"},
+                                    status=status.HTTP_403_FORBIDDEN,
+                                )
+                        except Family.DoesNotExist:
+                            return Response(
+                                {"error": "Family not found"},
+                                status=status.HTTP_404_NOT_FOUND,
+                            )
+                    elif family_id:
+                        return Response(
+                            {"error": "family must be null for personal income"},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+
+                    if received_by_id:
+                        try:
+                            received_by = User.objects.get(id=received_by_id)
+                        except User.DoesNotExist:
+                            return Response(
+                                {"error": "received_by user not found"},
+                                status=status.HTTP_404_NOT_FOUND,
+                            )
+
+                    income_instance = Income(
+                        name=name,
+                        amount=item_amount,
+                        total_amount=item_amount,
+                        user=request.user,
+                        organization=active_org,
+                        date=dt_aware,
+                        bs_date=bs_date,
+                        title=title,
+                        remarks=remarks,
+                        category_id=cat_id,
+                        description=item.get("description") or "",
+                        scope=scope,
+                        family=family,
+                        received_by=received_by,
+                    )
+                    income_instances.append(income_instance)
+
+                if income_instances:
+                    created_objs = Income.objects.bulk_create(income_instances)
+                    
+                    # Create personal income copies for received_by users (for shared income where received_by != user)
+                    personal_incomes = []
+                    for obj in created_objs:
+                        if obj.scope == ExpenseScope.SHARED and obj.received_by and obj.received_by != obj.user:
+                            personal_incomes.append(Income(
+                                user=obj.received_by,
+                                organization=obj.organization,
+                                scope=ExpenseScope.PERSONAL,
+                                family=None,
+                                received_by=obj.received_by,
+                                date=obj.date,
+                                category=obj.category,
+                                name=obj.name,
+                                amount=obj.amount,
+                                title=obj.title,
+                                remarks=obj.remarks,
+                                description=obj.description,
+                                total_amount=obj.total_amount,
+                            ))
+                    if personal_incomes:
+                        Income.objects.bulk_create(personal_incomes)
+                    
+                    serialized_data = IncomeSerializer(created_objs, many=True).data
+                    return Response(
+                        serialized_data if len(serialized_data) > 1 else (serialized_data[0] if serialized_data else "Income Created"),
+                        status=status.HTTP_201_CREATED,
+                    )
+                else:
+                    return Response("No valid income items provided.", status=status.HTTP_400_BAD_REQUEST)
+
+        except ValidationError as e:
+            return Response(
+                {"error": "ValidationError", "detail": e.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except IntegrityError as e:
+            return Response(
+                {"error": "IntegrityError", "detail": str(e)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            created_incomes
+            if len(created_incomes) > 1
+            else (created_incomes[0] if created_incomes else "Income Created"),
+            status=status.HTTP_201_CREATED,
+        )
+
+    def patch(self, request, pk):
+        if pk is None:
+            raise ValidationError("Income Id is required")
+        active_org = get_active_organization(request.user, request=request)
+        from apps.family.models import FamilyMember
+        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        
+        try:
+            income = Income.objects.filter(
+                models.Q(id=pk) &
+                (models.Q(organization=active_org) | models.Q(user=request.user) | models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids))
+            ).distinct().first()
+            if not income:
+                raise Income.DoesNotExist
+        except Income.DoesNotExist:
+            return Response({"detail": "Income not found."}, status=status.HTTP_404_NOT_FOUND)
+        if "amount" in request.data:
+            request.data["total_amount"] = request.data["amount"]
+        elif "row_total" in request.data:
+            request.data["amount"] = request.data["row_total"]
+            request.data["total_amount"] = request.data["row_total"]
+        elif "total_amount" in request.data:
+            request.data["amount"] = request.data["total_amount"]
+        serializer = IncomeSerializer(income, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        if pk is None:
+            raise ValidationError("Income Id is required")
+
+        active_org = get_active_organization(request.user, request=request)
+        from apps.family.models import FamilyMember
+        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        
+        try:
+            income = Income.objects.filter(
+                models.Q(id=pk) &
+                (models.Q(organization=active_org) | models.Q(user=request.user) | models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids))
+            ).distinct().first()
+            if not income:
+                raise Income.DoesNotExist
+        except Income.DoesNotExist:
+            return Response({"detail": "Income not found."}, status=status.HTTP_404_NOT_FOUND)
+        income.delete()
         return Response(status=status.HTTP_200_OK)

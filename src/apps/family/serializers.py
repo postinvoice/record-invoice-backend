@@ -8,6 +8,7 @@ from apps.family.models import (
     FamilyBudget,
     FamilyCategory,
     FamilyExpense,
+    FamilyIncome,
 )
 
 
@@ -168,13 +169,64 @@ class FamilyExpenseSerializer(serializers.ModelSerializer):
             "expense_bs_date",
         ]
 
+
+class FamilyIncomeSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    received_by_name = serializers.CharField(source="received_by.name", read_only=True)
+
+    class Meta:
+        model = FamilyIncome
+        fields = [
+            "id",
+            "family",
+            "category",
+            "category_name",
+            "name",
+            "description",
+            "amount",
+            "income_date",
+            "income_bs_date",
+            "received_by",
+            "received_by_name",
+            "payment_method",
+            "notes",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "created_at",
+            "updated_at",
+            "category_name",
+            "received_by_name",
+            "income_bs_date",
+        ]
+
+
+class FamilyBudgetSerializer(serializers.ModelSerializer):
+    spent = serializers.SerializerMethodField()
+    remaining = serializers.SerializerMethodField()
+
+    class Meta:
+        model = FamilyBudget
+        fields = [
+            "id",
+            "month",
+            "category",
+            "limit_amount",
+            "spent",
+            "remaining",
+            "notes",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at", "spent", "remaining"]
+
     def get_spent(self, obj):
-        total = FamilyTransaction.objects.filter(
-            user=obj.user,
-            transaction_type="EXPENSE",
-            category__iexact=obj.category,
-            transaction_date__startswith=obj.month,
-            is_private=False,
+        total = FamilyExpense.objects.filter(
+            family__members__user=obj.user,
+            category__name__iexact=obj.category,
+            expense_date__startswith=obj.month,
         ).aggregate(total=models.Sum("amount"))["total"]
         return total or 0
 

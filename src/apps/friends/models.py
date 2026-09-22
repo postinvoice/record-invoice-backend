@@ -1,5 +1,6 @@
 from django.db import models
 from django.conf import settings
+import uuid
 
 
 class FriendGroup(models.Model):
@@ -30,6 +31,57 @@ class FriendGroup(models.Model):
         return self.name
 
 
+class FriendInvitation(models.Model):
+    """Invitation to join a friend group."""
+    
+    STATUS_CHOICES = [
+        ("PENDING", "Pending"),
+        ("ACCEPTED", "Accepted"),
+        ("EXPIRED", "Expired"),
+        ("REJECTED", "Rejected"),
+    ]
+    
+    group = models.ForeignKey(
+        FriendGroup,
+        on_delete=models.CASCADE,
+        related_name="invitations",
+    )
+    email = models.EmailField()
+    invited_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="friend_invitations_sent",
+    )
+    invited_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="friend_invitations_received",
+        null=True,
+        blank=True,
+    )
+    token = models.CharField(max_length=64, unique=True, default=uuid.uuid4().hex[:32])
+    status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
+    message = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    accepted_at = models.DateTimeField(null=True, blank=True)
+    expires_at = models.DateTimeField()
+    
+    class Meta:
+        db_table = '"friends_data"."friend_invitation"'
+        ordering = ["-created_at"]
+        unique_together = [("group", "email", "status")]
+    
+    def __str__(self):
+        return f"Invitation to {self.group.name} for {self.email}"
+    
+    def is_expired(self):
+        from django.utils import timezone
+        return timezone.now() > self.expires_at
+    
+    def is_pending(self):
+        return self.status == "PENDING" and not self.is_expired()
+
+
 class FriendMember(models.Model):
     """A friend belonging to a friend zone."""
 
@@ -37,6 +89,13 @@ class FriendMember(models.Model):
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="friend_members",
+    )
+    member_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="friend_memberships",
+        null=True,
+        blank=True,
     )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -61,6 +120,7 @@ class FriendMember(models.Model):
     class Meta:
         db_table = '"friends_data"."friend_member"'
         ordering = ["-created_at"]
+        unique_together = [("group", "member_user")]
 
     def __str__(self):
         return self.name

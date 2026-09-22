@@ -5,12 +5,16 @@ from apps.friends.views import (
     FriendExpenseView,
     FriendSettlementView,
     FriendZoneSummaryView,
+    FriendInvitationView,
+    FriendInvitationAcceptView,
 )
 
 urlpatterns = [
     path("summary/", FriendZoneSummaryView.as_view()),
     path("groups/", FriendGroupView.as_view()),
     path("groups/<int:id>/", FriendGroupView.as_view()),
+    path("invitations/", FriendInvitationView.as_view()),
+    path("invitations/accept/", FriendInvitationAcceptView.as_view()),
     path("members/", FriendMemberView.as_view()),
     path("members/<int:id>/", FriendMemberView.as_view()),
     path("expenses/", FriendExpenseView.as_view()),
