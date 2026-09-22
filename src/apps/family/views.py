@@ -28,7 +28,7 @@ def get_family_user_ids(user):
     """
     Returns a set of User IDs that belong to the family network of `user`.
     A user is in the family network if they have FamilyMember records
-    linked to them (as user or created_by) that share the same family group.
+    linked to them (as user, created_by, or matching email) that share the same family group.
     """
     from django.contrib.auth import get_user_model
     User = get_user_model()
@@ -38,8 +38,11 @@ def get_family_user_ids(user):
 
     user_ids = {user.id}
 
-    # Find FamilyMembers directly linked to this user
+    # Find FamilyMembers directly linked to this user (user, created_by, or email)
+    user_email = user.email.strip().lower() if getattr(user, "email", None) else None
     q = Q(user=user) | Q(created_by=user)
+    if user_email:
+        q |= Q(email__iexact=user_email)
     fms = FamilyMember.objects.filter(q)
 
     # Get all owner user IDs from these FamilyMembers
