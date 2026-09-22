@@ -18,12 +18,12 @@ class Migration(migrations.Migration):
                 migrations.AlterField(
                     model_name='liability',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_liabilities', to='account.UserPortfolio'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_liabilities', to='account.Organization'),
                 ),
                 migrations.AlterField(
                     model_name='party',
                     name='port',
-                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_parties', to='account.UserPortfolio'),
+                    field=models.ForeignKey(blank=True, null=True, on_delete=django.db.models.deletion.CASCADE, related_name='finance_parties', to='account.Organization'),
                 ),
             ]
         )

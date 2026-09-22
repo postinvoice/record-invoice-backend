@@ -111,7 +111,7 @@ class FamilyBudgetSerializer(serializers.ModelSerializer):
 
     def get_spent(self, obj):
         total = FamilyTransaction.objects.filter(
-            organization=obj.organization,
+            user=obj.user,
             transaction_type="EXPENSE",
             category__iexact=obj.category,
             transaction_date__startswith=obj.month,
