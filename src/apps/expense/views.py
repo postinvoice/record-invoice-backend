@@ -286,22 +286,48 @@ class ExpenseView(APIView):
         from apps.family.models import FamilyMember
         
         active_org = get_active_organization(request.user, request=request)
+        from apps.family.views import get_user_families
+        user_families = get_user_families(request.user)
+        family_ids = user_families.values_list("id", flat=True)
         
-        # Get user's family IDs
-        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
-        
+        scope = request.query_params.get("scope")
+        if scope:
+            scope = scope.upper()
+
         # Base queryset: user's personal expenses + shared expenses from their families
         if active_org:
-            queryset = Expense.objects.filter(
-                models.Q(organization=active_org) | 
-                models.Q(user=request.user) |
-                models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
-            ).distinct()
+            if scope == "PERSONAL":
+                queryset = Expense.objects.filter(
+                    models.Q(organization=active_org) | models.Q(user=request.user),
+                    scope=ExpenseScope.PERSONAL
+                )
+            elif scope == "SHARED":
+                queryset = Expense.objects.filter(
+                    scope=ExpenseScope.SHARED,
+                    family_id__in=family_ids
+                )
+            else:
+                queryset = Expense.objects.filter(
+                    (models.Q(organization=active_org) | models.Q(user=request.user)) & models.Q(scope=ExpenseScope.PERSONAL) |
+                    models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
+                )
         else:
-            queryset = Expense.objects.filter(
-                models.Q(user=request.user) |
-                models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
-            ).distinct()
+            if scope == "PERSONAL":
+                queryset = Expense.objects.filter(
+                    user=request.user,
+                    scope=ExpenseScope.PERSONAL
+                )
+            elif scope == "SHARED":
+                queryset = Expense.objects.filter(
+                    scope=ExpenseScope.SHARED,
+                    family_id__in=family_ids
+                )
+            else:
+                queryset = Expense.objects.filter(
+                    models.Q(user=request.user, scope=ExpenseScope.PERSONAL) |
+                    models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
+                )
+        queryset = queryset.distinct()
         
         # Search/filter parameters
         search = request.query_params.get("search")
@@ -424,17 +450,13 @@ class ExpenseView(APIView):
                                 {"error": "family is required for shared expenses"},
                                 status=status.HTTP_400_BAD_REQUEST,
                             )
-                        try:
-                            family = Family.objects.get(id=family_id)
-                            if not FamilyMember.objects.filter(family=family, user=request.user).exists():
-                                return Response(
-                                    {"error": "You are not a member of this family"},
-                                    status=status.HTTP_403_FORBIDDEN,
-                                )
-                        except Family.DoesNotExist:
+                        from apps.family.views import get_user_families
+                        user_families = get_user_families(request.user)
+                        family = user_families.filter(id=family_id).first()
+                        if not family:
                             return Response(
-                                {"error": "Family not found"},
-                                status=status.HTTP_404_NOT_FOUND,
+                                {"error": "You are not a member of this family"},
+                                status=status.HTTP_403_FORBIDDEN,
                             )
                     elif family_id:
                         return Response(
@@ -515,19 +537,13 @@ class ExpenseView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        return Response(
-            created_expenses
-            if len(created_expenses) > 1
-            else (created_expenses[0] if created_expenses else "Expense Created"),
-            status=status.HTTP_201_CREATED,
-        )
-
     def patch(self, request, pk):
         if pk is None:
             raise ValidationError("Expense Id is required")
         active_org = get_active_organization(request.user, request=request)
-        from apps.family.models import FamilyMember
-        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        from apps.family.views import get_user_families
+        user_families = get_user_families(request.user)
+        family_ids = user_families.values_list("id", flat=True)
         
         try:
             expense = Expense.objects.filter(
@@ -556,8 +572,9 @@ class ExpenseView(APIView):
             raise ValidationError("Expense Id is required")
 
         active_org = get_active_organization(request.user, request=request)
-        from apps.family.models import FamilyMember
-        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        from apps.family.views import get_user_families
+        user_families = get_user_families(request.user)
+        family_ids = user_families.values_list("id", flat=True)
         
         try:
             expense = Expense.objects.filter(
@@ -581,20 +598,48 @@ class IncomeView(APIView):
         active_org = get_active_organization(request.user, request=request)
         
         # Get user's family IDs
-        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        from apps.family.views import get_user_families
+        user_families = get_user_families(request.user)
+        family_ids = user_families.values_list("id", flat=True)
         
+        scope = request.query_params.get("scope")
+        if scope:
+            scope = scope.upper()
+
         # Base queryset: user's personal income + shared income from their families
         if active_org:
-            queryset = Income.objects.filter(
-                models.Q(organization=active_org) | 
-                models.Q(user=request.user) |
-                models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
-            ).distinct()
+            if scope == "PERSONAL":
+                queryset = Income.objects.filter(
+                    models.Q(organization=active_org) | models.Q(user=request.user),
+                    scope=ExpenseScope.PERSONAL
+                )
+            elif scope == "SHARED":
+                queryset = Income.objects.filter(
+                    scope=ExpenseScope.SHARED,
+                    family_id__in=family_ids
+                )
+            else:
+                queryset = Income.objects.filter(
+                    (models.Q(organization=active_org) | models.Q(user=request.user)) & models.Q(scope=ExpenseScope.PERSONAL) |
+                    models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
+                )
         else:
-            queryset = Income.objects.filter(
-                models.Q(user=request.user) |
-                models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
-            ).distinct()
+            if scope == "PERSONAL":
+                queryset = Income.objects.filter(
+                    user=request.user,
+                    scope=ExpenseScope.PERSONAL
+                )
+            elif scope == "SHARED":
+                queryset = Income.objects.filter(
+                    scope=ExpenseScope.SHARED,
+                    family_id__in=family_ids
+                )
+            else:
+                queryset = Income.objects.filter(
+                    models.Q(user=request.user, scope=ExpenseScope.PERSONAL) |
+                    models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
+                )
+        queryset = queryset.distinct()
         
         # Search/filter parameters
         search = request.query_params.get("search")
@@ -711,17 +756,13 @@ class IncomeView(APIView):
                                 {"error": "family is required for shared income"},
                                 status=status.HTTP_400_BAD_REQUEST,
                             )
-                        try:
-                            family = Family.objects.get(id=family_id)
-                            if not FamilyMember.objects.filter(family=family, user=request.user).exists():
-                                return Response(
-                                    {"error": "You are not a member of this family"},
-                                    status=status.HTTP_403_FORBIDDEN,
-                                )
-                        except Family.DoesNotExist:
+                        from apps.family.views import get_user_families
+                        user_families = get_user_families(request.user)
+                        family = user_families.filter(id=family_id).first()
+                        if not family:
                             return Response(
-                                {"error": "Family not found"},
-                                status=status.HTTP_404_NOT_FOUND,
+                                {"error": "You are not a member of this family"},
+                                status=status.HTTP_403_FORBIDDEN,
                             )
                     elif family_id:
                         return Response(
@@ -800,19 +841,13 @@ class IncomeView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        return Response(
-            created_incomes
-            if len(created_incomes) > 1
-            else (created_incomes[0] if created_incomes else "Income Created"),
-            status=status.HTTP_201_CREATED,
-        )
-
     def patch(self, request, pk):
         if pk is None:
             raise ValidationError("Income Id is required")
         active_org = get_active_organization(request.user, request=request)
-        from apps.family.models import FamilyMember
-        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        from apps.family.views import get_user_families
+        user_families = get_user_families(request.user)
+        family_ids = user_families.values_list("id", flat=True)
         
         try:
             income = Income.objects.filter(
@@ -841,8 +876,9 @@ class IncomeView(APIView):
             raise ValidationError("Income Id is required")
 
         active_org = get_active_organization(request.user, request=request)
-        from apps.family.models import FamilyMember
-        family_ids = FamilyMember.objects.filter(user=request.user).values_list("family_id", flat=True)
+        from apps.family.views import get_user_families
+        user_families = get_user_families(request.user)
+        family_ids = user_families.values_list("id", flat=True)
         
         try:
             income = Income.objects.filter(

@@ -131,6 +131,21 @@ class UserRegistationSerializer(serializers.ModelSerializer):
         OrganizationMember.objects.create(organization=org, user=user, role="OWNER")
         user.active_organization = org
         user.save(update_fields=["active_organization"])
+
+        # Auto-link existing FamilyMember records matching email to this user
+        if user.email:
+            try:
+                from django.db.models import Q
+                from apps.family.models import FamilyMember
+                user_email = user.email.strip().lower()
+                FamilyMember.objects.filter(
+                    Q(email__iexact=user_email)
+                    | Q(email__iexact=" " + user_email)
+                    | Q(email__iexact=user_email + " ")
+                ).exclude(user=user).update(user=user)
+            except Exception as link_err:
+                print("FamilyMember link on registration notice:", link_err)
+
         return user
 
 
