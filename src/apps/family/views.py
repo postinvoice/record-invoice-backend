@@ -42,7 +42,8 @@ def get_family_user_ids(user):
     user_email = user.email.strip().lower() if getattr(user, "email", None) else None
     q = Q(user=user) | Q(created_by=user)
     if user_email:
-        q |= Q(email__iexact=user_email)
+        # Match email with case-insensitive and handle potential whitespace
+        q |= Q(email__iexact=user_email) | Q(email__iexact=" " + user_email) | Q(email__iexact=user_email + " ") | Q(email__iexact=" " + user_email + " ")
     fms = FamilyMember.objects.filter(q)
 
     # Get all owner user IDs from these FamilyMembers
