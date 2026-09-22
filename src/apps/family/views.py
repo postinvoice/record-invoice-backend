@@ -242,10 +242,26 @@ class FamilyMemberView(APIView):
 class FamilyTransactionView(APIView):
     def get(self, request):
         family_user_ids = get_family_user_ids(request.user)
+        
+        # Get all FamilyMember IDs in this family network
+        family_member_ids = FamilyMember.objects.filter(
+            Q(user_id__in=family_user_ids) | Q(created_by_id__in=family_user_ids)
+        ).values_list("id", flat=True)
+        
         qs = FamilyTransaction.objects.filter(
             Q(user=request.user)
             | (
                 Q(user_id__in=family_user_ids)
+                & Q(scope="SHARED")
+                & Q(is_private=False)
+            )
+            | (
+                Q(member_id__in=family_member_ids)
+                & Q(scope="SHARED")
+                & Q(is_private=False)
+            )
+            | (
+                Q(paid_by_id__in=family_member_ids)
                 & Q(scope="SHARED")
                 & Q(is_private=False)
             )
@@ -532,9 +548,16 @@ class FamilyTransactionView(APIView):
 class FamilyInvestmentView(APIView):
     def get(self, request):
         family_user_ids = get_family_user_ids(request.user)
+        
+        # Get all FamilyMember IDs in this family network
+        family_member_ids = FamilyMember.objects.filter(
+            Q(user_id__in=family_user_ids) | Q(created_by_id__in=family_user_ids)
+        ).values_list("id", flat=True)
+        
         qs = FamilyInvestment.objects.filter(
             Q(user=request.user)
             | (Q(user_id__in=family_user_ids) & Q(is_private=False))
+            | (Q(member_id__in=family_member_ids) & Q(is_private=False))
         ).distinct()
         return Response(
             FamilyInvestmentSerializer(qs, many=True).data, status=status.HTTP_200_OK
@@ -690,9 +713,14 @@ class FamilyBudgetView(APIView):
 class FamilySummaryView(APIView):
     def get(self, request):
         family_user_ids = get_family_user_ids(request.user)
-        all_members = FamilyMember.objects.filter(
+        
+        # Get all FamilyMember IDs in this family network
+        family_member_ids = FamilyMember.objects.filter(
             Q(user_id__in=family_user_ids) | Q(created_by_id__in=family_user_ids)
-        ).distinct()
+        ).values_list("id", flat=True)
+        
+        all_members = FamilyMember.objects.filter(id__in=family_member_ids)
+        
         transactions = FamilyTransaction.objects.filter(
             Q(user=request.user, is_private=False)
             | (
@@ -700,10 +728,22 @@ class FamilySummaryView(APIView):
                 & Q(scope="SHARED")
                 & Q(is_private=False)
             )
+            | (
+                Q(member_id__in=family_member_ids)
+                & Q(scope="SHARED")
+                & Q(is_private=False)
+            )
+            | (
+                Q(paid_by_id__in=family_member_ids)
+                & Q(scope="SHARED")
+                & Q(is_private=False)
+            )
         ).distinct()
+        
         investments = FamilyInvestment.objects.filter(
             Q(user=request.user, is_private=False)
             | (Q(user_id__in=family_user_ids) & Q(is_private=False))
+            | (Q(member_id__in=family_member_ids) & Q(is_private=False))
         ).distinct()
 
         income_total = (
