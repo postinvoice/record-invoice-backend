@@ -1081,6 +1081,9 @@ class FamilySummaryView(APIView):
         
         all_members = FamilyMember.objects.filter(id__in=all_family_member_ids)
         
+        # Get FamilyExpense for user's families
+        family_expenses = FamilyExpense.objects.filter(family_id__in=user_family_ids)
+        
         transactions = FamilyTransaction.objects.filter(
             Q(user=request.user, is_private=False)
             | (
@@ -1098,7 +1101,7 @@ class FamilySummaryView(APIView):
                 & Q(scope="SHARED")
                 & Q(is_private=False)
             )
-).distinct()
+        ).distinct()
         
         investments = FamilyInvestment.objects.filter(
             Q(user=request.user, is_private=False)
@@ -1112,12 +1115,14 @@ class FamilySummaryView(APIView):
             )["total"]
             or 0
         )
+        # Include FamilyExpense in expense total
+        family_expense_total = family_expenses.aggregate(total=Sum("amount"))["total"] or 0
         expense_total = (
             transactions.filter(transaction_type="EXPENSE").aggregate(
                 total=Sum("amount")
             )["total"]
             or 0
-        )
+        ) + family_expense_total
         
         invested_total = (
             investments.aggregate(total=Sum("invested_amount"))["total"] or 0
@@ -1249,12 +1254,13 @@ class FamilySummaryView(APIView):
             )["total"]
             or 0
         )
+        # Include FamilyExpense in shared expenses
         shared_expense_total = (
             transactions.filter(transaction_type="EXPENSE", scope="SHARED").aggregate(
                 total=Sum("amount")
             )["total"]
             or 0
-        )
+        ) + family_expense_total
         personal_income_total = (
             transactions.filter(transaction_type="INCOME", scope="PERSONAL").aggregate(
                 total=Sum("amount")
@@ -1286,6 +1292,9 @@ class FamilySummaryView(APIView):
             "budget_total": budget_total,
             "recent_transactions": FamilyTransactionSerializer(
                 transactions[:5], many=True
+            ).data,
+            "recent_family_expenses": FamilyExpenseSerializer(
+                family_expenses.order_by("-expense_date")[:5], many=True
             ).data,
             "monthly_income": [
                 {
