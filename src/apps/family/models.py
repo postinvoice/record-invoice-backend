@@ -2,6 +2,25 @@ from django.db import models
 from django.conf import settings
 
 
+class Family(models.Model):
+    name = models.CharField(max_length=255)
+    description = models.TextField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="families_created",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"family_data"."family"'
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return self.name
+
+
 class FamilyMember(models.Model):
     RELATION_CHOICES = [
         ("HEAD", "Head of Family"),
@@ -13,6 +32,13 @@ class FamilyMember(models.Model):
         ("OTHER", "Other"),
     ]
 
+    family = models.ForeignKey(
+        Family,
+        on_delete=models.CASCADE,
+        related_name="members",
+        null=True,
+        blank=True,
+    )
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -112,6 +138,65 @@ class FamilyTransaction(models.Model):
 
     def __str__(self):
         return f"{self.get_transaction_type_display()} {self.amount} - {self.category}"
+
+
+class FamilyExpense(models.Model):
+    family = models.ForeignKey(
+        Family,
+        on_delete=models.CASCADE,
+        related_name="expenses",
+    )
+    category = models.ForeignKey(
+        "FamilyCategory",
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="family_expenses",
+    )
+    name = models.CharField(max_length=255)
+    description = models.TextField(null=True, blank=True)
+    amount = models.DecimalField(max_digits=15, decimal_places=2)
+    expense_date = models.DateField()
+    expense_bs_date = models.CharField(max_length=100, null=True, blank=True)
+    paid_by = models.ForeignKey(
+        FamilyMember,
+        on_delete=models.SET_NULL,
+        related_name="paid_family_expenses",
+        null=True,
+        blank=True,
+    )
+    payment_method = models.CharField(max_length=50, null=True, blank=True)
+    notes = models.TextField(null=True, blank=True)
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        related_name="family_expenses_created",
+        null=True,
+        blank=True,
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"family_data"."family_expense"'
+        ordering = ["-expense_date"]
+
+    def save(self, *args, **kwargs):
+        if self.expense_date:
+            try:
+                import nepali_datetime
+                date_val = self.expense_date
+                if hasattr(date_val, "date"):
+                    date_val = date_val.date()
+                self.expense_bs_date = str(
+                    nepali_datetime.date.from_datetime_date(date_val)
+                )
+            except Exception:
+                pass
+        super().save(*args, **kwargs)
+
+    def __str__(self):
+        return f"{self.name} - {self.amount}"
 
 
 class FamilyInvestment(models.Model):

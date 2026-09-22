@@ -1,12 +1,34 @@
 from rest_framework import serializers
 from django.db import models
 from apps.family.models import (
+    Family,
     FamilyMember,
     FamilyTransaction,
     FamilyInvestment,
     FamilyBudget,
     FamilyCategory,
+    FamilyExpense,
 )
+
+
+class FamilySerializer(serializers.ModelSerializer):
+    members_count = serializers.SerializerMethodField()
+
+    class Meta:
+        model = Family
+        fields = [
+            "id",
+            "name",
+            "description",
+            "created_by",
+            "created_at",
+            "updated_at",
+            "members_count",
+        ]
+        read_only_fields = ["id", "created_at", "updated_at", "members_count"]
+
+    def get_members_count(self, obj):
+        return obj.members.count()
 
 
 class FamilyCategorySerializer(serializers.ModelSerializer):
@@ -17,10 +39,14 @@ class FamilyCategorySerializer(serializers.ModelSerializer):
 
 
 class FamilyMemberSerializer(serializers.ModelSerializer):
+    family_name = serializers.CharField(source="family.name", read_only=True)
+
     class Meta:
         model = FamilyMember
         fields = [
             "id",
+            "family",
+            "family_name",
             "name",
             "relation",
             "date_of_birth",
@@ -31,7 +57,7 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at"]
+        read_only_fields = ["id", "created_at", "updated_at", "family_name"]
 
 
 class FamilyTransactionSerializer(serializers.ModelSerializer):
@@ -108,6 +134,39 @@ class FamilyBudgetSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "created_at", "updated_at", "spent", "remaining"]
+
+
+class FamilyExpenseSerializer(serializers.ModelSerializer):
+    category_name = serializers.CharField(source="category.name", read_only=True)
+    paid_by_name = serializers.CharField(source="paid_by.name", read_only=True)
+
+    class Meta:
+        model = FamilyExpense
+        fields = [
+            "id",
+            "family",
+            "category",
+            "category_name",
+            "name",
+            "description",
+            "amount",
+            "expense_date",
+            "expense_bs_date",
+            "paid_by",
+            "paid_by_name",
+            "payment_method",
+            "notes",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "created_at",
+            "updated_at",
+            "category_name",
+            "paid_by_name",
+            "expense_bs_date",
+        ]
 
     def get_spent(self, obj):
         total = FamilyTransaction.objects.filter(

@@ -9,18 +9,22 @@ from rest_framework.response import Response
 from rest_framework import status
 
 from apps.family.models import (
+    Family,
     FamilyMember,
     FamilyTransaction,
     FamilyInvestment,
     FamilyBudget,
     FamilyCategory,
+    FamilyExpense,
 )
 from apps.family.serializers import (
+    FamilySerializer,
     FamilyMemberSerializer,
     FamilyTransactionSerializer,
     FamilyInvestmentSerializer,
     FamilyBudgetSerializer,
     FamilyCategorySerializer,
+    FamilyExpenseSerializer,
 )
 
 
@@ -69,6 +73,27 @@ def get_family_user_ids(user):
     user_ids.update(owner_user_ids)
 
     return user_ids
+
+
+def get_user_families(user):
+    """
+    Returns a queryset of Family objects that the user belongs to.
+    A user belongs to a family if they have a FamilyMember in that family.
+    """
+    if not user or not user.is_authenticated:
+        return Family.objects.none()
+
+    # Get FamilyMember IDs for this user
+    member_ids = FamilyMember.objects.filter(
+        Q(user=user) | Q(created_by=user)
+    ).values_list("id", flat=True)
+
+    # Get Family IDs from those members
+    family_ids = FamilyMember.objects.filter(
+        id__in=member_ids
+    ).values_list("family_id", flat=True)
+
+    return Family.objects.filter(id__in=family_ids)
 
 
 # ---------------------------------------------------------------------------
@@ -239,6 +264,269 @@ class FamilyMemberView(APIView):
 
 
 # ---------------------------------------------------------------------------
+# Family
+# ---------------------------------------------------------------------------
+
+
+class FamilyView(APIView):
+    def get(self, request):
+        families = get_user_families(request.user)
+        return Response(
+            FamilySerializer(families, many=True).data, status=status.HTTP_200_OK
+        )
+
+    def post(self, request):
+        serializer = FamilySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        family = serializer.save(created_by=request.user)
+        # Auto-add the creator as HEAD of family
+        FamilyMember.objects.create(
+            family=family,
+            user=request.user,
+            created_by=request.user,
+            name=request.user.first_name or request.user.username or "Self",
+            relation="HEAD",
+            email=request.user.email,
+        )
+        return Response(
+            FamilySerializer(family).data, status=status.HTTP_201_CREATED
+        )
+
+    def patch(self, request, id):
+        try:
+            family = Family.objects.get(id=id, created_by=request.user)
+        except Family.DoesNotExist:
+            return Response(
+                {"detail": "Family not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+        serializer = FamilySerializer(family, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, id):
+        try:
+            family = Family.objects.get(id=id, created_by=request.user)
+        except Family.DoesNotExist:
+            return Response(
+                {"detail": "Family not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+        family.delete()
+        return Response(status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
+# Family Expenses
+# ---------------------------------------------------------------------------
+
+
+class FamilyExpenseView(APIView):
+    def get(self, request):
+        families = get_user_families(request.user)
+        family_ids = families.values_list("id", flat=True)
+
+        qs = FamilyExpense.objects.filter(family_id__in=family_ids)
+
+        family_id = request.query_params.get("family")
+        if family_id:
+            qs = qs.filter(family_id=family_id)
+
+        category = request.query_params.get("category")
+        if category:
+            qs = qs.filter(category_id=category)
+
+        paid_by = request.query_params.get("paid_by")
+        if paid_by:
+            qs = qs.filter(paid_by_id=paid_by)
+
+        start = request.query_params.get("start")
+        end = request.query_params.get("end")
+        if start:
+            qs = qs.filter(expense_date__gte=start)
+        if end:
+            qs = qs.filter(expense_date__lte=end)
+
+        return Response(
+            FamilyExpenseSerializer(qs, many=True).data, status=status.HTTP_200_OK
+        )
+
+    def post(self, request):
+        raw_data = request.data
+
+        items_list = []
+        top_date = None
+        top_remarks = ""
+
+        if isinstance(raw_data, list):
+            items_list = raw_data
+        elif isinstance(raw_data, dict):
+            top_date = raw_data.get("expense_date") or raw_data.get("date")
+            top_remarks = raw_data.get("remarks") or raw_data.get("description") or ""
+
+            if (
+                "items" in raw_data
+                and isinstance(raw_data["items"], list)
+                and len(raw_data["items"]) > 0
+            ):
+                items_list = raw_data["items"]
+            else:
+                items_list = [raw_data]
+
+        created_expenses = []
+        with transaction.atomic():
+            for item in items_list:
+                if not isinstance(item, dict):
+                    continue
+
+                expense_date = item.get("expense_date") or item.get("date") or top_date
+                if not expense_date:
+                    expense_date = timezone.now().date()
+
+                amount = float(
+                    item.get("amount")
+                    or item.get("price")
+                    or item.get("total")
+                    or 0
+                )
+                if amount <= 0:
+                    continue
+
+                family_id = item.get("family")
+                if not family_id:
+                    # Try to get user's first family
+                    families = get_user_families(request.user)
+                    if families.exists():
+                        family_id = families.first().id
+                    else:
+                        continue
+
+                # Verify user has access to this family
+                try:
+                    family = Family.objects.get(id=family_id, created_by=request.user)
+                except Family.DoesNotExist:
+                    # Check if user is a member of this family
+                    if not FamilyMember.objects.filter(family_id=family_id, user=request.user).exists():
+                        continue
+                    family = Family.objects.get(id=family_id)
+
+                cat_val = item.get("category")
+                category_id = None
+                if isinstance(cat_val, dict):
+                    category_id = cat_val.get("id")
+                elif isinstance(cat_val, (int, str)):
+                    try:
+                        category_id = int(cat_val)
+                    except (ValueError, TypeError):
+                        pass
+
+                paid_by_id = item.get("paid_by") or item.get("paid_by_id") or item.get("paidBy")
+                if isinstance(paid_by_id, dict):
+                    paid_by_id = paid_by_id.get("id") or paid_by_id.get("value")
+
+                # Resolve paid_by to FamilyMember
+                resolved_paid_by_id = None
+                if paid_by_id:
+                    try:
+                        member_id_int = int(paid_by_id)
+                        # Try to find by FamilyMember ID
+                        fm = FamilyMember.objects.filter(id=member_id_int, family=family).first()
+                        if fm:
+                            resolved_paid_by_id = fm.id
+                        else:
+                            # Try by User ID
+                            fm = FamilyMember.objects.filter(user_id=member_id_int, family=family).first()
+                            if fm:
+                                resolved_paid_by_id = fm.id
+                    except (ValueError, TypeError):
+                        pass
+
+                expense_data = {
+                    "family": family.id,
+                    "name": item.get("name") or item.get("description") or "Expense",
+                    "description": item.get("description") or item.get("notes") or top_remarks,
+                    "amount": amount,
+                    "expense_date": expense_date,
+                    "payment_method": item.get("payment_method") or "CASH",
+                    "notes": item.get("notes") or item.get("remarks") or top_remarks,
+                }
+                if category_id is not None:
+                    expense_data["category"] = category_id
+                if resolved_paid_by_id is not None:
+                    expense_data["paid_by"] = resolved_paid_by_id
+
+                serializer = FamilyExpenseSerializer(data=expense_data)
+                serializer.is_valid(raise_exception=True)
+                expense_obj = serializer.save(created_by=request.user)
+                created_expenses.append(FamilyExpenseSerializer(expense_obj).data)
+
+        return Response(
+            created_expenses
+            if len(created_expenses) > 1
+            else (created_expenses[0] if created_expenses else "Expense created"),
+            status=status.HTTP_201_CREATED,
+        )
+
+    def patch(self, request, id):
+        families = get_user_families(request.user)
+        family_ids = families.values_list("id", flat=True)
+
+        try:
+            expense = FamilyExpense.objects.get(
+                Q(id=id) & Q(family_id__in=family_ids)
+            )
+        except FamilyExpense.DoesNotExist:
+            return Response(
+                {"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+
+        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+
+        if "paid_by" in data:
+            paid_by_id = data["paid_by"]
+            if isinstance(paid_by_id, dict):
+                paid_by_id = paid_by_id.get("id") or paid_by_id.get("value")
+
+            resolved_paid_by_id = None
+            if paid_by_id:
+                try:
+                    member_id_int = int(paid_by_id)
+                    fm = FamilyMember.objects.filter(id=member_id_int, family=expense.family).first()
+                    if fm:
+                        resolved_paid_by_id = fm.id
+                    else:
+                        fm = FamilyMember.objects.filter(user_id=member_id_int, family=expense.family).first()
+                        if fm:
+                            resolved_paid_by_id = fm.id
+                except (ValueError, TypeError):
+                    pass
+
+            if resolved_paid_by_id is not None:
+                data["paid_by"] = resolved_paid_by_id
+            elif data["paid_by"] is not None:
+                data["paid_by"] = None
+
+        serializer = FamilyExpenseSerializer(expense, data=data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, id):
+        families = get_user_families(request.user)
+        family_ids = families.values_list("id", flat=True)
+
+        try:
+            expense = FamilyExpense.objects.get(
+                Q(id=id) & Q(family_id__in=family_ids)
+            )
+        except FamilyExpense.DoesNotExist:
+            return Response(
+                {"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+        expense.delete()
+        return Response(status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
 # Income & Expenses
 # ---------------------------------------------------------------------------
 
@@ -252,6 +540,18 @@ class FamilyTransactionView(APIView):
             Q(user_id__in=family_user_ids) | Q(created_by_id__in=family_user_ids)
         ).values_list("id", flat=True)
         
+        # Get families the user is a member of
+        user_families = get_user_families(request.user)
+        user_family_ids = user_families.values_list("id", flat=True)
+        
+        # Get all FamilyMember IDs in the user's families
+        family_member_ids_in_families = FamilyMember.objects.filter(
+            family_id__in=user_family_ids
+        ).values_list("id", flat=True)
+        
+        # Combine both sets of member IDs
+        all_family_member_ids = set(family_member_ids) | set(family_member_ids_in_families)
+        
         qs = FamilyTransaction.objects.filter(
             Q(user=request.user)
             | (
@@ -260,12 +560,12 @@ class FamilyTransactionView(APIView):
                 & Q(is_private=False)
             )
             | (
-                Q(member_id__in=family_member_ids)
+                Q(member_id__in=all_family_member_ids)
                 & Q(scope="SHARED")
                 & Q(is_private=False)
             )
             | (
-                Q(paid_by_id__in=family_member_ids)
+                Q(paid_by_id__in=all_family_member_ids)
                 & Q(scope="SHARED")
                 & Q(is_private=False)
             )
@@ -458,9 +758,20 @@ class FamilyTransactionView(APIView):
 
     def patch(self, request, id):
         family_user_ids = get_family_user_ids(request.user)
+        user_families = get_user_families(request.user)
+        user_family_ids = user_families.values_list("id", flat=True)
+        family_member_ids_in_families = FamilyMember.objects.filter(
+            family_id__in=user_family_ids
+        ).values_list("id", flat=True)
+        
         try:
             tx = FamilyTransaction.objects.get(
-                Q(id=id) & (Q(user=request.user) | Q(user_id__in=family_user_ids))
+                Q(id=id) & (
+                    Q(user=request.user)
+                    | Q(user_id__in=family_user_ids)
+                    | Q(member_id__in=family_member_ids_in_families)
+                    | Q(paid_by_id__in=family_member_ids_in_families)
+                )
             )
         except FamilyTransaction.DoesNotExist:
             return Response(
@@ -532,9 +843,20 @@ class FamilyTransactionView(APIView):
 
     def delete(self, request, id):
         family_user_ids = get_family_user_ids(request.user)
+        user_families = get_user_families(request.user)
+        user_family_ids = user_families.values_list("id", flat=True)
+        family_member_ids_in_families = FamilyMember.objects.filter(
+            family_id__in=user_family_ids
+        ).values_list("id", flat=True)
+        
         try:
             tx = FamilyTransaction.objects.get(
-                Q(id=id) & (Q(user=request.user) | Q(user_id__in=family_user_ids))
+                Q(id=id) & (
+                    Q(user=request.user)
+                    | Q(user_id__in=family_user_ids)
+                    | Q(member_id__in=family_member_ids_in_families)
+                    | Q(paid_by_id__in=family_member_ids_in_families)
+                )
             )
         except FamilyTransaction.DoesNotExist:
             return Response(
@@ -558,10 +880,22 @@ class FamilyInvestmentView(APIView):
             Q(user_id__in=family_user_ids) | Q(created_by_id__in=family_user_ids)
         ).values_list("id", flat=True)
         
+        # Get families the user is a member of
+        user_families = get_user_families(request.user)
+        user_family_ids = user_families.values_list("id", flat=True)
+        
+        # Get all FamilyMember IDs in the user's families
+        family_member_ids_in_families = FamilyMember.objects.filter(
+            family_id__in=user_family_ids
+        ).values_list("id", flat=True)
+        
+        # Combine both sets of member IDs
+        all_family_member_ids = set(family_member_ids) | set(family_member_ids_in_families)
+        
         qs = FamilyInvestment.objects.filter(
             Q(user=request.user)
             | (Q(user_id__in=family_user_ids) & Q(is_private=False))
-            | (Q(member_id__in=family_member_ids) & Q(is_private=False))
+            | (Q(member_id__in=all_family_member_ids) & Q(is_private=False))
         ).distinct()
         return Response(
             FamilyInvestmentSerializer(qs, many=True).data, status=status.HTTP_200_OK
@@ -678,7 +1012,17 @@ class FamilyInvestmentView(APIView):
 class FamilyBudgetView(APIView):
     def get(self, request):
         family_user_ids = get_family_user_ids(request.user)
-        qs = FamilyBudget.objects.filter(user_id__in=family_user_ids)
+        user_families = get_user_families(request.user)
+        user_family_ids = user_families.values_list("id", flat=True)
+        
+        # Get budgets from family members in user's families
+        family_member_ids_in_families = FamilyMember.objects.filter(
+            family_id__in=user_family_ids
+        ).values_list("user_id", flat=True)
+        
+        all_user_ids = set(family_user_ids) | set(family_member_ids_in_families)
+        
+        qs = FamilyBudget.objects.filter(user_id__in=all_user_ids)
         month = request.query_params.get("month")
         if month:
             qs = qs.filter(month=month)
@@ -723,7 +1067,19 @@ class FamilySummaryView(APIView):
             Q(user_id__in=family_user_ids) | Q(created_by_id__in=family_user_ids)
         ).values_list("id", flat=True)
         
-        all_members = FamilyMember.objects.filter(id__in=family_member_ids)
+        # Get families the user is a member of
+        user_families = get_user_families(request.user)
+        user_family_ids = user_families.values_list("id", flat=True)
+        
+        # Get all FamilyMember IDs in the user's families
+        family_member_ids_in_families = FamilyMember.objects.filter(
+            family_id__in=user_family_ids
+        ).values_list("id", flat=True)
+        
+        # Combine both sets of member IDs
+        all_family_member_ids = set(family_member_ids) | set(family_member_ids_in_families)
+        
+        all_members = FamilyMember.objects.filter(id__in=all_family_member_ids)
         
         transactions = FamilyTransaction.objects.filter(
             Q(user=request.user, is_private=False)
@@ -733,23 +1089,23 @@ class FamilySummaryView(APIView):
                 & Q(is_private=False)
             )
             | (
-                Q(member_id__in=family_member_ids)
+                Q(member_id__in=all_family_member_ids)
                 & Q(scope="SHARED")
                 & Q(is_private=False)
             )
             | (
-                Q(paid_by_id__in=family_member_ids)
+                Q(paid_by_id__in=all_family_member_ids)
                 & Q(scope="SHARED")
                 & Q(is_private=False)
             )
-        ).distinct()
+).distinct()
         
         investments = FamilyInvestment.objects.filter(
             Q(user=request.user, is_private=False)
             | (Q(user_id__in=family_user_ids) & Q(is_private=False))
-            | (Q(member_id__in=family_member_ids) & Q(is_private=False))
+            | (Q(member_id__in=all_family_member_ids) & Q(is_private=False))
         ).distinct()
-
+        
         income_total = (
             transactions.filter(transaction_type="INCOME").aggregate(
                 total=Sum("amount")
@@ -762,13 +1118,20 @@ class FamilySummaryView(APIView):
             )["total"]
             or 0
         )
-
+        
         invested_total = (
             investments.aggregate(total=Sum("invested_amount"))["total"] or 0
         )
         value_total = investments.aggregate(total=Sum("current_value"))["total"] or 0
-
-        budgets = FamilyBudget.objects.filter(user_id__in=family_user_ids)
+        
+        # Get budgets from family members in user's families
+        family_member_user_ids_in_families = FamilyMember.objects.filter(
+            family_id__in=user_family_ids
+        ).values_list("user_id", flat=True)
+        
+        all_user_ids = set(family_user_ids) | set(family_member_user_ids_in_families)
+        
+        budgets = FamilyBudget.objects.filter(user_id__in=all_user_ids)
         budget_total = budgets.aggregate(total=Sum("limit_amount"))["total"] or 0
 
         def _category_totals(transaction_type):
