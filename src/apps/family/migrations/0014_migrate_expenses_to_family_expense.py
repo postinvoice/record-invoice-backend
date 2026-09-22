@@ -87,7 +87,7 @@ def migrate_shared_expenses_to_family_expense(apps, schema_editor):
         FamilyExpense.objects.create(
             family=family,
             category=category,
-            name=tx.name or tx.category or "Shared Expense",
+            name=getattr(tx, "name", None) or tx.category or "Shared Expense",
             description=tx.notes,
             amount=tx.amount,
             expense_date=tx.transaction_date,
