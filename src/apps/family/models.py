@@ -44,6 +44,13 @@ class FamilyMember(models.Model):
         on_delete=models.CASCADE,
         related_name="family_members",
     )
+    member_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="family_members_as_member",
+        null=True,
+        blank=True,
+    )
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
