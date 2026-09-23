@@ -127,17 +127,34 @@ class FriendInvitationView(APIView):
 
     def post(self, request):
         """Send invitation(s) to join a friend group."""
-        group_id = request.data.get("group_id")
-        emails = request.data.get("emails", [])
+        group_id = request.data.get("group_id") or request.data.get("group")
+        emails = request.data.get("emails") or request.data.get("email") or []
         message = request.data.get("message", "")
         
-        if not group_id:
-            return Response({"error": "group_id is required"}, status=status.HTTP_400_BAD_REQUEST)
-        
-        try:
-            group = FriendGroup.objects.get(id=group_id, user=request.user)
-        except FriendGroup.DoesNotExist:
-            return Response({"error": "Group not found or you don't have permission"}, status=status.HTTP_404_NOT_FOUND)
+        group = None
+        if group_id:
+            group = get_user_groups(request.user).filter(id=group_id).first()
+        if not group:
+            group = get_user_groups(request.user).first()
+            if not group:
+                group_name = f"{request.user.name or request.user.username or 'My'}'s Circle"
+                group = FriendGroup.objects.create(
+                    user=request.user,
+                    created_by=request.user,
+                    name=group_name,
+                    description="Default friend circle",
+                )
+                FriendMember.objects.get_or_create(
+                    group=group,
+                    member_user=request.user,
+                    defaults={
+                        "user": request.user,
+                        "created_by": request.user,
+                        "name": request.user.name or request.user.username or "You",
+                        "email": request.user.email,
+                        "is_active": True,
+                    }
+                )
         
         if isinstance(emails, str):
             emails = [e.strip() for e in emails.split(",") if e.strip()]
@@ -193,15 +210,20 @@ class FriendInvitationAcceptView(APIView):
     
     def post(self, request):
         token = request.data.get("token")
-        email = request.data.get("email")
+        email = request.data.get("email") or (request.user.email if request.user.is_authenticated else None)
         
-        if not token or not email:
-            return Response({"error": "token and email are required"}, status=status.HTTP_400_BAD_REQUEST)
+        if not token:
+            return Response({"error": "token is required"}, status=status.HTTP_400_BAD_REQUEST)
         
         try:
-            invitation = FriendInvitation.objects.get(
-                token=token, email=email, status="PENDING"
-            )
+            if email:
+                invitation = FriendInvitation.objects.get(
+                    token=token, email__iexact=email.strip(), status="PENDING"
+                )
+            else:
+                invitation = FriendInvitation.objects.get(
+                    token=token, status="PENDING"
+                )
         except FriendInvitation.DoesNotExist:
             return Response({"error": "Invalid or expired invitation"}, status=status.HTTP_404_NOT_FOUND)
         
@@ -351,17 +373,37 @@ class FriendMemberView(APIView):
         return Response(FriendMemberSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        """Add a friend member (by owner) and send invitation."""
+        """Add a friend member and send invitation."""
         group_id = request.data.get("group")
-        if not group_id:
-            return Response({"error": "group is required"}, status=status.HTTP_400_BAD_REQUEST)
+        group = None
+        if group_id:
+            group = get_user_groups(request.user).filter(id=group_id).first()
+        if not group:
+            # Auto-resolve or create default friend circle for the user
+            group = get_user_groups(request.user).first()
+            if not group:
+                group_name = f"{request.user.name or request.user.username or 'My'}'s Circle"
+                group = FriendGroup.objects.create(
+                    user=request.user,
+                    created_by=request.user,
+                    name=group_name,
+                    description="Default friend circle",
+                )
+                FriendMember.objects.get_or_create(
+                    group=group,
+                    member_user=request.user,
+                    defaults={
+                        "user": request.user,
+                        "created_by": request.user,
+                        "name": request.user.name or request.user.username or "You",
+                        "email": request.user.email,
+                        "is_active": True,
+                    }
+                )
         
-        try:
-            group = FriendGroup.objects.get(id=group_id, user=request.user)
-        except FriendGroup.DoesNotExist:
-            return Response({"error": "Group not found or you don't have permission"}, status=status.HTTP_404_NOT_FOUND)
-        
-        serializer = FriendMemberSerializer(data=request.data)
+        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+        data["group"] = group.id
+        serializer = FriendMemberSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         member = serializer.save(user=request.user, created_by=request.user)
 

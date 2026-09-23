@@ -294,23 +294,9 @@ class ExpenseView(APIView):
         if scope:
             scope = scope.upper()
 
-        # Base queryset: user's personal expenses + shared expenses from their families
+        # Base queryset: In organization mode, expenses belong strictly to the organization
         if active_org:
-            if scope == "PERSONAL":
-                queryset = Expense.objects.filter(
-                    models.Q(organization=active_org) | models.Q(user=request.user),
-                    scope=ExpenseScope.PERSONAL
-                )
-            elif scope == "SHARED":
-                queryset = Expense.objects.filter(
-                    scope=ExpenseScope.SHARED,
-                    family_id__in=family_ids
-                )
-            else:
-                queryset = Expense.objects.filter(
-                    (models.Q(organization=active_org) | models.Q(user=request.user)) & models.Q(scope=ExpenseScope.PERSONAL) |
-                    models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
-                )
+            queryset = Expense.objects.filter(organization=active_org)
         else:
             if scope == "PERSONAL":
                 queryset = Expense.objects.filter(
@@ -444,7 +430,11 @@ class ExpenseView(APIView):
                     family = None
                     paid_by = None
 
-                    if scope == ExpenseScope.SHARED:
+                    if active_org:
+                        # In organization mode, expenses belong strictly to the organization (no family/shared scope)
+                        scope = ExpenseScope.PERSONAL
+                        family = None
+                    elif scope == ExpenseScope.SHARED:
                         if not family_id:
                             return Response(
                                 {"error": "family is required for shared expenses"},
@@ -546,10 +536,13 @@ class ExpenseView(APIView):
         family_ids = user_families.values_list("id", flat=True)
         
         try:
-            expense = Expense.objects.filter(
-                models.Q(id=pk) &
-                (models.Q(organization=active_org) | models.Q(user=request.user) | models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids))
-            ).distinct().first()
+            if active_org:
+                expense = Expense.objects.filter(id=pk, organization=active_org).first()
+            else:
+                expense = Expense.objects.filter(
+                    models.Q(id=pk) &
+                    (models.Q(user=request.user) | models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids))
+                ).distinct().first()
             if not expense:
                 raise Expense.DoesNotExist
         except Expense.DoesNotExist:
@@ -577,10 +570,13 @@ class ExpenseView(APIView):
         family_ids = user_families.values_list("id", flat=True)
         
         try:
-            expense = Expense.objects.filter(
-                models.Q(id=pk) &
-                (models.Q(organization=active_org) | models.Q(user=request.user) | models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids))
-            ).distinct().first()
+            if active_org:
+                expense = Expense.objects.filter(id=pk, organization=active_org).first()
+            else:
+                expense = Expense.objects.filter(
+                    models.Q(id=pk) &
+                    (models.Q(user=request.user) | models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids))
+                ).distinct().first()
             if not expense:
                 raise Expense.DoesNotExist
         except Expense.DoesNotExist:
@@ -606,23 +602,9 @@ class IncomeView(APIView):
         if scope:
             scope = scope.upper()
 
-        # Base queryset: user's personal income + shared income from their families
+        # Base queryset: In organization mode, income belongs strictly to the organization
         if active_org:
-            if scope == "PERSONAL":
-                queryset = Income.objects.filter(
-                    models.Q(organization=active_org) | models.Q(user=request.user),
-                    scope=ExpenseScope.PERSONAL
-                )
-            elif scope == "SHARED":
-                queryset = Income.objects.filter(
-                    scope=ExpenseScope.SHARED,
-                    family_id__in=family_ids
-                )
-            else:
-                queryset = Income.objects.filter(
-                    (models.Q(organization=active_org) | models.Q(user=request.user)) & models.Q(scope=ExpenseScope.PERSONAL) |
-                    models.Q(scope=ExpenseScope.SHARED, family_id__in=family_ids)
-                )
+            queryset = Income.objects.filter(organization=active_org)
         else:
             if scope == "PERSONAL":
                 queryset = Income.objects.filter(
@@ -750,7 +732,10 @@ class IncomeView(APIView):
                     family = None
                     received_by = None
 
-                    if scope == ExpenseScope.SHARED:
+                    if active_org:
+                        scope = ExpenseScope.PERSONAL
+                        family = None
+                    elif scope == ExpenseScope.SHARED:
                         if not family_id:
                             return Response(
                                 {"error": "family is required for shared income"},
