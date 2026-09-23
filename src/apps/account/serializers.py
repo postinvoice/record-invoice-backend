@@ -4,6 +4,7 @@ from apps.account.models import User
 from django.utils.encoding import smart_str, force_bytes
 from django.utils.http import urlsafe_base64_decode, urlsafe_base64_encode
 from django.contrib.auth.tokens import PasswordResetTokenGenerator
+from django.db.models import Q
 
 from rest_framework.views import APIView
 from rest_framework.response import Response
@@ -484,12 +485,18 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         return result
 
     def get_has_family(self, obj):
-        from apps.family.views import get_user_families
-        return get_user_families(obj).exists()
+        from apps.family.models import FamilyMember
+        # Check actual membership via user, member_user, or created_by (not email matching)
+        return FamilyMember.objects.filter(
+            Q(user=obj) | Q(member_user=obj) | Q(created_by=obj)
+        ).exists()
 
     def get_family_count(self, obj):
-        from apps.family.views import get_user_families
-        return get_user_families(obj).count()
+        from apps.family.models import FamilyMember
+        # Count distinct families where user is an actual member
+        return FamilyMember.objects.filter(
+            Q(user=obj) | Q(member_user=obj) | Q(created_by=obj)
+        ).values('family').distinct().count()
 
     def get_has_friends(self, obj):
         from apps.friends.views import get_user_groups
