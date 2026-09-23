@@ -31,8 +31,9 @@ from apps.family.serializers import (
 def get_user_families(user):
     """
     Returns a queryset of Family objects that the user belongs to.
-    A user belongs to a family if they have a FamilyMember in that family,
-    or if they created the family, or if their email matches a FamilyMember record.
+    A user belongs to a family if they have a FamilyMember in that family
+    (as user, member_user, or created_by), or if they created the family,
+    or if their email matches a FamilyMember record.
     """
     if not user or not user.is_authenticated:
         return Family.objects.none()
@@ -46,9 +47,9 @@ def get_user_families(user):
             | Q(email__iexact=" " + user_email)
             | Q(email__iexact=user_email + " ")
             | Q(email__iexact=" " + user_email + " ")
-        ).exclude(user=user).update(user=user)
+        ).exclude(Q(user=user) | Q(member_user=user)).update(user=user, member_user=user)
 
-    member_q = Q(user=user) | Q(created_by=user)
+    member_q = Q(user=user) | Q(created_by=user) | Q(member_user=user)
     if user_email:
         member_q |= (
             Q(email__iexact=user_email)
@@ -77,7 +78,7 @@ def get_family_user_ids(user):
     """
     Returns a set of User IDs that belong to the family network of `user`.
     A user is in the family network if they have FamilyMember records
-    linked to them (as user, created_by, or matching email) that share the same family group.
+    linked to them (as user, member_user, created_by, or matching email) that share the same family group.
     """
     from django.contrib.auth import get_user_model
     User = get_user_model()
@@ -89,8 +90,8 @@ def get_family_user_ids(user):
 
     user_email = user.email.strip().lower() if getattr(user, "email", None) else None
 
-    # Find FamilyMembers directly linked to this user (user, created_by, or email)
-    q = Q(user=user) | Q(created_by=user)
+    # Find FamilyMembers directly linked to this user (user, member_user, created_by, or email)
+    q = Q(user=user) | Q(created_by=user) | Q(member_user=user)
     if user_email:
         q |= (
             Q(email__iexact=user_email)
@@ -105,6 +106,8 @@ def get_family_user_ids(user):
     for fm in fms:
         if fm.user_id:
             owner_user_ids.add(fm.user_id)
+        if fm.member_user_id:
+            owner_user_ids.add(fm.member_user_id)
         if fm.created_by_id:
             owner_user_ids.add(fm.created_by_id)
 
@@ -116,6 +119,8 @@ def get_family_user_ids(user):
         for m in f.members.all():
             if m.user_id:
                 owner_user_ids.add(m.user_id)
+            if m.member_user_id:
+                owner_user_ids.add(m.member_user_id)
             if m.created_by_id:
                 owner_user_ids.add(m.created_by_id)
 
@@ -123,11 +128,13 @@ def get_family_user_ids(user):
     # This captures the full family network
     if owner_user_ids:
         all_family_members = FamilyMember.objects.filter(
-            Q(user_id__in=owner_user_ids) | Q(created_by_id__in=owner_user_ids)
+            Q(user_id__in=owner_user_ids) | Q(member_user_id__in=owner_user_ids) | Q(created_by_id__in=owner_user_ids)
         )
         for fm in all_family_members:
             if fm.user_id:
                 owner_user_ids.add(fm.user_id)
+            if fm.member_user_id:
+                owner_user_ids.add(fm.member_user_id)
             if fm.created_by_id:
                 owner_user_ids.add(fm.created_by_id)
 
@@ -262,6 +269,7 @@ class FamilyMemberView(APIView):
             # Auto-create the user as Head of Family
             FamilyMember.objects.create(
                 user=request.user,
+                member_user=request.user,
                 created_by=request.user,
                 name=request.user.first_name or request.user.username or "Self",
                 relation="HEAD",
@@ -288,7 +296,7 @@ class FamilyMemberView(APIView):
             if existing_user:
                 member_user = existing_user
 
-        member = serializer.save(user=member_user, created_by=request.user)
+        member = serializer.save(user=member_user, member_user=member_user, created_by=request.user)
         return Response(
             FamilyMemberSerializer(member).data, status=status.HTTP_201_CREATED
         )
@@ -320,7 +328,7 @@ class FamilyMemberView(APIView):
             User = get_user_model()
             existing_user = User.objects.filter(email__iexact=email).first()
             if existing_user:
-                serializer.save(user=existing_user)
+                serializer.save(user=existing_user, member_user=existing_user)
             else:
                 serializer.save()
         else:
@@ -368,6 +376,7 @@ class FamilyView(APIView):
         FamilyMember.objects.create(
             family=family,
             user=request.user,
+            member_user=request.user,
             created_by=request.user,
             name=request.user.first_name or request.user.username or "Self",
             relation="HEAD",
@@ -509,7 +518,7 @@ class FamilyExpenseView(APIView):
             )
             user_member_ids = list(
                 FamilyMember.objects.filter(family_id__in=family_ids)
-                .filter(Q(user=request.user) | user_email_q)
+                .filter(Q(user=request.user) | Q(member_user=request.user) | user_email_q)
                 .values_list("id", flat=True)
             )
             qs = qs.filter(
@@ -808,7 +817,7 @@ class FamilyIncomeView(APIView):
             )
             user_member_ids = list(
                 FamilyMember.objects.filter(family_id__in=family_ids)
-                .filter(Q(user=request.user) | user_email_q)
+                .filter(Q(user=request.user) | Q(member_user=request.user) | user_email_q)
                 .values_list("id", flat=True)
             )
             qs = qs.filter(
@@ -1046,7 +1055,7 @@ class FamilyTransactionView(APIView):
         )
         user_members = (
             FamilyMember.objects.filter(family_id__in=user_family_ids)
-            .filter(Q(user=request.user) | user_email_q)
+            .filter(Q(user=request.user) | Q(member_user=request.user) | user_email_q)
             .distinct()
         )
         user_member_ids = list(user_members.values_list("id", flat=True))
@@ -1191,6 +1200,7 @@ class FamilyTransactionView(APIView):
             FamilyMember.objects.create(
                 family=default_family,
                 user=request.user,
+                member_user=request.user,
                 created_by=request.user,
                 name=request.user.get_full_name() or request.user.username,
                 relation="HEAD",
@@ -1632,7 +1642,7 @@ class FamilySummaryView(APIView):
         )
         user_members = (
             FamilyMember.objects.filter(family_id__in=user_family_ids)
-            .filter(Q(user=request.user) | user_email_q)
+            .filter(Q(user=request.user) | Q(member_user=request.user) | user_email_q)
             .distinct()
         )
         user_member_ids = list(user_members.values_list("id", flat=True))
