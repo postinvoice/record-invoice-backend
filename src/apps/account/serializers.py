@@ -335,6 +335,10 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     organization_set = serializers.SerializerMethodField()
     active_organization_role = serializers.SerializerMethodField()
     organizations = serializers.SerializerMethodField()
+    has_family = serializers.SerializerMethodField()
+    family_count = serializers.SerializerMethodField()
+    has_friends = serializers.SerializerMethodField()
+    friends_count = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -362,6 +366,10 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "is_superuser",
             "active_organization_role",
             "organizations",
+            "has_family",
+            "family_count",
+            "has_friends",
+            "friends_count",
         ]
 
     def validate_email(self, value):
@@ -474,6 +482,22 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
                 "member_count": member_counts.get(org.id, 1),
             })
         return result
+
+    def get_has_family(self, obj):
+        from apps.family.views import get_user_families
+        return get_user_families(obj).exists()
+
+    def get_family_count(self, obj):
+        from apps.family.views import get_user_families
+        return get_user_families(obj).count()
+
+    def get_has_friends(self, obj):
+        from apps.friends.views import get_user_groups
+        return get_user_groups(obj).exists()
+
+    def get_friends_count(self, obj):
+        from apps.friends.views import get_user_groups
+        return get_user_groups(obj).count()
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

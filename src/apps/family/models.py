@@ -141,6 +141,11 @@ class FamilyTransaction(models.Model):
 
 
 class FamilyExpense(models.Model):
+    SCOPE_CHOICES = [
+        ("PERSONAL", "Personal"),
+        ("SHARED", "Shared / Family Group"),
+    ]
+
     family = models.ForeignKey(
         Family,
         on_delete=models.CASCADE,
@@ -166,6 +171,8 @@ class FamilyExpense(models.Model):
         blank=True,
     )
     payment_method = models.CharField(max_length=50, null=True, blank=True)
+    scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default="SHARED")
+    is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -200,6 +207,11 @@ class FamilyExpense(models.Model):
 
 
 class FamilyIncome(models.Model):
+    SCOPE_CHOICES = [
+        ("PERSONAL", "Personal"),
+        ("SHARED", "Shared / Family Group"),
+    ]
+
     family = models.ForeignKey(
         Family,
         on_delete=models.CASCADE,
@@ -225,6 +237,8 @@ class FamilyIncome(models.Model):
         blank=True,
     )
     payment_method = models.CharField(max_length=50, null=True, blank=True)
+    scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default="SHARED")
+    is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)
     created_by = models.ForeignKey(
         settings.AUTH_USER_MODEL,

@@ -1,11 +1,3 @@
-import os
-import django
-from django.apps import apps
-
-os.environ.setdefault("DJANGO_SETTINGS_MODULE", "config.settings")
-if not apps.ready:
-    django.setup()
-
 from django.contrib.auth import get_user_model
 from rest_framework.test import APITestCase
 from rest_framework import status

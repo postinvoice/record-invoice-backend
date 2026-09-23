@@ -105,6 +105,11 @@ class UserRegistrationView(APIView):
                     from apps.account.models import Organization
                     reg_org = Organization.objects.filter(user=user).order_by("-id").first()
 
+                    from apps.family.views import get_user_families
+                    from apps.friends.views import get_user_groups
+                    user_families = get_user_families(user)
+                    user_friend_groups = get_user_groups(user)
+
                     from apps.account.models import OTP
                     last_otp = OTP.objects.filter(user=user).order_by("-id").first()
                     if not last_otp:
@@ -129,6 +134,20 @@ class UserRegistrationView(APIView):
                         "organization_id": reg_org.id if reg_org else None,
                         "organization_name": reg_org.name if reg_org else f"{user.name or user.username}'s Organization",
                         "account_type": "BUSINESS",
+                        "family": {
+                            "has_family": user_families.exists(),
+                            "family_count": user_families.count(),
+                            "families": [
+                                {"id": f.id, "name": f.name} for f in user_families[:5]
+                            ],
+                        },
+                        "friends": {
+                            "has_friends": user_friend_groups.exists(),
+                            "friends_count": user_friend_groups.count(),
+                            "groups": [
+                                {"id": g.id, "name": g.name} for g in user_friend_groups[:5]
+                            ],
+                        },
                     }
 
                     return Response(
@@ -233,6 +252,11 @@ class UserLoginView(APIView):
             active_org = get_active_organization(user)
             prompt_pin_creation = False
 
+            from apps.family.views import get_user_families
+            from apps.friends.views import get_user_groups
+            user_families = get_user_families(user)
+            user_friend_groups = get_user_groups(user)
+
             fcm_token = request.data.get("fcm_token") or request.data.get("fcmToken") or request.data.get("token") or request.data.get("device_token")
             if fcm_token:
                 try:
@@ -263,6 +287,20 @@ class UserLoginView(APIView):
                         "id": active_org.id if active_org else None,
                         "name": active_org.name if active_org else None,
                         "account_type": "BUSINESS" if active_org else None,
+                    },
+                    "family": {
+                        "has_family": user_families.exists(),
+                        "family_count": user_families.count(),
+                        "families": [
+                            {"id": f.id, "name": f.name} for f in user_families[:5]
+                        ],
+                    },
+                    "friends": {
+                        "has_friends": user_friend_groups.exists(),
+                        "friends_count": user_friend_groups.count(),
+                        "groups": [
+                            {"id": g.id, "name": g.name} for g in user_friend_groups[:5]
+                        ],
                     },
                     "message": "Login Successful",
                     "organization_id": active_org.id if active_org else None,
@@ -2503,6 +2541,106 @@ class SetCredentialsWithOtpView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+class UserDashboardView(APIView):
+    """Get user dashboard summary with family, friends, and organization status."""
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        user = request.user
+
+        from apps.family.views import get_user_families
+        from apps.friends.views import get_user_groups
+        from apps.account.models import get_active_organization, OrganizationMember, Organization
+
+        user_families = get_user_families(user)
+        user_friend_groups = get_user_groups(user)
+        active_org = get_active_organization(user, request=request)
+
+        # Get all organizations user belongs to
+        user_organizations = Organization.objects.filter(
+            user=user, archive=False
+        ) | Organization.objects.filter(members__user=user, archive=False)
+        user_organizations = user_organizations.distinct()
+
+        family_data = []
+        for f in user_families:
+            from apps.family.models import FamilyMember
+            members = FamilyMember.objects.filter(family=f)
+            family_data.append({
+                "id": f.id,
+                "name": f.name,
+                "description": f.description,
+                "member_count": members.count(),
+                "created_by": f.created_by_id,
+                "created_at": f.created_at,
+            })
+
+        friends_data = []
+        for g in user_friend_groups:
+            from apps.friends.models import FriendMember
+            members = FriendMember.objects.filter(group=g, is_active=True)
+            friends_data.append({
+                "id": g.id,
+                "name": g.name,
+                "description": g.description,
+                "member_count": members.count(),
+                "created_by": g.user_id,
+                "created_at": g.created_at,
+            })
+
+        org_data = []
+        for org in user_organizations:
+            members = OrganizationMember.objects.filter(organization=org)
+            org_data.append({
+                "id": org.id,
+                "name": org.name,
+                "email": org.email,
+                "is_varified": org.is_varified,
+                "country": getattr(org, "country", "Nepal"),
+                "member_count": members.count(),
+                "is_active": org.id == active_org.id if active_org else False,
+                "role": "OWNER" if org.user_id == user.id else (
+                    OrganizationMember.objects.filter(organization=org, user=user).first().role
+                    if OrganizationMember.objects.filter(organization=org, user=user).exists()
+                    else "MEMBER"
+                ),
+            })
+
+        data = {
+            "user": {
+                "id": user.id,
+                "username": user.username,
+                "email": user.email,
+                "name": user.name,
+                "first_name": user.first_name,
+                "last_name": user.last_name,
+                "is_varified": user.is_varified,
+            },
+            "family": {
+                "has_family": user_families.exists(),
+                "family_count": user_families.count(),
+                "families": family_data,
+            },
+            "friends": {
+                "has_friends": user_friend_groups.exists(),
+                "friends_count": user_friend_groups.count(),
+                "groups": friends_data,
+            },
+            "organization": {
+                "has_organization": user_organizations.exists(),
+                "organization_count": user_organizations.count(),
+                "active_organization": {
+                    "id": active_org.id if active_org else None,
+                    "name": active_org.name if active_org else None,
+                    "email": active_org.email if active_org else None,
+                    "is_varified": active_org.is_varified if active_org else None,
+                } if active_org else None,
+                "organizations": org_data,
+            },
+        }
+        return Response(data, status=status.HTTP_200_OK)
 
 
 class FCMDeviceTokenView(APIView):

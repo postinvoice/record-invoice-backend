@@ -24,14 +24,13 @@ CORS_EXPOSE_HEADERS = [
 
 DATABASES = {
     "default": {
-        "ENGINE": os.environ.get("SQL_ENGINE") or "django.db.backends.sqlite3",
-        "NAME": os.environ.get("SQL_DATABASE") or os.path.join(BASE_DIR, "db.sqlite3"),
-        "USER": os.environ.get("SQL_USER", ""),
-        "PASSWORD": os.environ.get("SQL_PASSWORD", ""),
-        "HOST": os.environ.get("SQL_HOST") or "db",
-        "PORT": os.environ.get("SQL_PORT") or "5432",
+        "ENGINE": "django.db.backends.sqlite3",
+        "NAME": os.path.join(BASE_DIR, "test_db.sqlite3"),
     },
 }
+
+# Disable database router for tests
+DATABASE_ROUTERS = []
 
 
 CELERY_BEAT_SCHEDULE = {
