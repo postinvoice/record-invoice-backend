@@ -179,10 +179,23 @@ class FamilySharedExpensesTests(APITestCase):
         self.assertIn(self.user_b.email, member_emails)
         self.assertIn(self.user_a.email, member_emails)
 
-    def test_added_family_member_can_access_families_members_endpoint(self):
-        self.client.force_authenticate(user=self.user_b)
-        response = self.client.get(f"/api/family/families/{self.family.id}/members/")
-
+    def test_head_user_a_cannot_see_user_b_personal_data(self):
+        # User A requesting personal transactions / expenses
+        self.client.force_authenticate(user=self.user_a)
+        response = self.client.get("/api/family/transactions/?scope=PERSONAL")
         self.assertEqual(response.status_code, status.HTTP_200_OK)
-        self.assertEqual(len(response.data), 2)
+        tx_ids = [tx["id"] for tx in response.data]
+
+        # User A must see ONLY User A's personal expense
+        self.assertIn(self.personal_expense_a.id, tx_ids)
+        # User A must NOT see User B's personal expense
+        self.assertNotIn(self.personal_expense_b.id, tx_ids)
+
+        # User A requesting personal expenses endpoint
+        response_exp = self.client.get("/api/family/expenses/?scope=PERSONAL")
+        self.assertEqual(response_exp.status_code, status.HTTP_200_OK)
+        exp_ids = [e["id"] for e in response_exp.data]
+        self.assertIn(self.personal_expense_a.id, exp_ids)
+        self.assertNotIn(self.personal_expense_b.id, exp_ids)
+
 

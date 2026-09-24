@@ -38,8 +38,16 @@ def get_user_families(user):
     if not user or not user.is_authenticated:
         return Family.objects.none()
 
-    user_email = user.email.strip().lower() if getattr(user, "email", None) and user.email.strip() else None
-    user_username = user.username.strip().lower() if getattr(user, "username", None) and user.username.strip() else None
+    user_email = (
+        user.email.strip().lower()
+        if getattr(user, "email", None) and user.email.strip()
+        else None
+    )
+    user_username = (
+        user.username.strip().lower()
+        if getattr(user, "username", None) and user.username.strip()
+        else None
+    )
 
     # Auto-link FamilyMember records that have matching email to this user
     if user_email:
@@ -48,7 +56,9 @@ def get_user_families(user):
             | Q(email__iexact=" " + user_email)
             | Q(email__iexact=user_email + " ")
             | Q(email__iexact=" " + user_email + " ")
-        ).exclude(Q(user=user) & Q(member_user=user)).update(user=user, member_user=user)
+        ).exclude(Q(user=user) & Q(member_user=user)).update(
+            user=user, member_user=user
+        )
 
     member_q = Q(user=user) | Q(created_by=user) | Q(member_user=user)
     if user_email:
@@ -84,6 +94,7 @@ def get_family_user_ids(user):
     linked to them (as user, member_user, created_by, or matching email) that share the same family group.
     """
     from django.contrib.auth import get_user_model
+
     User = get_user_model()
 
     if not user or not user.is_authenticated:
@@ -131,7 +142,9 @@ def get_family_user_ids(user):
     # This captures the full family network
     if owner_user_ids:
         all_family_members = FamilyMember.objects.filter(
-            Q(user_id__in=owner_user_ids) | Q(member_user_id__in=owner_user_ids) | Q(created_by_id__in=owner_user_ids)
+            Q(user_id__in=owner_user_ids)
+            | Q(member_user_id__in=owner_user_ids)
+            | Q(created_by_id__in=owner_user_ids)
         )
         for fm in all_family_members:
             if fm.user_id:
@@ -144,6 +157,136 @@ def get_family_user_ids(user):
     user_ids.update(owner_user_ids)
 
     return user_ids
+
+
+def get_user_member_ids(user, family_ids=None):
+    """
+    Returns the IDs of FamilyMember records that strictly represent `user`.
+    Identifies the user primarily by matching email (case-insensitive) or member_user.
+    Members with other emails are strictly excluded so members cannot see other members' personal data.
+    """
+    if not user or not user.is_authenticated:
+        return []
+
+    user_email = (
+        user.email.strip().lower()
+        if getattr(user, "email", None) and user.email.strip()
+        else None
+    )
+
+    qs = FamilyMember.objects.all()
+    if family_ids is not None:
+        qs = qs.filter(family_id__in=family_ids)
+
+    if user_email:
+        my_members = qs.filter(
+            Q(email__iexact=user_email)
+            | Q(email__iexact=" " + user_email)
+            | Q(email__iexact=user_email + " ")
+            | Q(member_user=user)
+            | (Q(user=user) & (Q(email__isnull=True) | Q(email="")))
+        ).exclude(
+            ~Q(email__iexact=user_email)
+            & ~Q(email__iexact=" " + user_email)
+            & ~Q(email__iexact=user_email + " ")
+            & Q(email__isnull=False)
+            & ~Q(email="")
+            & ~Q(member_user=user)
+        )
+    else:
+        my_members = qs.filter(
+            Q(member_user=user) | (Q(user=user) & (Q(email__isnull=True) | Q(email="")))
+        )
+
+    return list(my_members.values_list("id", flat=True))
+
+
+def get_user_personal_expense_q(user, user_member_ids=None):
+    """
+    Builds a Q object to match personal expenses belonging strictly to `user` (tracked by email/member).
+    """
+    if not user or not user.is_authenticated:
+        return Q(pk__in=[])
+
+    user_email = (
+        user.email.strip().lower()
+        if getattr(user, "email", None) and user.email.strip()
+        else None
+    )
+    if user_member_ids is None:
+        user_member_ids = get_user_member_ids(user)
+
+    payer_q = Q(paid_by_id__in=user_member_ids)
+    if user_email:
+        payer_q |= (
+            Q(paid_by__email__iexact=user_email)
+            | Q(paid_by__email__iexact=" " + user_email)
+            | Q(paid_by__email__iexact=user_email + " ")
+        )
+    payer_q |= Q(paid_by__member_user=user)
+
+    unassigned_self_q = Q(paid_by__isnull=True, created_by=user)
+    if user_email:
+        unassigned_self_q &= Q(created_by__email__iexact=user_email) | Q(
+            created_by__email__isnull=True
+        )
+
+    combined = payer_q | unassigned_self_q
+    if user_email:
+        # Exclude any records where paid_by has someone else's email
+        combined &= ~(
+            ~Q(paid_by__email__iexact=user_email)
+            & ~Q(paid_by__email__iexact=" " + user_email)
+            & ~Q(paid_by__email__iexact=user_email + " ")
+            & Q(paid_by__email__isnull=False)
+            & ~Q(paid_by__email="")
+            & ~Q(paid_by__member_user=user)
+        )
+    return combined
+
+
+def get_user_personal_income_q(user, user_member_ids=None):
+    """
+    Builds a Q object to match personal incomes belonging strictly to `user` (tracked by email/member).
+    """
+    if not user or not user.is_authenticated:
+        return Q(pk__in=[])
+
+    user_email = (
+        user.email.strip().lower()
+        if getattr(user, "email", None) and user.email.strip()
+        else None
+    )
+    if user_member_ids is None:
+        user_member_ids = get_user_member_ids(user)
+
+    receiver_q = Q(received_by_id__in=user_member_ids)
+    if user_email:
+        receiver_q |= (
+            Q(received_by__email__iexact=user_email)
+            | Q(received_by__email__iexact=" " + user_email)
+            | Q(received_by__email__iexact=user_email + " ")
+        )
+    receiver_q |= Q(received_by__member_user=user)
+
+    unassigned_self_q = Q(received_by__isnull=True, created_by=user)
+    if user_email:
+        unassigned_self_q &= Q(created_by__email__iexact=user_email) | Q(
+            created_by__email__isnull=True
+        )
+
+    combined = receiver_q | unassigned_self_q
+    if user_email:
+        # Exclude any records where received_by has someone else's email
+        combined &= ~(
+            ~Q(received_by__email__iexact=user_email)
+            & ~Q(received_by__email__iexact=" " + user_email)
+            & ~Q(received_by__email__iexact=user_email + " ")
+            & Q(received_by__email__isnull=False)
+            & ~Q(received_by__email="")
+            & ~Q(received_by__member_user=user)
+        )
+    return combined
 
 
 # ---------------------------------------------------------------------------
@@ -253,7 +396,9 @@ class FamilyMemberView(APIView):
             else None
         )
 
-        family_id = request.query_params.get("family") or request.query_params.get("family_id")
+        family_id = request.query_params.get("family") or request.query_params.get(
+            "family_id"
+        )
         if family_id:
             try:
                 fid = int(family_id)
@@ -307,6 +452,7 @@ class FamilyMemberView(APIView):
             serializer.validated_data["email"] = email
 
         from django.contrib.auth import get_user_model
+
         User = get_user_model()
         member_user = request.user
         if email:
@@ -324,7 +470,12 @@ class FamilyMemberView(APIView):
                     created_by=request.user,
                 )
 
-        member = serializer.save(family=family_val, user=member_user, member_user=member_user, created_by=request.user)
+        member = serializer.save(
+            family=family_val,
+            user=member_user,
+            member_user=member_user,
+            created_by=request.user,
+        )
         return Response(
             FamilyMemberSerializer(member).data, status=status.HTTP_201_CREATED
         )
@@ -353,6 +504,7 @@ class FamilyMemberView(APIView):
             email = email.strip()
             serializer.validated_data["email"] = email
             from django.contrib.auth import get_user_model
+
             User = get_user_model()
             existing_user = User.objects.filter(email__iexact=email).first()
             if existing_user:
@@ -424,9 +576,7 @@ class FamilyView(APIView):
             relation="HEAD",
             email=request.user.email,
         )
-        return Response(
-            FamilySerializer(family).data, status=status.HTTP_201_CREATED
-        )
+        return Response(FamilySerializer(family).data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
         try:
@@ -453,16 +603,16 @@ class FamilyView(APIView):
 
 class FamilyMembersView(APIView):
     """Get all members of a specific family for dropdowns (e.g., paid_by in shared expense)"""
-    
+
     def get(self, request, family_id):
         families = get_user_families(request.user)
         family = families.filter(id=family_id).first()
         if not family:
             return Response(
-                {"detail": "You are not a member of this family."}, 
-                status=status.HTTP_403_FORBIDDEN
+                {"detail": "You are not a member of this family."},
+                status=status.HTTP_403_FORBIDDEN,
             )
-        
+
         members = FamilyMember.objects.filter(family=family)
         serializer = FamilyMemberSerializer(members, many=True)
         return Response(serializer.data, status=status.HTTP_200_OK)
@@ -478,7 +628,9 @@ class FamilyExpenseView(APIView):
         families = get_user_families(request.user)
         family_ids = list(families.values_list("id", flat=True))
 
-        family_id = request.query_params.get("family") or request.query_params.get("family_id")
+        family_id = request.query_params.get("family") or request.query_params.get(
+            "family_id"
+        )
         if family_id:
             try:
                 fid = int(family_id)
@@ -501,24 +653,9 @@ class FamilyExpenseView(APIView):
                 FamilyExpenseSerializer(expense).data, status=status.HTTP_200_OK
             )
 
-        user_email = (
-            request.user.email.strip().lower()
-            if getattr(request.user, "email", None)
-            else None
-        )
-        user_email_q = (
-            (
-                Q(email__iexact=user_email)
-                | Q(email__iexact=" " + user_email)
-                | Q(email__iexact=user_email + " ")
-            )
-            if user_email
-            else Q()
-        )
-        user_member_ids = list(
-            FamilyMember.objects.filter(family_id__in=family_ids)
-            .filter(Q(user=request.user) | Q(member_user=request.user) | user_email_q)
-            .values_list("id", flat=True)
+        user_member_ids = get_user_member_ids(request.user, family_ids)
+        user_expense_payer_q = get_user_personal_expense_q(
+            request.user, user_member_ids
         )
 
         qs = FamilyExpense.objects.filter(family_id__in=family_ids).select_related(
@@ -545,7 +682,9 @@ class FamilyExpenseView(APIView):
             except (ValueError, TypeError):
                 qs = qs.filter(paid_by__name__icontains=paid_by)
 
-        start = request.query_params.get("start") or request.query_params.get("from_date")
+        start = request.query_params.get("start") or request.query_params.get(
+            "from_date"
+        )
         end = request.query_params.get("end") or request.query_params.get("to_date")
         if start:
             qs = qs.filter(expense_date__gte=start)
@@ -567,18 +706,6 @@ class FamilyExpenseView(APIView):
         if payment_method:
             qs = qs.filter(payment_method__iexact=payment_method)
 
-        user_expense_payer_q = (
-            Q(paid_by_id__in=user_member_ids)
-            | Q(paid_by__user=request.user)
-            | Q(paid_by__member_user=request.user)
-            | Q(created_by=request.user)
-        )
-        if user_email:
-            user_expense_payer_q |= (
-                Q(paid_by__email__iexact=user_email)
-                | Q(created_by__email__iexact=user_email)
-            )
-
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
             qs = qs.filter(scope="PERSONAL").filter(user_expense_payer_q)
@@ -586,8 +713,7 @@ class FamilyExpenseView(APIView):
             qs = qs.filter(scope="SHARED")
         else:
             qs = qs.filter(
-                Q(scope="SHARED")
-                | (Q(scope="PERSONAL") & user_expense_payer_q)
+                Q(scope="SHARED") | (Q(scope="PERSONAL") & user_expense_payer_q)
             )
 
         ordering = request.query_params.get("ordering")
@@ -647,10 +773,7 @@ class FamilyExpenseView(APIView):
                     expense_date = timezone.now().date()
 
                 amount = float(
-                    item.get("amount")
-                    or item.get("price")
-                    or item.get("total")
-                    or 0
+                    item.get("amount") or item.get("price") or item.get("total") or 0
                 )
                 if amount <= 0:
                     continue
@@ -678,7 +801,9 @@ class FamilyExpenseView(APIView):
                     except (ValueError, TypeError):
                         pass
 
-                paid_by_id = item.get("paid_by") or item.get("paid_by_id") or item.get("paidBy")
+                paid_by_id = (
+                    item.get("paid_by") or item.get("paid_by_id") or item.get("paidBy")
+                )
                 if isinstance(paid_by_id, dict):
                     paid_by_id = paid_by_id.get("id") or paid_by_id.get("value")
 
@@ -686,11 +811,15 @@ class FamilyExpenseView(APIView):
                 if paid_by_id:
                     try:
                         member_id_int = int(paid_by_id)
-                        fm = FamilyMember.objects.filter(id=member_id_int, family=family).first()
+                        fm = FamilyMember.objects.filter(
+                            id=member_id_int, family=family
+                        ).first()
                         if fm:
                             resolved_paid_by_id = fm.id
                         else:
-                            fm = FamilyMember.objects.filter(user_id=member_id_int, family=family).first()
+                            fm = FamilyMember.objects.filter(
+                                user_id=member_id_int, family=family
+                            ).first()
                             if fm:
                                 resolved_paid_by_id = fm.id
                     except (ValueError, TypeError):
@@ -699,7 +828,9 @@ class FamilyExpenseView(APIView):
                 expense_data = {
                     "family": family.id,
                     "name": item.get("name") or item.get("description") or "Expense",
-                    "description": item.get("description") or item.get("notes") or top_remarks,
+                    "description": item.get("description")
+                    or item.get("notes")
+                    or top_remarks,
                     "amount": amount,
                     "expense_date": expense_date,
                     "payment_method": item.get("payment_method") or "CASH",
@@ -744,7 +875,9 @@ class FamilyExpenseView(APIView):
                 {"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND
             )
 
-        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        data = (
+            request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        )
 
         if "paid_by" in data:
             paid_by_id = data["paid_by"]
@@ -755,11 +888,15 @@ class FamilyExpenseView(APIView):
             if paid_by_id:
                 try:
                     member_id_int = int(paid_by_id)
-                    fm = FamilyMember.objects.filter(id=member_id_int, family=expense.family).first()
+                    fm = FamilyMember.objects.filter(
+                        id=member_id_int, family=expense.family
+                    ).first()
                     if fm:
                         resolved_paid_by_id = fm.id
                     else:
-                        fm = FamilyMember.objects.filter(user_id=member_id_int, family=expense.family).first()
+                        fm = FamilyMember.objects.filter(
+                            user_id=member_id_int, family=expense.family
+                        ).first()
                         if fm:
                             resolved_paid_by_id = fm.id
                 except (ValueError, TypeError):
@@ -778,16 +915,16 @@ class FamilyExpenseView(APIView):
             .select_related("category", "paid_by", "family", "created_by")
             .first()
         )
-        return Response(FamilyExpenseSerializer(refreshed).data, status=status.HTTP_200_OK)
+        return Response(
+            FamilyExpenseSerializer(refreshed).data, status=status.HTTP_200_OK
+        )
 
     def delete(self, request, id):
         families = get_user_families(request.user)
         family_ids = families.values_list("id", flat=True)
 
         try:
-            expense = FamilyExpense.objects.get(
-                Q(id=id) & Q(family_id__in=family_ids)
-            )
+            expense = FamilyExpense.objects.get(Q(id=id) & Q(family_id__in=family_ids))
         except FamilyExpense.DoesNotExist:
             return Response(
                 {"detail": "Expense not found."}, status=status.HTTP_404_NOT_FOUND
@@ -801,7 +938,9 @@ class FamilyIncomeView(APIView):
         families = get_user_families(request.user)
         family_ids = list(families.values_list("id", flat=True))
 
-        family_id = request.query_params.get("family") or request.query_params.get("family_id")
+        family_id = request.query_params.get("family") or request.query_params.get(
+            "family_id"
+        )
         if family_id:
             try:
                 fid = int(family_id)
@@ -824,24 +963,9 @@ class FamilyIncomeView(APIView):
                 FamilyIncomeSerializer(income).data, status=status.HTTP_200_OK
             )
 
-        user_email = (
-            request.user.email.strip().lower()
-            if getattr(request.user, "email", None)
-            else None
-        )
-        user_email_q = (
-            (
-                Q(email__iexact=user_email)
-                | Q(email__iexact=" " + user_email)
-                | Q(email__iexact=user_email + " ")
-            )
-            if user_email
-            else Q()
-        )
-        user_member_ids = list(
-            FamilyMember.objects.filter(family_id__in=family_ids)
-            .filter(Q(user=request.user) | Q(member_user=request.user) | user_email_q)
-            .values_list("id", flat=True)
+        user_member_ids = get_user_member_ids(request.user, family_ids)
+        user_income_receiver_q = get_user_personal_income_q(
+            request.user, user_member_ids
         )
 
         qs = FamilyIncome.objects.filter(family_id__in=family_ids).select_related(
@@ -868,7 +992,9 @@ class FamilyIncomeView(APIView):
             except (ValueError, TypeError):
                 qs = qs.filter(received_by__name__icontains=received_by)
 
-        start = request.query_params.get("start") or request.query_params.get("from_date")
+        start = request.query_params.get("start") or request.query_params.get(
+            "from_date"
+        )
         end = request.query_params.get("end") or request.query_params.get("to_date")
         if start:
             qs = qs.filter(income_date__gte=start)
@@ -890,18 +1016,6 @@ class FamilyIncomeView(APIView):
         if payment_method:
             qs = qs.filter(payment_method__iexact=payment_method)
 
-        user_income_receiver_q = (
-            Q(received_by_id__in=user_member_ids)
-            | Q(received_by__user=request.user)
-            | Q(received_by__member_user=request.user)
-            | Q(created_by=request.user)
-        )
-        if user_email:
-            user_income_receiver_q |= (
-                Q(received_by__email__iexact=user_email)
-                | Q(created_by__email__iexact=user_email)
-            )
-
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
             qs = qs.filter(scope="PERSONAL").filter(user_income_receiver_q)
@@ -909,8 +1023,7 @@ class FamilyIncomeView(APIView):
             qs = qs.filter(scope="SHARED")
         else:
             qs = qs.filter(
-                Q(scope="SHARED")
-                | (Q(scope="PERSONAL") & user_income_receiver_q)
+                Q(scope="SHARED") | (Q(scope="PERSONAL") & user_income_receiver_q)
             )
 
         ordering = request.query_params.get("ordering")
@@ -970,10 +1083,7 @@ class FamilyIncomeView(APIView):
                     income_date = timezone.now().date()
 
                 amount = float(
-                    item.get("amount")
-                    or item.get("price")
-                    or item.get("total")
-                    or 0
+                    item.get("amount") or item.get("price") or item.get("total") or 0
                 )
                 if amount <= 0:
                     continue
@@ -1001,19 +1111,29 @@ class FamilyIncomeView(APIView):
                     except (ValueError, TypeError):
                         pass
 
-                received_by_id = item.get("received_by") or item.get("received_by_id") or item.get("receivedBy")
+                received_by_id = (
+                    item.get("received_by")
+                    or item.get("received_by_id")
+                    or item.get("receivedBy")
+                )
                 if isinstance(received_by_id, dict):
-                    received_by_id = received_by_id.get("id") or received_by_id.get("value")
+                    received_by_id = received_by_id.get("id") or received_by_id.get(
+                        "value"
+                    )
 
                 resolved_received_by_id = None
                 if received_by_id:
                     try:
                         member_id_int = int(received_by_id)
-                        fm = FamilyMember.objects.filter(id=member_id_int, family=family).first()
+                        fm = FamilyMember.objects.filter(
+                            id=member_id_int, family=family
+                        ).first()
                         if fm:
                             resolved_received_by_id = fm.id
                         else:
-                            fm = FamilyMember.objects.filter(user_id=member_id_int, family=family).first()
+                            fm = FamilyMember.objects.filter(
+                                user_id=member_id_int, family=family
+                            ).first()
                             if fm:
                                 resolved_received_by_id = fm.id
                     except (ValueError, TypeError):
@@ -1022,7 +1142,9 @@ class FamilyIncomeView(APIView):
                 income_data = {
                     "family": family.id,
                     "name": item.get("name") or item.get("description") or "Income",
-                    "description": item.get("description") or item.get("notes") or top_remarks,
+                    "description": item.get("description")
+                    or item.get("notes")
+                    or top_remarks,
                     "amount": amount,
                     "income_date": income_date,
                     "payment_method": item.get("payment_method") or "CASH",
@@ -1067,7 +1189,9 @@ class FamilyIncomeView(APIView):
                 {"detail": "Income not found."}, status=status.HTTP_404_NOT_FOUND
             )
 
-        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        data = (
+            request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        )
 
         if "received_by" in data:
             received_by_id = data["received_by"]
@@ -1078,11 +1202,15 @@ class FamilyIncomeView(APIView):
             if received_by_id:
                 try:
                     member_id_int = int(received_by_id)
-                    fm = FamilyMember.objects.filter(id=member_id_int, family=income.family).first()
+                    fm = FamilyMember.objects.filter(
+                        id=member_id_int, family=income.family
+                    ).first()
                     if fm:
                         resolved_received_by_id = fm.id
                     else:
-                        fm = FamilyMember.objects.filter(user_id=member_id_int, family=income.family).first()
+                        fm = FamilyMember.objects.filter(
+                            user_id=member_id_int, family=income.family
+                        ).first()
                         if fm:
                             resolved_received_by_id = fm.id
                 except (ValueError, TypeError):
@@ -1101,16 +1229,16 @@ class FamilyIncomeView(APIView):
             .select_related("category", "received_by", "family", "created_by")
             .first()
         )
-        return Response(FamilyIncomeSerializer(refreshed).data, status=status.HTTP_200_OK)
+        return Response(
+            FamilyIncomeSerializer(refreshed).data, status=status.HTTP_200_OK
+        )
 
     def delete(self, request, id):
         families = get_user_families(request.user)
         family_ids = families.values_list("id", flat=True)
 
         try:
-            income = FamilyIncome.objects.get(
-                Q(id=id) & Q(family_id__in=family_ids)
-            )
+            income = FamilyIncome.objects.get(Q(id=id) & Q(family_id__in=family_ids))
         except FamilyIncome.DoesNotExist:
             return Response(
                 {"detail": "Income not found."}, status=status.HTTP_404_NOT_FOUND
@@ -1129,7 +1257,9 @@ class FamilyTransactionView(APIView):
         user_families = get_user_families(request.user)
         user_family_ids = list(user_families.values_list("id", flat=True))
 
-        family_id = request.query_params.get("family") or request.query_params.get("family_id")
+        family_id = request.query_params.get("family") or request.query_params.get(
+            "family_id"
+        )
         if family_id:
             try:
                 fid = int(family_id)
@@ -1138,54 +1268,17 @@ class FamilyTransactionView(APIView):
             except (ValueError, TypeError):
                 pass
 
-        user_email = (
-            request.user.email.strip().lower()
-            if getattr(request.user, "email", None)
-            else None
+        user_member_ids = get_user_member_ids(request.user, user_family_ids)
+        user_tx_expense_payer_q = get_user_personal_expense_q(
+            request.user, user_member_ids
         )
-        user_email_q = (
-            (
-                Q(email__iexact=user_email)
-                | Q(email__iexact=" " + user_email)
-                | Q(email__iexact=user_email + " ")
-            )
-            if user_email
-            else Q()
+        user_tx_income_receiver_q = get_user_personal_income_q(
+            request.user, user_member_ids
         )
-        user_members = (
-            FamilyMember.objects.filter(family_id__in=user_family_ids)
-            .filter(Q(user=request.user) | Q(member_user=request.user) | user_email_q)
-            .distinct()
-        )
-        user_member_ids = list(user_members.values_list("id", flat=True))
 
         scope = request.query_params.get("scope")
         if scope:
             scope = scope.upper()
-
-        user_tx_expense_payer_q = (
-            Q(paid_by_id__in=user_member_ids)
-            | Q(paid_by__user=request.user)
-            | Q(paid_by__member_user=request.user)
-            | Q(created_by=request.user)
-        )
-        if user_email:
-            user_tx_expense_payer_q |= (
-                Q(paid_by__email__iexact=user_email)
-                | Q(created_by__email__iexact=user_email)
-            )
-
-        user_tx_income_receiver_q = (
-            Q(received_by_id__in=user_member_ids)
-            | Q(received_by__user=request.user)
-            | Q(received_by__member_user=request.user)
-            | Q(created_by=request.user)
-        )
-        if user_email:
-            user_tx_income_receiver_q |= (
-                Q(received_by__email__iexact=user_email)
-                | Q(created_by__email__iexact=user_email)
-            )
 
         if scope == "PERSONAL":
             expenses = (
@@ -1208,18 +1301,21 @@ class FamilyTransactionView(APIView):
                 family_id__in=user_family_ids, scope="SHARED"
             ).distinct()
         else:
-            expenses = FamilyExpense.objects.filter(
-                family_id__in=user_family_ids
-            ).filter(
-                Q(scope="SHARED")
-                | (Q(scope="PERSONAL") & user_tx_expense_payer_q)
-            ).distinct()
-            incomes = FamilyIncome.objects.filter(
-                family_id__in=user_family_ids
-            ).filter(
-                Q(scope="SHARED")
-                | (Q(scope="PERSONAL") & user_tx_income_receiver_q)
-            ).distinct()
+            expenses = (
+                FamilyExpense.objects.filter(family_id__in=user_family_ids)
+                .filter(
+                    Q(scope="SHARED") | (Q(scope="PERSONAL") & user_tx_expense_payer_q)
+                )
+                .distinct()
+            )
+            incomes = (
+                FamilyIncome.objects.filter(family_id__in=user_family_ids)
+                .filter(
+                    Q(scope="SHARED")
+                    | (Q(scope="PERSONAL") & user_tx_income_receiver_q)
+                )
+                .distinct()
+            )
 
         category = request.query_params.get("category")
         if category:
@@ -1257,7 +1353,9 @@ class FamilyTransactionView(APIView):
             elif tt == "INCOME":
                 expenses = FamilyExpense.objects.none()
 
-        member = request.query_params.get("member") or request.query_params.get("paid_by")
+        member = request.query_params.get("member") or request.query_params.get(
+            "paid_by"
+        )
         if member:
             try:
                 m_id = int(member)
@@ -1270,7 +1368,9 @@ class FamilyTransactionView(APIView):
             except (ValueError, TypeError):
                 pass
 
-        start = request.query_params.get("start") or request.query_params.get("from_date")
+        start = request.query_params.get("start") or request.query_params.get(
+            "from_date"
+        )
         end = request.query_params.get("end") or request.query_params.get("to_date")
         if start:
             expenses = expenses.filter(expense_date__gte=start)
@@ -1325,7 +1425,10 @@ class FamilyTransactionView(APIView):
             )
 
         tx_list.sort(
-            key=lambda x: (str(x.get("transaction_date") or ""), str(x.get("created_at") or "")),
+            key=lambda x: (
+                str(x.get("transaction_date") or ""),
+                str(x.get("created_at") or ""),
+            ),
             reverse=True,
         )
         return Response(tx_list, status=status.HTTP_200_OK)
@@ -1436,8 +1539,12 @@ class FamilyTransactionView(APIView):
                     try:
                         p_id = int(paid_by_val)
                         resolved_member = (
-                            FamilyMember.objects.filter(id=p_id, family=target_family).first()
-                            or FamilyMember.objects.filter(user_id=p_id, family=target_family).first()
+                            FamilyMember.objects.filter(
+                                id=p_id, family=target_family
+                            ).first()
+                            or FamilyMember.objects.filter(
+                                user_id=p_id, family=target_family
+                            ).first()
                             or FamilyMember.objects.filter(id=p_id).first()
                         )
                     except (ValueError, TypeError):
@@ -1449,12 +1556,14 @@ class FamilyTransactionView(APIView):
                         if getattr(request.user, "email", None)
                         else None
                     )
-                    resolved_member = FamilyMember.objects.filter(
-                        family=target_family
-                    ).filter(
-                        Q(user=request.user)
-                        | (Q(email__iexact=user_email) if user_email else Q())
-                    ).first()
+                    resolved_member = (
+                        FamilyMember.objects.filter(family=target_family)
+                        .filter(
+                            Q(user=request.user)
+                            | (Q(email__iexact=user_email) if user_email else Q())
+                        )
+                        .first()
+                    )
 
                 notes_val = (
                     item.get("notes")
@@ -1463,7 +1572,9 @@ class FamilyTransactionView(APIView):
                     or item.get("description")
                     or top_remarks
                 )
-                name_val = item.get("name") or (category_obj.name if category_obj else "Family Transaction")
+                name_val = item.get("name") or (
+                    category_obj.name if category_obj else "Family Transaction"
+                )
 
                 scope_val = item.get("scope") or "SHARED"
                 if tx_type == "INCOME":
@@ -1490,11 +1601,17 @@ class FamilyTransactionView(APIView):
                             "id": inc_obj.id,
                             "family": target_family.id,
                             "member": inc_obj.received_by_id,
-                            "member_name": inc_obj.received_by.name if inc_obj.received_by else None,
+                            "member_name": inc_obj.received_by.name
+                            if inc_obj.received_by
+                            else None,
                             "paid_by": inc_obj.received_by_id,
-                            "paid_by_name": inc_obj.received_by.name if inc_obj.received_by else None,
+                            "paid_by_name": inc_obj.received_by.name
+                            if inc_obj.received_by
+                            else None,
                             "transaction_type": "INCOME",
-                            "category": inc_obj.category.name if inc_obj.category else None,
+                            "category": inc_obj.category.name
+                            if inc_obj.category
+                            else None,
                             "amount": str(inc_obj.amount),
                             "transaction_date": inc_obj.income_date,
                             "transaction_bs_date": inc_obj.income_bs_date,
@@ -1529,11 +1646,17 @@ class FamilyTransactionView(APIView):
                             "id": exp_obj.id,
                             "family": target_family.id,
                             "member": exp_obj.paid_by_id,
-                            "member_name": exp_obj.paid_by.name if exp_obj.paid_by else None,
+                            "member_name": exp_obj.paid_by.name
+                            if exp_obj.paid_by
+                            else None,
                             "paid_by": exp_obj.paid_by_id,
-                            "paid_by_name": exp_obj.paid_by.name if exp_obj.paid_by else None,
+                            "paid_by_name": exp_obj.paid_by.name
+                            if exp_obj.paid_by
+                            else None,
                             "transaction_type": "EXPENSE",
-                            "category": exp_obj.category.name if exp_obj.category else None,
+                            "category": exp_obj.category.name
+                            if exp_obj.category
+                            else None,
                             "amount": str(exp_obj.amount),
                             "transaction_date": exp_obj.expense_date,
                             "transaction_bs_date": exp_obj.expense_bs_date,
@@ -1604,7 +1727,9 @@ class FamilyInvestmentView(APIView):
         user_families = get_user_families(request.user)
         user_family_ids = list(user_families.values_list("id", flat=True))
 
-        family_id = request.query_params.get("family") or request.query_params.get("family_id")
+        family_id = request.query_params.get("family") or request.query_params.get(
+            "family_id"
+        )
         if family_id:
             try:
                 fid = int(family_id)
@@ -1612,12 +1737,12 @@ class FamilyInvestmentView(APIView):
                     user_family_ids = [fid]
             except (ValueError, TypeError):
                 pass
-        
+
         # Get all FamilyMember IDs in the user's families
         family_member_ids_in_families = FamilyMember.objects.filter(
             family_id__in=user_family_ids
         ).values_list("id", flat=True)
-        
+
         if family_id:
             all_family_member_ids = set(family_member_ids_in_families)
             qs = FamilyInvestment.objects.filter(
@@ -1629,7 +1754,9 @@ class FamilyInvestmentView(APIView):
             family_member_ids = FamilyMember.objects.filter(
                 Q(user_id__in=family_user_ids) | Q(created_by_id__in=family_user_ids)
             ).values_list("id", flat=True)
-            all_family_member_ids = set(family_member_ids) | set(family_member_ids_in_families)
+            all_family_member_ids = set(family_member_ids) | set(
+                family_member_ids_in_families
+            )
             qs = FamilyInvestment.objects.filter(
                 Q(user=request.user)
                 | (Q(user_id__in=family_user_ids) & Q(is_private=False))
@@ -1655,7 +1782,9 @@ class FamilyInvestmentView(APIView):
                 fm = FamilyMember.objects.filter(id=member_id_int, user=user).first()
                 if fm:
                     return fm.id
-                fm = FamilyMember.objects.filter(user_id=member_id_int, user=user).first()
+                fm = FamilyMember.objects.filter(
+                    user_id=member_id_int, user=user
+                ).first()
                 if fm:
                     return fm.id
                 return None
@@ -1666,13 +1795,17 @@ class FamilyInvestmentView(APIView):
             for item in items_data:
                 data = item.copy() if hasattr(item, "copy") else dict(item)
                 if "member" in data:
-                    resolved_member = resolve_family_member_id(data["member"], request.user)
+                    resolved_member = resolve_family_member_id(
+                        data["member"], request.user
+                    )
                     if resolved_member is not None:
                         data["member"] = resolved_member
                     else:
                         data.pop("member", None)
                 if "paid_by" in data:
-                    resolved_paid_by = resolve_family_member_id(data["paid_by"], request.user)
+                    resolved_paid_by = resolve_family_member_id(
+                        data["paid_by"], request.user
+                    )
                     if resolved_paid_by is not None:
                         data["paid_by"] = resolved_paid_by
                     else:
@@ -1697,7 +1830,9 @@ class FamilyInvestmentView(APIView):
                 {"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND
             )
 
-        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        data = (
+            request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
+        )
 
         def resolve_family_member_id(member_id_val, user):
             if not member_id_val:
@@ -1707,7 +1842,9 @@ class FamilyInvestmentView(APIView):
                 fm = FamilyMember.objects.filter(id=member_id_int, user=user).first()
                 if fm:
                     return fm.id
-                fm = FamilyMember.objects.filter(user_id=member_id_int, user=user).first()
+                fm = FamilyMember.objects.filter(
+                    user_id=member_id_int, user=user
+                ).first()
                 if fm:
                     return fm.id
                 return None
@@ -1754,7 +1891,9 @@ class FamilyBudgetView(APIView):
         user_families = get_user_families(request.user)
         user_family_ids = list(user_families.values_list("id", flat=True))
 
-        family_id = request.query_params.get("family") or request.query_params.get("family_id")
+        family_id = request.query_params.get("family") or request.query_params.get(
+            "family_id"
+        )
         if family_id:
             try:
                 fid = int(family_id)
@@ -1762,15 +1901,19 @@ class FamilyBudgetView(APIView):
                     user_family_ids = [fid]
             except (ValueError, TypeError):
                 pass
-        
+
         # Get budgets from family members in user's families
         family_member_ids_in_families = FamilyMember.objects.filter(
             family_id__in=user_family_ids
         ).values_list("user_id", flat=True)
-        
-        all_user_ids = set(family_member_ids_in_families) if family_id else (set(family_user_ids) | set(family_member_ids_in_families))
+
+        all_user_ids = (
+            set(family_member_ids_in_families)
+            if family_id
+            else (set(family_user_ids) | set(family_member_ids_in_families))
+        )
         all_user_ids.add(request.user.id)
-        
+
         qs = FamilyBudget.objects.filter(user_id__in=all_user_ids)
         month = request.query_params.get("month")
         if month:
@@ -1812,7 +1955,9 @@ class FamilySummaryView(APIView):
         user_families = get_user_families(request.user)
         user_family_ids = list(user_families.values_list("id", flat=True))
 
-        family_id = request.query_params.get("family") or request.query_params.get("family_id")
+        family_id = request.query_params.get("family") or request.query_params.get(
+            "family_id"
+        )
         if family_id:
             try:
                 fid = int(family_id)
@@ -1825,67 +1970,36 @@ class FamilySummaryView(APIView):
         # Get scope filter from query params: personal, shared, combined (default: combined)
         scope_filter = request.query_params.get("scope", "combined").lower()
 
-        start = request.query_params.get("start") or request.query_params.get("from_date")
+        start = request.query_params.get("start") or request.query_params.get(
+            "from_date"
+        )
         end = request.query_params.get("end") or request.query_params.get("to_date")
 
-        user_email = (
-            request.user.email.strip().lower()
-            if getattr(request.user, "email", None)
-            else None
+        user_member_ids = get_user_member_ids(request.user, user_family_ids)
+        user_sum_expense_payer_q = get_user_personal_expense_q(
+            request.user, user_member_ids
         )
-        user_email_q = (
-            (
-                Q(email__iexact=user_email)
-                | Q(email__iexact=" " + user_email)
-                | Q(email__iexact=user_email + " ")
-            )
-            if user_email
-            else Q()
+        user_sum_income_receiver_q = get_user_personal_income_q(
+            request.user, user_member_ids
         )
-        user_members = (
-            FamilyMember.objects.filter(family_id__in=user_family_ids)
-            .filter(Q(user=request.user) | Q(member_user=request.user) | user_email_q)
-            .distinct()
-        )
-        user_member_ids = list(user_members.values_list("id", flat=True))
-
-        user_sum_expense_payer_q = (
-            Q(paid_by_id__in=user_member_ids)
-            | Q(paid_by__user=request.user)
-            | Q(paid_by__member_user=request.user)
-            | Q(created_by=request.user)
-        )
-        if user_email:
-            user_sum_expense_payer_q |= (
-                Q(paid_by__email__iexact=user_email)
-                | Q(created_by__email__iexact=user_email)
-            )
-
-        user_sum_income_receiver_q = (
-            Q(received_by_id__in=user_member_ids)
-            | Q(received_by__user=request.user)
-            | Q(received_by__member_user=request.user)
-            | Q(created_by=request.user)
-        )
-        if user_email:
-            user_sum_income_receiver_q |= (
-                Q(received_by__email__iexact=user_email)
-                | Q(created_by__email__iexact=user_email)
-            )
 
         if scope_filter == "personal":
             # Personal scope: Personal incomes + Personal expenses paid by user
             family_incomes = (
-                FamilyIncome.objects.filter(family_id__in=user_family_ids, scope="PERSONAL")
+                FamilyIncome.objects.filter(
+                    family_id__in=user_family_ids, scope="PERSONAL"
+                )
                 .filter(user_sum_income_receiver_q)
                 .distinct()
             )
             family_expenses = (
-                FamilyExpense.objects.filter(family_id__in=user_family_ids, scope="PERSONAL")
+                FamilyExpense.objects.filter(
+                    family_id__in=user_family_ids, scope="PERSONAL"
+                )
                 .filter(user_sum_expense_payer_q)
                 .distinct()
             )
-            all_members = user_members
+            all_members = FamilyMember.objects.filter(id__in=user_member_ids)
             investments = FamilyInvestment.objects.filter(user=request.user).distinct()
             budgets = FamilyBudget.objects.filter(user=request.user)
         elif scope_filter == "shared":
@@ -1909,27 +2023,27 @@ class FamilySummaryView(APIView):
             budgets = FamilyBudget.objects.filter(user_id__in=family_member_user_ids)
         else:
             # Combined scope: all data for user's families
-            family_incomes = FamilyIncome.objects.filter(
-                family_id__in=user_family_ids
-            ).filter(
-                Q(scope="SHARED")
-                | (Q(scope="PERSONAL") & user_sum_income_receiver_q)
-            ).distinct()
-            family_expenses = FamilyExpense.objects.filter(
-                family_id__in=user_family_ids
-            ).filter(
-                Q(scope="SHARED")
-                | (Q(scope="PERSONAL") & user_sum_expense_payer_q)
-            ).distinct()
+            family_incomes = (
+                FamilyIncome.objects.filter(family_id__in=user_family_ids)
+                .filter(
+                    Q(scope="SHARED")
+                    | (Q(scope="PERSONAL") & user_sum_income_receiver_q)
+                )
+                .distinct()
+            )
+            family_expenses = (
+                FamilyExpense.objects.filter(family_id__in=user_family_ids)
+                .filter(
+                    Q(scope="SHARED") | (Q(scope="PERSONAL") & user_sum_expense_payer_q)
+                )
+                .distinct()
+            )
             all_members = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
             ).distinct()
             investments = FamilyInvestment.objects.filter(
                 Q(user=request.user)
-                | (
-                    Q(member__family_id__in=user_family_ids)
-                    & Q(is_private=False)
-                )
+                | (Q(member__family_id__in=user_family_ids) & Q(is_private=False))
             ).distinct()
             family_member_user_ids = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
@@ -1947,11 +2061,11 @@ class FamilySummaryView(APIView):
         show_income = scope_filter != "combined"
 
         income_total = (
-            family_incomes.aggregate(total=Sum("amount"))["total"] or 0
-        ) if show_income else 0
-        expense_total = (
-            family_expenses.aggregate(total=Sum("amount"))["total"] or 0
+            (family_incomes.aggregate(total=Sum("amount"))["total"] or 0)
+            if show_income
+            else 0
         )
+        expense_total = family_expenses.aggregate(total=Sum("amount"))["total"] or 0
 
         invested_total = (
             investments.aggregate(total=Sum("invested_amount"))["total"] or 0
@@ -2005,9 +2119,9 @@ class FamilySummaryView(APIView):
                 or 0
             )
             inv_value = (
-                investments.filter(member=mem).aggregate(
-                    total=Sum("current_value")
-                )["total"]
+                investments.filter(member=mem).aggregate(total=Sum("current_value"))[
+                    "total"
+                ]
                 or 0
             )
             tx_count = (
@@ -2015,8 +2129,18 @@ class FamilySummaryView(APIView):
                 + family_incomes.filter(received_by=mem).count()
             )
 
-            is_self = (mem.user_id == request.user.id) or (
-                user_email and mem.email and mem.email.strip().lower() == user_email
+            is_self = mem.id in user_member_ids
+            mem_personal_exp = (
+                family_expenses.filter(paid_by=mem, scope="PERSONAL").aggregate(
+                    total=Sum("amount")
+                )["total"]
+                or 0
+            )
+            mem_shared_exp = (
+                family_expenses.filter(paid_by=mem, scope="SHARED").aggregate(
+                    total=Sum("amount")
+                )["total"]
+                or 0
             )
 
             member_data = {
@@ -2024,8 +2148,8 @@ class FamilySummaryView(APIView):
                 "member_name": mem.name,
                 "relation": mem.relation,
                 "expense_total": exp,
-                "personal_expense_total": exp if is_self else 0,
-                "shared_expense_total": exp,
+                "personal_expense_total": mem_personal_exp if is_self else 0,
+                "shared_expense_total": mem_shared_exp,
                 "investment_value_total": inv_value,
                 "transaction_count": tx_count,
             }
@@ -2038,9 +2162,9 @@ class FamilySummaryView(APIView):
 
         # Unassigned (no member)
         unassigned_exp = (
-            family_expenses.filter(paid_by__isnull=True).aggregate(
-                total=Sum("amount")
-            )["total"]
+            family_expenses.filter(paid_by__isnull=True).aggregate(total=Sum("amount"))[
+                "total"
+            ]
             or 0
         )
         unassigned_inc = (
@@ -2115,28 +2239,39 @@ class FamilySummaryView(APIView):
             shared_income_total = income_total
         else:
             personal_expense_total = (
-                family_expenses.filter(scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
+                family_expenses.filter(scope="PERSONAL").aggregate(total=Sum("amount"))[
+                    "total"
+                ]
+                or 0
             )
             shared_expense_total = (
-                family_expenses.filter(scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
+                family_expenses.filter(scope="SHARED").aggregate(total=Sum("amount"))[
+                    "total"
+                ]
+                or 0
             )
             personal_income_total = (
                 (
-                    family_incomes.filter(scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
+                    family_incomes.filter(scope="PERSONAL").aggregate(
+                        total=Sum("amount")
+                    )["total"]
+                    or 0
                 )
                 if show_income
                 else 0
             )
             shared_income_total = (
-                family_incomes.filter(scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
+                family_incomes.filter(scope="SHARED").aggregate(total=Sum("amount"))[
+                    "total"
+                ]
+                or 0
             )
 
         # Build recent transactions representation for backwards compatibility
         recent_tx_list = []
-        for exp in (
-            family_expenses.select_related("paid_by", "category")
-            .order_by("-expense_date")[:5]
-        ):
+        for exp in family_expenses.select_related("paid_by", "category").order_by(
+            "-expense_date"
+        )[:5]:
             recent_tx_list.append(
                 {
                     "id": exp.id,
@@ -2157,17 +2292,20 @@ class FamilySummaryView(APIView):
                 }
             )
         if show_income:
-            for inc in (
-                family_incomes.select_related("received_by", "category")
-                .order_by("-income_date")[:5]
-            ):
+            for inc in family_incomes.select_related(
+                "received_by", "category"
+            ).order_by("-income_date")[:5]:
                 recent_tx_list.append(
                     {
                         "id": inc.id,
                         "member": inc.received_by_id,
-                        "member_name": inc.received_by.name if inc.received_by else None,
+                        "member_name": inc.received_by.name
+                        if inc.received_by
+                        else None,
                         "paid_by": inc.received_by_id,
-                        "paid_by_name": inc.received_by.name if inc.received_by else None,
+                        "paid_by_name": inc.received_by.name
+                        if inc.received_by
+                        else None,
                         "transaction_type": "INCOME",
                         "category": inc.category.name if inc.category else None,
                         "amount": str(inc.amount),
@@ -2181,7 +2319,10 @@ class FamilySummaryView(APIView):
                     }
                 )
         recent_tx_list.sort(
-            key=lambda x: (str(x.get("transaction_date") or ""), str(x.get("created_at") or "")),
+            key=lambda x: (
+                str(x.get("transaction_date") or ""),
+                str(x.get("created_at") or ""),
+            ),
             reverse=True,
         )
         recent_tx_list = recent_tx_list[:5]
@@ -2191,7 +2332,9 @@ class FamilySummaryView(APIView):
             "expense_total": expense_total,
             "personal_expense_total": personal_expense_total,
             "shared_expense_total": shared_expense_total,
-            "net_savings": (income_total - expense_total) if show_income else -expense_total,
+            "net_savings": (income_total - expense_total)
+            if show_income
+            else -expense_total,
             "expense_by_category": expense_by_category,
             "member_summaries": member_summaries,
             "invested_total": invested_total,
@@ -2594,16 +2737,24 @@ class KalimatiPriceView(APIView):
         data = fetch_or_scrape_kalimati_prices(
             lang=lang, force=force, triggered_by="USER_AUTO"
         )
-        
+
         today = datetime.datetime.now().date()
-        np_log = KalimatiScrapeLog.objects.filter(lang="np", created_at__date=today).order_by("-created_at").first()
-        en_log = KalimatiScrapeLog.objects.filter(lang="en", created_at__date=today).order_by("-created_at").first()
-        
+        np_log = (
+            KalimatiScrapeLog.objects.filter(lang="np", created_at__date=today)
+            .order_by("-created_at")
+            .first()
+        )
+        en_log = (
+            KalimatiScrapeLog.objects.filter(lang="en", created_at__date=today)
+            .order_by("-created_at")
+            .first()
+        )
+
         data["scrap_status"] = {
             "np": np_log.status if np_log else "PENDING",
             "en": en_log.status if en_log else "PENDING",
         }
-        
+
         return Response(data, status=status.HTTP_200_OK)
 
 
