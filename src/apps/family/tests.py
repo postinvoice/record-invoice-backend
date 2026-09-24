@@ -215,4 +215,20 @@ class FamilySharedExpensesTests(APITestCase):
         self.assertIn(self.personal_expense_a.id, exp_ids)
         self.assertNotIn(self.personal_expense_b.id, exp_ids)
 
+    def test_combined_scope_shows_only_expenses_and_no_income(self):
+        self.client.force_authenticate(user=self.user_a)
+        response = self.client.get("/api/family/summary/?scope=combined")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        data = response.data
+        # Income fields must NOT be exposed in combined view
+        self.assertNotIn("income_total", data)
+        self.assertNotIn("monthly_income", data)
+        self.assertNotIn("income_by_category", data)
+        self.assertEqual(data["recent_family_incomes"], [])
+        # Only expenses are shown
+        self.assertEqual(float(data["expense_total"]), 2500.00)  # 2000 shared + 500 personal
+        self.assertEqual(float(data["shared_expense_total"]), 2000.00)
+        self.assertEqual(float(data["personal_expense_total"]), 500.00)
+
+
 

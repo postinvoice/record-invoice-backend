@@ -2076,21 +2076,31 @@ class FamilySummaryView(APIView):
                 ]
                 or 0
             )
-            inc = (
-                family_incomes.filter(received_by=mem).aggregate(total=Sum("amount"))[
-                    "total"
-                ]
-                or 0
-            )
+            if show_income:
+                inc = (
+                    family_incomes.filter(
+                        Q(user=mem.user)
+                        | Q(created_by=mem.user)
+                        | (Q(email__iexact=mem.email) if mem.email else Q(pk__in=[]))
+                    ).aggregate(total=Sum("amount"))["total"]
+                    or 0
+                )
+            else:
+                inc = 0
             inv_value = (
                 investments.filter(member=mem).aggregate(total=Sum("current_value"))[
                     "total"
                 ]
                 or 0
             )
-            tx_count = (
-                family_expenses.filter(paid_by=mem).count()
-                + family_incomes.filter(received_by=mem).count()
+            tx_count = family_expenses.filter(paid_by=mem).count() + (
+                family_incomes.filter(
+                    Q(user=mem.user)
+                    | Q(created_by=mem.user)
+                    | (Q(email__iexact=mem.email) if mem.email else Q(pk__in=[]))
+                ).count()
+                if show_income
+                else 0
             )
 
             is_self = mem.id in user_member_ids
@@ -2132,14 +2142,20 @@ class FamilySummaryView(APIView):
             or 0
         )
         unassigned_inc = (
-            family_incomes.filter(received_by__isnull=True).aggregate(
+            family_incomes.filter(user__isnull=True, created_by__isnull=True).aggregate(
                 total=Sum("amount")
             )["total"]
             or 0
-        )
+        ) if show_income else 0
         unassigned_count = (
             family_expenses.filter(paid_by__isnull=True).count()
-            + family_incomes.filter(received_by__isnull=True).count()
+            + (
+                family_incomes.filter(
+                    user__isnull=True, created_by__isnull=True
+                ).count()
+                if show_income
+                else 0
+            )
         )
         if unassigned_count > 0 or unassigned_exp > 0 or unassigned_inc > 0:
             unassigned_data = {
@@ -2160,20 +2176,22 @@ class FamilySummaryView(APIView):
             member_summaries.append(unassigned_data)
 
         # Monthly income
-        monthly_income_qs = (
-            family_incomes.annotate(month=TruncMonth("income_date"))
-            .values("month")
-            .annotate(total=Sum("amount"))
-            .order_by("-month")[:6]
-        )
-        monthly_income = [
-            {
-                "month": item["month"].strftime("%Y-%m") if item["month"] else None,
-                "total": item["total"],
-            }
-            for item in monthly_income_qs
-            if item["month"]
-        ]
+        monthly_income = []
+        if show_income:
+            monthly_income_qs = (
+                family_incomes.annotate(month=TruncMonth("income_date"))
+                .values("month")
+                .annotate(total=Sum("amount"))
+                .order_by("-month")[:6]
+            )
+            monthly_income = [
+                {
+                    "month": item["month"].strftime("%Y-%m") if item["month"] else None,
+                    "total": item["total"],
+                }
+                for item in monthly_income_qs
+                if item["month"]
+            ]
 
         # Monthly expense
         monthly_expense_qs = (
@@ -2227,7 +2245,7 @@ class FamilySummaryView(APIView):
                     "total"
                 ]
                 or 0
-            )
+            ) if show_income else 0
 
         # Build recent transactions representation for backwards compatibility
         recent_tx_list = []
@@ -2255,19 +2273,27 @@ class FamilySummaryView(APIView):
             )
         if show_income:
             for inc in family_incomes.select_related(
-                "received_by", "category"
+                "category", "family", "created_by", "user"
             ).order_by("-income_date")[:5]:
+                user_display_name = (
+                    (inc.user.first_name or inc.user.username)
+                    if inc.user
+                    else (
+                        inc.created_by.first_name or inc.created_by.username
+                        if inc.created_by
+                        else None
+                    )
+                )
                 recent_tx_list.append(
                     {
                         "id": inc.id,
-                        "member": inc.received_by_id,
-                        "member_name": inc.received_by.name
-                        if inc.received_by
-                        else None,
-                        "paid_by": inc.received_by_id,
-                        "paid_by_name": inc.received_by.name
-                        if inc.received_by
-                        else None,
+                        "user": inc.user_id,
+                        "user_name": user_display_name,
+                        "email": inc.email or (inc.user.email if inc.user else None),
+                        "member": None,
+                        "member_name": user_display_name,
+                        "paid_by": None,
+                        "paid_by_name": user_display_name,
                         "transaction_type": "INCOME",
                         "category": inc.category.name if inc.category else None,
                         "amount": str(inc.amount),
@@ -2309,7 +2335,9 @@ class FamilySummaryView(APIView):
             ).data,
             "recent_family_incomes": FamilyIncomeSerializer(
                 family_incomes.order_by("-income_date")[:5], many=True
-            ).data,
+            ).data
+            if show_income
+            else [],
             "monthly_expense": monthly_expense,
         }
 
