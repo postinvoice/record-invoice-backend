@@ -84,7 +84,8 @@ class FamilySharedExpensesTests(APITestCase):
             name="Joint Business",
             amount=5000.00,
             income_date="2026-09-20",
-            received_by=self.member_head,
+            user=self.user_a,
+            email=self.user_a.email,
             created_by=self.user_a,
         )
 
@@ -157,6 +158,21 @@ class FamilySharedExpensesTests(APITestCase):
         response = self.client.post("/api/family/families/", {"name": "Another Family"})
         self.assertEqual(response.status_code, status.HTTP_201_CREATED)
         self.assertEqual(response.data["name"], "Another Family")
+
+    def test_create_income_saves_user_email_and_family_id(self):
+        self.client.force_authenticate(user=self.user_b)
+        payload = {
+            "family": self.family.id,
+            "name": "Freelance Project",
+            "amount": 1500.00,
+            "income_date": "2026-09-22",
+            "scope": "SHARED",
+        }
+        response = self.client.post("/api/family/incomes/", payload)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["family"], self.family.id)
+        self.assertEqual(response.data["user"], self.user_b.id)
+        self.assertEqual(response.data["email"], self.user_b.email)
 
     def test_summary_personal_scope_isolates_personal_data(self):
         self.client.force_authenticate(user=self.user_b)

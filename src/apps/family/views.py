@@ -247,7 +247,7 @@ def get_user_personal_expense_q(user, user_member_ids=None):
 
 def get_user_personal_income_q(user, user_member_ids=None):
     """
-    Builds a Q object to match personal incomes belonging strictly to `user` (tracked by email/member).
+    Builds a Q object to match personal incomes belonging strictly to `user` (tracked by email, user, or created_by).
     """
     if not user or not user.is_authenticated:
         return Q(pk__in=[])
@@ -257,36 +257,26 @@ def get_user_personal_income_q(user, user_member_ids=None):
         if getattr(user, "email", None) and user.email.strip()
         else None
     )
-    if user_member_ids is None:
-        user_member_ids = get_user_member_ids(user)
 
-    receiver_q = Q(received_by_id__in=user_member_ids)
+    q = Q(user=user) | Q(created_by=user)
     if user_email:
-        receiver_q |= (
-            Q(received_by__email__iexact=user_email)
-            | Q(received_by__email__iexact=" " + user_email)
-            | Q(received_by__email__iexact=user_email + " ")
-        )
-    receiver_q |= Q(received_by__member_user=user)
-
-    unassigned_self_q = Q(received_by__isnull=True, created_by=user)
-    if user_email:
-        unassigned_self_q &= Q(created_by__email__iexact=user_email) | Q(
-            created_by__email__isnull=True
+        q |= (
+            Q(email__iexact=user_email)
+            | Q(email__iexact=" " + user_email)
+            | Q(email__iexact=user_email + " ")
         )
 
-    combined = receiver_q | unassigned_self_q
     if user_email:
-        # Exclude any records where received_by has someone else's email
-        combined &= ~(
-            ~Q(received_by__email__iexact=user_email)
-            & ~Q(received_by__email__iexact=" " + user_email)
-            & ~Q(received_by__email__iexact=user_email + " ")
-            & Q(received_by__email__isnull=False)
-            & ~Q(received_by__email="")
-            & ~Q(received_by__member_user=user)
+        q &= ~(
+            ~Q(email__iexact=user_email)
+            & ~Q(email__iexact=" " + user_email)
+            & ~Q(email__iexact=user_email + " ")
+            & Q(email__isnull=False)
+            & ~Q(email="")
+            & ~Q(user=user)
+            & ~Q(created_by=user)
         )
-    return combined
+    return q
 
 
 # ---------------------------------------------------------------------------
@@ -938,7 +928,7 @@ class FamilyIncomeView(APIView):
         if id is not None:
             income = (
                 FamilyIncome.objects.filter(id=id, family_id__in=family_ids)
-                .select_related("category", "received_by", "family", "created_by")
+                .select_related("category", "family", "created_by", "user")
                 .first()
             )
             if not income:
@@ -949,13 +939,10 @@ class FamilyIncomeView(APIView):
                 FamilyIncomeSerializer(income).data, status=status.HTTP_200_OK
             )
 
-        user_member_ids = get_user_member_ids(request.user, family_ids)
-        user_income_receiver_q = get_user_personal_income_q(
-            request.user, user_member_ids
-        )
+        user_income_receiver_q = get_user_personal_income_q(request.user)
 
         qs = FamilyIncome.objects.filter(family_id__in=family_ids).select_related(
-            "category", "received_by", "family", "created_by"
+            "category", "family", "created_by", "user"
         )
 
         category = request.query_params.get("category")
@@ -966,17 +953,27 @@ class FamilyIncomeView(APIView):
             except (ValueError, TypeError):
                 qs = qs.filter(category__name__iexact=category)
 
-        received_by = (
-            request.query_params.get("received_by")
+        email_param = request.query_params.get("email")
+        if email_param:
+            qs = qs.filter(email__iexact=email_param.strip())
+
+        user_param = (
+            request.query_params.get("user")
+            or request.query_params.get("user_id")
             or request.query_params.get("member")
             or request.query_params.get("member_id")
+            or request.query_params.get("received_by")
         )
-        if received_by:
+        if user_param:
             try:
-                m_id = int(received_by)
-                qs = qs.filter(Q(received_by_id=m_id) | Q(received_by__user_id=m_id))
+                u_id = int(user_param)
+                qs = qs.filter(Q(user_id=u_id) | Q(created_by_id=u_id))
             except (ValueError, TypeError):
-                qs = qs.filter(received_by__name__icontains=received_by)
+                qs = qs.filter(
+                    Q(email__icontains=user_param)
+                    | Q(user__first_name__icontains=user_param)
+                    | Q(user__username__icontains=user_param)
+                )
 
         start = request.query_params.get("start") or request.query_params.get(
             "from_date"
@@ -995,7 +992,9 @@ class FamilyIncomeView(APIView):
                 | Q(description__icontains=search)
                 | Q(notes__icontains=search)
                 | Q(category__name__icontains=search)
-                | Q(received_by__name__icontains=search)
+                | Q(email__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__username__icontains=search)
             )
 
         payment_method = request.query_params.get("payment_method")
@@ -1097,34 +1096,6 @@ class FamilyIncomeView(APIView):
                     except (ValueError, TypeError):
                         pass
 
-                received_by_id = (
-                    item.get("received_by")
-                    or item.get("received_by_id")
-                    or item.get("receivedBy")
-                )
-                if isinstance(received_by_id, dict):
-                    received_by_id = received_by_id.get("id") or received_by_id.get(
-                        "value"
-                    )
-
-                resolved_received_by_id = None
-                if received_by_id:
-                    try:
-                        member_id_int = int(received_by_id)
-                        fm = FamilyMember.objects.filter(
-                            id=member_id_int, family=family
-                        ).first()
-                        if fm:
-                            resolved_received_by_id = fm.id
-                        else:
-                            fm = FamilyMember.objects.filter(
-                                user_id=member_id_int, family=family
-                            ).first()
-                            if fm:
-                                resolved_received_by_id = fm.id
-                    except (ValueError, TypeError):
-                        pass
-
                 income_data = {
                     "family": family.id,
                     "name": item.get("name") or item.get("description") or "Income",
@@ -1136,21 +1107,26 @@ class FamilyIncomeView(APIView):
                     "payment_method": item.get("payment_method") or "CASH",
                     "scope": item.get("scope") or "SHARED",
                     "notes": item.get("notes") or item.get("remarks") or top_remarks,
+                    "email": item.get("email") or request.user.email or "",
                 }
                 if category_id is not None:
                     income_data["category"] = category_id
-                if resolved_received_by_id is not None:
-                    income_data["received_by"] = resolved_received_by_id
+                if item.get("user"):
+                    income_data["user"] = item.get("user")
 
                 serializer = FamilyIncomeSerializer(data=income_data)
                 serializer.is_valid(raise_exception=True)
-                income_obj = serializer.save(created_by=request.user)
+                income_obj = serializer.save(
+                    created_by=request.user,
+                    user=request.user if not item.get("user") else None,
+                    email=item.get("email") or request.user.email or "",
+                )
                 created_incomes.append(income_obj)
 
         if created_incomes:
             created_ids = [i.id for i in created_incomes]
             loaded_qs = FamilyIncome.objects.filter(id__in=created_ids).select_related(
-                "category", "received_by", "family", "created_by"
+                "category", "family", "created_by", "user"
             )
             serialized_data = FamilyIncomeSerializer(loaded_qs, many=True).data
             return Response(
@@ -1167,7 +1143,7 @@ class FamilyIncomeView(APIView):
         try:
             income = (
                 FamilyIncome.objects.filter(id=id, family_id__in=family_ids)
-                .select_related("category", "received_by", "family", "created_by")
+                .select_related("category", "family", "created_by", "user")
                 .get()
             )
         except FamilyIncome.DoesNotExist:
@@ -1179,40 +1155,12 @@ class FamilyIncomeView(APIView):
             request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
         )
 
-        if "received_by" in data:
-            received_by_id = data["received_by"]
-            if isinstance(received_by_id, dict):
-                received_by_id = received_by_id.get("id") or received_by_id.get("value")
-
-            resolved_received_by_id = None
-            if received_by_id:
-                try:
-                    member_id_int = int(received_by_id)
-                    fm = FamilyMember.objects.filter(
-                        id=member_id_int, family=income.family
-                    ).first()
-                    if fm:
-                        resolved_received_by_id = fm.id
-                    else:
-                        fm = FamilyMember.objects.filter(
-                            user_id=member_id_int, family=income.family
-                        ).first()
-                        if fm:
-                            resolved_received_by_id = fm.id
-                except (ValueError, TypeError):
-                    pass
-
-            if resolved_received_by_id is not None:
-                data["received_by"] = resolved_received_by_id
-            elif data["received_by"] is not None:
-                data["received_by"] = None
-
         serializer = FamilyIncomeSerializer(income, data=data, partial=True)
         serializer.is_valid(raise_exception=True)
         saved_obj = serializer.save()
         refreshed = (
             FamilyIncome.objects.filter(id=saved_obj.id)
-            .select_related("category", "received_by", "family", "created_by")
+            .select_related("category", "family", "created_by", "user")
             .first()
         )
         return Response(
@@ -1328,7 +1276,9 @@ class FamilyTransactionView(APIView):
                 | Q(description__icontains=search)
                 | Q(notes__icontains=search)
                 | Q(category__name__icontains=search)
-                | Q(received_by__name__icontains=search)
+                | Q(email__icontains=search)
+                | Q(user__first_name__icontains=search)
+                | Q(user__username__icontains=search)
             )
 
         transaction_type = request.query_params.get("transaction_type")
@@ -1349,10 +1299,14 @@ class FamilyTransactionView(APIView):
                     Q(paid_by_id=m_id) | Q(paid_by__user_id=m_id)
                 )
                 incomes = incomes.filter(
-                    Q(received_by_id=m_id) | Q(received_by__user_id=m_id)
+                    Q(user_id=m_id) | Q(created_by_id=m_id)
                 )
             except (ValueError, TypeError):
-                pass
+                incomes = incomes.filter(
+                    Q(email__icontains=member)
+                    | Q(user__first_name__icontains=member)
+                    | Q(user__username__icontains=member)
+                )
 
         start = request.query_params.get("start") or request.query_params.get(
             "from_date"
@@ -1388,15 +1342,27 @@ class FamilyTransactionView(APIView):
                 }
             )
 
-        for inc in incomes.select_related("received_by", "category", "family"):
+        for inc in incomes.select_related("category", "family", "created_by", "user"):
+            user_display_name = (
+                (inc.user.first_name or inc.user.username)
+                if inc.user
+                else (
+                    inc.created_by.first_name or inc.created_by.username
+                    if inc.created_by
+                    else None
+                )
+            )
             tx_list.append(
                 {
                     "id": inc.id,
                     "family": inc.family_id,
-                    "member": inc.received_by_id,
-                    "member_name": inc.received_by.name if inc.received_by else None,
-                    "paid_by": inc.received_by_id,
-                    "paid_by_name": inc.received_by.name if inc.received_by else None,
+                    "user": inc.user_id,
+                    "user_name": user_display_name,
+                    "email": inc.email or (inc.user.email if inc.user else None),
+                    "member": None,
+                    "member_name": user_display_name,
+                    "paid_by": None,
+                    "paid_by_name": user_display_name,
                     "transaction_type": "INCOME",
                     "category": inc.category.name if inc.category else None,
                     "amount": str(inc.amount),
@@ -1573,28 +1539,42 @@ class FamilyTransactionView(APIView):
                         "payment_method": item.get("payment_method") or "CASH",
                         "scope": scope_val,
                         "notes": notes_val,
+                        "email": item.get("email") or request.user.email or "",
                     }
                     if category_obj:
                         income_data["category"] = category_obj.id
-                    if resolved_member:
-                        income_data["received_by"] = resolved_member.id
+                    if item.get("user"):
+                        income_data["user"] = item.get("user")
 
                     serializer = FamilyIncomeSerializer(data=income_data)
                     serializer.is_valid(raise_exception=True)
-                    inc_obj = serializer.save(created_by=request.user)
+                    inc_obj = serializer.save(
+                        created_by=request.user,
+                        user=request.user if not item.get("user") else None,
+                        email=item.get("email") or request.user.email or "",
+                    )
 
+                    user_display_name = (
+                        (inc_obj.user.first_name or inc_obj.user.username)
+                        if inc_obj.user
+                        else (
+                            inc_obj.created_by.first_name
+                            or inc_obj.created_by.username
+                            if inc_obj.created_by
+                            else None
+                        )
+                    )
                     created_records.append(
                         {
                             "id": inc_obj.id,
                             "family": target_family.id,
-                            "member": inc_obj.received_by_id,
-                            "member_name": inc_obj.received_by.name
-                            if inc_obj.received_by
-                            else None,
-                            "paid_by": inc_obj.received_by_id,
-                            "paid_by_name": inc_obj.received_by.name
-                            if inc_obj.received_by
-                            else None,
+                            "user": inc_obj.user_id,
+                            "user_name": user_display_name,
+                            "email": inc_obj.email or (inc_obj.user.email if inc_obj.user else None),
+                            "member": None,
+                            "member_name": user_display_name,
+                            "paid_by": None,
+                            "paid_by_name": user_display_name,
                             "transaction_type": "INCOME",
                             "category": inc_obj.category.name
                             if inc_obj.category

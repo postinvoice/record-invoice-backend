@@ -174,13 +174,16 @@ class FamilyExpenseSerializer(serializers.ModelSerializer):
 
 class FamilyIncomeSerializer(serializers.ModelSerializer):
     category_name = serializers.CharField(source="category.name", read_only=True)
-    received_by_name = serializers.CharField(source="received_by.name", read_only=True)
+    user_name = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = FamilyIncome
         fields = [
             "id",
             "family",
+            "user",
+            "user_name",
+            "email",
             "category",
             "category_name",
             "name",
@@ -188,12 +191,11 @@ class FamilyIncomeSerializer(serializers.ModelSerializer):
             "amount",
             "income_date",
             "income_bs_date",
-            "received_by",
-            "received_by_name",
             "payment_method",
             "scope",
             "is_private",
             "notes",
+            "created_by",
             "created_at",
             "updated_at",
         ]
@@ -202,9 +204,17 @@ class FamilyIncomeSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
             "category_name",
-            "received_by_name",
+            "user_name",
             "income_bs_date",
+            "created_by",
         ]
+
+    def get_user_name(self, obj):
+        if obj.user:
+            return obj.user.first_name or obj.user.username
+        if obj.created_by:
+            return obj.created_by.first_name or obj.created_by.username
+        return None
 
 
 class FamilyBudgetSerializer(serializers.ModelSerializer):

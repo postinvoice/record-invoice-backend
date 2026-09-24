@@ -224,6 +224,14 @@ class FamilyIncome(models.Model):
         on_delete=models.CASCADE,
         related_name="incomes",
     )
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="family_incomes",
+        null=True,
+        blank=True,
+    )
+    email = models.CharField(max_length=255, null=True, blank=True)
     category = models.ForeignKey(
         "FamilyCategory",
         on_delete=models.SET_NULL,
@@ -236,13 +244,6 @@ class FamilyIncome(models.Model):
     amount = models.DecimalField(max_digits=15, decimal_places=2)
     income_date = models.DateField()
     income_bs_date = models.CharField(max_length=100, null=True, blank=True)
-    received_by = models.ForeignKey(
-        FamilyMember,
-        on_delete=models.SET_NULL,
-        related_name="received_family_incomes",
-        null=True,
-        blank=True,
-    )
     payment_method = models.CharField(max_length=50, null=True, blank=True)
     scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default="SHARED")
     is_private = models.BooleanField(default=False)
@@ -262,6 +263,13 @@ class FamilyIncome(models.Model):
         ordering = ["-income_date"]
 
     def save(self, *args, **kwargs):
+        if not self.email and self.user and self.user.email:
+            self.email = self.user.email
+        elif not self.email and self.created_by and self.created_by.email:
+            self.email = self.created_by.email
+
+        if not self.user_id and self.created_by_id:
+            self.user_id = self.created_by_id
         if self.income_date:
             try:
                 import nepali_datetime
