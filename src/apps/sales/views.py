@@ -102,18 +102,6 @@ class salesCount(ReadOnlyModelViewSet):
                 "receipts_count": qs.count(),
             }
 
-        # def get_purchase_data(filter_kwargs):
-        #     filter_kwargs_copy = filter_kwargs.copy()
-        #     filter_kwargs_copy.pop("client__id", None)
-        #     qs = PurchasePayment.objects.filter(
-        #         Q(**filter_kwargs_copy) & Q(purchase__user=request.user)
-        #     )
-
-        #     return {
-        #         "purchase": qs.aggregate(Sum("amount_paid"))["amount_paid__sum"],
-        #         "purchase_count": qs.count(),
-        #     }
-
         def get_sales_dues_data(filter_kwargs):
             qs = Invoice.objects.filter(
                 Q(**filter_kwargs) & Q(invoice_status="DUE") & org_filter
