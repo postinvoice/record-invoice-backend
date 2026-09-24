@@ -553,19 +553,29 @@ class FamilyExpenseView(APIView):
         if payment_method:
             qs = qs.filter(payment_method__iexact=payment_method)
 
+        user_expense_payer_q = (
+            Q(paid_by_id__in=user_member_ids)
+            | Q(paid_by__user=request.user)
+            | Q(paid_by__member_user=request.user)
+            | Q(created_by=request.user)
+        )
+        if user_email:
+            user_expense_payer_q |= (
+                Q(paid_by__email__iexact=user_email)
+                | Q(created_by__email__iexact=user_email)
+            )
+
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
-            qs = qs.filter(
-                Q(paid_by_id__in=user_member_ids) | Q(created_by=request.user)
-            )
+            # Personal expenses + Shared expenses paid by this user
+            qs = qs.filter(user_expense_payer_q)
         elif scope and scope.upper() == "SHARED":
             qs = qs.filter(Q(scope="SHARED") | Q(is_private=False))
         else:
             qs = qs.filter(
                 Q(scope="SHARED")
                 | Q(is_private=False)
-                | Q(paid_by_id__in=user_member_ids)
-                | Q(created_by=request.user)
+                | user_expense_payer_q
             )
 
         ordering = request.query_params.get("ordering")
@@ -681,6 +691,7 @@ class FamilyExpenseView(APIView):
                     "amount": amount,
                     "expense_date": expense_date,
                     "payment_method": item.get("payment_method") or "CASH",
+                    "scope": item.get("scope") or "SHARED",
                     "notes": item.get("notes") or item.get("remarks") or top_remarks,
                 }
                 if category_id is not None:
@@ -867,19 +878,28 @@ class FamilyIncomeView(APIView):
         if payment_method:
             qs = qs.filter(payment_method__iexact=payment_method)
 
+        user_income_receiver_q = (
+            Q(received_by_id__in=user_member_ids)
+            | Q(received_by__user=request.user)
+            | Q(received_by__member_user=request.user)
+            | Q(created_by=request.user)
+        )
+        if user_email:
+            user_income_receiver_q |= (
+                Q(received_by__email__iexact=user_email)
+                | Q(created_by__email__iexact=user_email)
+            )
+
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
-            qs = qs.filter(
-                Q(received_by_id__in=user_member_ids) | Q(created_by=request.user)
-            )
+            qs = qs.filter(user_income_receiver_q & (Q(scope="PERSONAL") | ~Q(scope="SHARED")))
         elif scope and scope.upper() == "SHARED":
             qs = qs.filter(Q(scope="SHARED") | Q(is_private=False))
         else:
             qs = qs.filter(
                 Q(scope="SHARED")
                 | Q(is_private=False)
-                | Q(received_by_id__in=user_member_ids)
-                | Q(created_by=request.user)
+                | user_income_receiver_q
             )
 
         ordering = request.query_params.get("ordering")
@@ -995,6 +1015,7 @@ class FamilyIncomeView(APIView):
                     "amount": amount,
                     "income_date": income_date,
                     "payment_method": item.get("payment_method") or "CASH",
+                    "scope": item.get("scope") or "SHARED",
                     "notes": item.get("notes") or item.get("remarks") or top_remarks,
                 }
                 if category_id is not None:
@@ -1131,17 +1152,41 @@ class FamilyTransactionView(APIView):
         if scope:
             scope = scope.upper()
 
+        user_tx_expense_payer_q = (
+            Q(paid_by_id__in=user_member_ids)
+            | Q(paid_by__user=request.user)
+            | Q(paid_by__member_user=request.user)
+            | Q(created_by=request.user)
+        )
+        if user_email:
+            user_tx_expense_payer_q |= (
+                Q(paid_by__email__iexact=user_email)
+                | Q(created_by__email__iexact=user_email)
+            )
+
+        user_tx_income_receiver_q = (
+            Q(received_by_id__in=user_member_ids)
+            | Q(received_by__user=request.user)
+            | Q(received_by__member_user=request.user)
+            | Q(created_by=request.user)
+        )
+        if user_email:
+            user_tx_income_receiver_q |= (
+                Q(received_by__email__iexact=user_email)
+                | Q(created_by__email__iexact=user_email)
+            )
+
         if scope == "PERSONAL":
+            # Personal expenses + Shared expenses paid by this user
             expenses = (
                 FamilyExpense.objects.filter(family_id__in=user_family_ids)
-                .filter(Q(paid_by_id__in=user_member_ids) | Q(created_by=request.user))
+                .filter(user_tx_expense_payer_q)
                 .distinct()
             )
+            # Personal incomes for this user
             incomes = (
                 FamilyIncome.objects.filter(family_id__in=user_family_ids)
-                .filter(
-                    Q(received_by_id__in=user_member_ids) | Q(created_by=request.user)
-                )
+                .filter(user_tx_income_receiver_q & (Q(scope="PERSONAL") | ~Q(scope="SHARED")))
                 .distinct()
             )
         elif scope == "SHARED":
@@ -1157,16 +1202,14 @@ class FamilyTransactionView(APIView):
             ).filter(
                 Q(scope="SHARED")
                 | Q(is_private=False)
-                | Q(paid_by_id__in=user_member_ids)
-                | Q(created_by=request.user)
+                | user_tx_expense_payer_q
             ).distinct()
             incomes = FamilyIncome.objects.filter(
                 family_id__in=user_family_ids
             ).filter(
                 Q(scope="SHARED")
                 | Q(is_private=False)
-                | Q(received_by_id__in=user_member_ids)
-                | Q(created_by=request.user)
+                | user_tx_income_receiver_q
             ).distinct()
 
         category = request.query_params.get("category")
@@ -1243,8 +1286,8 @@ class FamilyTransactionView(APIView):
                     "transaction_date": exp.expense_date,
                     "transaction_bs_date": exp.expense_bs_date,
                     "payment_method": exp.payment_method,
-                    "scope": "SHARED",
-                    "is_private": False,
+                    "scope": exp.scope or "SHARED",
+                    "is_private": exp.is_private,
                     "notes": exp.notes or exp.description or exp.name,
                     "created_at": exp.created_at,
                 }
@@ -1265,8 +1308,8 @@ class FamilyTransactionView(APIView):
                     "transaction_date": inc.income_date,
                     "transaction_bs_date": inc.income_bs_date,
                     "payment_method": inc.payment_method,
-                    "scope": "SHARED",
-                    "is_private": False,
+                    "scope": inc.scope or "SHARED",
+                    "is_private": inc.is_private,
                     "notes": inc.notes or inc.description or inc.name,
                     "created_at": inc.created_at,
                 }
@@ -1413,6 +1456,7 @@ class FamilyTransactionView(APIView):
                 )
                 name_val = item.get("name") or (category_obj.name if category_obj else "Family Transaction")
 
+                scope_val = item.get("scope") or "SHARED"
                 if tx_type == "INCOME":
                     income_data = {
                         "family": target_family.id,
@@ -1421,6 +1465,7 @@ class FamilyTransactionView(APIView):
                         "amount": amount,
                         "income_date": tx_date,
                         "payment_method": item.get("payment_method") or "CASH",
+                        "scope": scope_val,
                         "notes": notes_val,
                     }
                     if category_obj:
@@ -1445,8 +1490,8 @@ class FamilyTransactionView(APIView):
                             "transaction_date": inc_obj.income_date,
                             "transaction_bs_date": inc_obj.income_bs_date,
                             "payment_method": inc_obj.payment_method,
-                            "scope": "SHARED",
-                            "is_private": False,
+                            "scope": inc_obj.scope or scope_val,
+                            "is_private": inc_obj.is_private,
                             "notes": inc_obj.notes,
                             "created_at": inc_obj.created_at,
                         }
@@ -1459,6 +1504,7 @@ class FamilyTransactionView(APIView):
                         "amount": amount,
                         "expense_date": tx_date,
                         "payment_method": item.get("payment_method") or "CASH",
+                        "scope": scope_val,
                         "notes": notes_val,
                     }
                     if category_obj:
@@ -1483,8 +1529,8 @@ class FamilyTransactionView(APIView):
                             "transaction_date": exp_obj.expense_date,
                             "transaction_bs_date": exp_obj.expense_bs_date,
                             "payment_method": exp_obj.payment_method,
-                            "scope": "SHARED",
-                            "is_private": False,
+                            "scope": exp_obj.scope or scope_val,
+                            "is_private": exp_obj.is_private,
                             "notes": exp_obj.notes,
                             "created_at": exp_obj.created_at,
                         }
@@ -1794,18 +1840,40 @@ class FamilySummaryView(APIView):
         )
         user_member_ids = list(user_members.values_list("id", flat=True))
 
+        user_sum_expense_payer_q = (
+            Q(paid_by_id__in=user_member_ids)
+            | Q(paid_by__user=request.user)
+            | Q(paid_by__member_user=request.user)
+            | Q(created_by=request.user)
+        )
+        if user_email:
+            user_sum_expense_payer_q |= (
+                Q(paid_by__email__iexact=user_email)
+                | Q(created_by__email__iexact=user_email)
+            )
+
+        user_sum_income_receiver_q = (
+            Q(received_by_id__in=user_member_ids)
+            | Q(received_by__user=request.user)
+            | Q(received_by__member_user=request.user)
+            | Q(created_by=request.user)
+        )
+        if user_email:
+            user_sum_income_receiver_q |= (
+                Q(received_by__email__iexact=user_email)
+                | Q(created_by__email__iexact=user_email)
+            )
+
         if scope_filter == "personal":
-            # Personal scope: ONLY logged-in user's personal data
+            # Personal scope: Personal incomes + (Personal expenses + Shared expenses paid by user)
             family_incomes = (
                 FamilyIncome.objects.filter(family_id__in=user_family_ids)
-                .filter(
-                    Q(received_by_id__in=user_member_ids) | Q(created_by=request.user)
-                )
+                .filter(user_sum_income_receiver_q & (Q(scope="PERSONAL") | ~Q(scope="SHARED")))
                 .distinct()
             )
             family_expenses = (
                 FamilyExpense.objects.filter(family_id__in=user_family_ids)
-                .filter(Q(paid_by_id__in=user_member_ids) | Q(created_by=request.user))
+                .filter(user_sum_expense_payer_q)
                 .distinct()
             )
             all_members = user_members
@@ -1837,16 +1905,14 @@ class FamilySummaryView(APIView):
             ).filter(
                 Q(scope="SHARED")
                 | Q(is_private=False)
-                | Q(received_by_id__in=user_member_ids)
-                | Q(created_by=request.user)
+                | user_sum_income_receiver_q
             ).distinct()
             family_expenses = FamilyExpense.objects.filter(
                 family_id__in=user_family_ids
             ).filter(
                 Q(scope="SHARED")
                 | Q(is_private=False)
-                | Q(paid_by_id__in=user_member_ids)
-                | Q(created_by=request.user)
+                | user_sum_expense_payer_q
             ).distinct()
             all_members = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
@@ -2075,8 +2141,8 @@ class FamilySummaryView(APIView):
                     "transaction_date": exp.expense_date,
                     "transaction_bs_date": exp.expense_bs_date,
                     "payment_method": exp.payment_method,
-                    "scope": "SHARED",
-                    "is_private": False,
+                    "scope": exp.scope or "SHARED",
+                    "is_private": exp.is_private,
                     "notes": exp.notes or exp.description or exp.name,
                     "created_at": exp.created_at,
                 }
@@ -2099,8 +2165,8 @@ class FamilySummaryView(APIView):
                         "transaction_date": inc.income_date,
                         "transaction_bs_date": inc.income_bs_date,
                         "payment_method": inc.payment_method,
-                        "scope": "SHARED",
-                        "is_private": False,
+                        "scope": inc.scope or "SHARED",
+                        "is_private": inc.is_private,
                         "notes": inc.notes or inc.description or inc.name,
                         "created_at": inc.created_at,
                     }
