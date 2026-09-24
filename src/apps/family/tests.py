@@ -152,10 +152,11 @@ class FamilySharedExpensesTests(APITestCase):
         self.assertNotIn(self.personal_expense_a.id, tx_ids)
         self.assertNotIn(self.personal_expense_b.id, tx_ids)
 
-    def test_one_family_per_user_or_email(self):
+    def test_user_can_create_multiple_families(self):
         self.client.force_authenticate(user=self.user_a)
         response = self.client.post("/api/family/families/", {"name": "Another Family"})
-        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED)
+        self.assertEqual(response.data["name"], "Another Family")
 
     def test_summary_personal_scope_isolates_personal_data(self):
         self.client.force_authenticate(user=self.user_b)
