@@ -26,10 +26,22 @@ class FamilySerializer(serializers.ModelSerializer):
             "updated_at",
             "members_count",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "members_count"]
+        read_only_fields = ["id", "created_at", "updated_at", "members_count", "created_by"]
 
     def get_members_count(self, obj):
         return obj.members.count()
+
+    def validate(self, attrs):
+        request = self.context.get("request")
+        if request and request.user and not self.instance:
+            user = request.user
+            user_email = user.email.strip().lower() if getattr(user, "email", None) and user.email.strip() else None
+            q = models.Q(created_by=user)
+            if user_email:
+                q |= models.Q(created_by__email__iexact=user_email)
+            if Family.objects.filter(q).exists():
+                raise serializers.ValidationError({"detail": "One email/user can create only one family account."})
+        return attrs
 
 
 class FamilyCategorySerializer(serializers.ModelSerializer):

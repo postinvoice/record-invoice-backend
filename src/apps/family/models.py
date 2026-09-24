@@ -5,7 +5,7 @@ from django.conf import settings
 class Family(models.Model):
     name = models.CharField(max_length=255)
     description = models.TextField(null=True, blank=True)
-    created_by = models.ForeignKey(
+    created_by = models.OneToOneField(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="families_created",

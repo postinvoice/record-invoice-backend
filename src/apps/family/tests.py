@@ -95,6 +95,7 @@ class FamilySharedExpensesTests(APITestCase):
             name="User A haircut",
             amount=500.00,
             expense_date="2026-09-21",
+            scope="PERSONAL",
             paid_by=self.member_head,
             created_by=self.user_a,
         )
@@ -106,6 +107,7 @@ class FamilySharedExpensesTests(APITestCase):
             name="User B shoes",
             amount=300.00,
             expense_date="2026-09-21",
+            scope="PERSONAL",
             paid_by=self.member_b,
             created_by=self.user_b,
         )
@@ -147,8 +149,13 @@ class FamilySharedExpensesTests(APITestCase):
         tx_ids = [tx["id"] for tx in response.data]
 
         self.assertIn(self.family_expense.id, tx_ids)
-        self.assertIn(self.personal_expense_a.id, tx_ids)
-        self.assertIn(self.personal_expense_b.id, tx_ids)
+        self.assertNotIn(self.personal_expense_a.id, tx_ids)
+        self.assertNotIn(self.personal_expense_b.id, tx_ids)
+
+    def test_one_family_per_user_or_email(self):
+        self.client.force_authenticate(user=self.user_a)
+        response = self.client.post("/api/family/families/", {"name": "Another Family"})
+        self.assertEqual(response.status_code, status.HTTP_400_BAD_REQUEST)
 
     def test_summary_personal_scope_isolates_personal_data(self):
         self.client.force_authenticate(user=self.user_b)

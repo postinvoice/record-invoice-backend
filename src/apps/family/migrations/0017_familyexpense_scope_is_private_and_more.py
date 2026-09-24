@@ -3,45 +3,6 @@
 from django.db import migrations, models
 
 
-def sync_scope_from_transactions(apps, schema_editor):
-    FamilyTransaction = apps.get_model('family', 'FamilyTransaction')
-    FamilyExpense = apps.get_model('family', 'FamilyExpense')
-    FamilyIncome = apps.get_model('family', 'FamilyIncome')
-
-    # Update expenses with scope and is_private from original transactions
-    for tx in FamilyTransaction.objects.filter(transaction_type="EXPENSE"):
-        scope = getattr(tx, 'scope', 'PERSONAL') or 'PERSONAL'
-        is_private = bool(getattr(tx, 'is_private', False))
-        
-        # Match by date, amount, created_by and notes if possible
-        qs = FamilyExpense.objects.filter(
-            expense_date=tx.transaction_date,
-            amount=tx.amount,
-        )
-        if tx.created_by:
-            qs = qs.filter(created_by=tx.created_by)
-        if tx.notes:
-            qs = qs.filter(notes=tx.notes)
-            
-        qs.update(scope=scope, is_private=is_private)
-
-    # Update incomes with scope and is_private from original transactions
-    for tx in FamilyTransaction.objects.filter(transaction_type="INCOME"):
-        scope = getattr(tx, 'scope', 'PERSONAL') or 'PERSONAL'
-        is_private = bool(getattr(tx, 'is_private', False))
-        
-        qs = FamilyIncome.objects.filter(
-            income_date=tx.transaction_date,
-            amount=tx.amount,
-        )
-        if tx.created_by:
-            qs = qs.filter(created_by=tx.created_by)
-        if tx.notes:
-            qs = qs.filter(notes=tx.notes)
-            
-        qs.update(scope=scope, is_private=is_private)
-
-
 class Migration(migrations.Migration):
 
     dependencies = [
@@ -77,5 +38,4 @@ class Migration(migrations.Migration):
                 max_length=20,
             ),
         ),
-        migrations.RunPython(sync_scope_from_transactions, migrations.RunPython.noop),
     ]

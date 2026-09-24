@@ -397,7 +397,21 @@ class FamilyView(APIView):
         )
 
     def post(self, request):
-        serializer = FamilySerializer(data=request.data)
+        user_email = (
+            request.user.email.strip().lower()
+            if getattr(request.user, "email", None) and request.user.email.strip()
+            else None
+        )
+        q = Q(created_by=request.user)
+        if user_email:
+            q |= Q(created_by__email__iexact=user_email)
+        if Family.objects.filter(q).exists():
+            return Response(
+                {"detail": "One email/user can create only one family account."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        serializer = FamilySerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         family = serializer.save(created_by=request.user)
         # Auto-add the creator as HEAD of family
@@ -567,15 +581,13 @@ class FamilyExpenseView(APIView):
 
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
-            # Personal expenses + Shared expenses paid by this user
-            qs = qs.filter(user_expense_payer_q)
+            qs = qs.filter(scope="PERSONAL").filter(user_expense_payer_q)
         elif scope and scope.upper() == "SHARED":
-            qs = qs.filter(Q(scope="SHARED") | Q(is_private=False))
+            qs = qs.filter(scope="SHARED")
         else:
             qs = qs.filter(
                 Q(scope="SHARED")
-                | Q(is_private=False)
-                | user_expense_payer_q
+                | (Q(scope="PERSONAL") & user_expense_payer_q)
             )
 
         ordering = request.query_params.get("ordering")
@@ -892,14 +904,13 @@ class FamilyIncomeView(APIView):
 
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
-            qs = qs.filter(user_income_receiver_q & (Q(scope="PERSONAL") | ~Q(scope="SHARED")))
+            qs = qs.filter(scope="PERSONAL").filter(user_income_receiver_q)
         elif scope and scope.upper() == "SHARED":
-            qs = qs.filter(Q(scope="SHARED") | Q(is_private=False))
+            qs = qs.filter(scope="SHARED")
         else:
             qs = qs.filter(
                 Q(scope="SHARED")
-                | Q(is_private=False)
-                | user_income_receiver_q
+                | (Q(scope="PERSONAL") & user_income_receiver_q)
             )
 
         ordering = request.query_params.get("ordering")
@@ -1177,39 +1188,37 @@ class FamilyTransactionView(APIView):
             )
 
         if scope == "PERSONAL":
-            # Personal expenses + Shared expenses paid by this user
             expenses = (
                 FamilyExpense.objects.filter(family_id__in=user_family_ids)
+                .filter(scope="PERSONAL")
                 .filter(user_tx_expense_payer_q)
                 .distinct()
             )
-            # Personal incomes for this user
             incomes = (
                 FamilyIncome.objects.filter(family_id__in=user_family_ids)
-                .filter(user_tx_income_receiver_q & (Q(scope="PERSONAL") | ~Q(scope="SHARED")))
+                .filter(scope="PERSONAL")
+                .filter(user_tx_income_receiver_q)
                 .distinct()
             )
         elif scope == "SHARED":
             expenses = FamilyExpense.objects.filter(
-                family_id__in=user_family_ids
-            ).filter(Q(scope="SHARED") | Q(is_private=False)).distinct()
+                family_id__in=user_family_ids, scope="SHARED"
+            ).distinct()
             incomes = FamilyIncome.objects.filter(
-                family_id__in=user_family_ids
-            ).filter(Q(scope="SHARED") | Q(is_private=False)).distinct()
+                family_id__in=user_family_ids, scope="SHARED"
+            ).distinct()
         else:
             expenses = FamilyExpense.objects.filter(
                 family_id__in=user_family_ids
             ).filter(
                 Q(scope="SHARED")
-                | Q(is_private=False)
-                | user_tx_expense_payer_q
+                | (Q(scope="PERSONAL") & user_tx_expense_payer_q)
             ).distinct()
             incomes = FamilyIncome.objects.filter(
                 family_id__in=user_family_ids
             ).filter(
                 Q(scope="SHARED")
-                | Q(is_private=False)
-                | user_tx_income_receiver_q
+                | (Q(scope="PERSONAL") & user_tx_income_receiver_q)
             ).distinct()
 
         category = request.query_params.get("category")
@@ -1865,14 +1874,14 @@ class FamilySummaryView(APIView):
             )
 
         if scope_filter == "personal":
-            # Personal scope: Personal incomes + (Personal expenses + Shared expenses paid by user)
+            # Personal scope: Personal incomes + Personal expenses paid by user
             family_incomes = (
-                FamilyIncome.objects.filter(family_id__in=user_family_ids)
-                .filter(user_sum_income_receiver_q & (Q(scope="PERSONAL") | ~Q(scope="SHARED")))
+                FamilyIncome.objects.filter(family_id__in=user_family_ids, scope="PERSONAL")
+                .filter(user_sum_income_receiver_q)
                 .distinct()
             )
             family_expenses = (
-                FamilyExpense.objects.filter(family_id__in=user_family_ids)
+                FamilyExpense.objects.filter(family_id__in=user_family_ids, scope="PERSONAL")
                 .filter(user_sum_expense_payer_q)
                 .distinct()
             )
@@ -1882,11 +1891,11 @@ class FamilySummaryView(APIView):
         elif scope_filter == "shared":
             # Shared scope: all shared data for user's families
             family_incomes = FamilyIncome.objects.filter(
-                family_id__in=user_family_ids
-            ).filter(Q(scope="SHARED") | Q(is_private=False)).distinct()
+                family_id__in=user_family_ids, scope="SHARED"
+            ).distinct()
             family_expenses = FamilyExpense.objects.filter(
-                family_id__in=user_family_ids
-            ).filter(Q(scope="SHARED") | Q(is_private=False)).distinct()
+                family_id__in=user_family_ids, scope="SHARED"
+            ).distinct()
             all_members = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
             ).distinct()
@@ -1904,15 +1913,13 @@ class FamilySummaryView(APIView):
                 family_id__in=user_family_ids
             ).filter(
                 Q(scope="SHARED")
-                | Q(is_private=False)
-                | user_sum_income_receiver_q
+                | (Q(scope="PERSONAL") & user_sum_income_receiver_q)
             ).distinct()
             family_expenses = FamilyExpense.objects.filter(
                 family_id__in=user_family_ids
             ).filter(
                 Q(scope="SHARED")
-                | Q(is_private=False)
-                | user_sum_expense_payer_q
+                | (Q(scope="PERSONAL") & user_sum_expense_payer_q)
             ).distinct()
             all_members = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
@@ -2107,20 +2114,22 @@ class FamilySummaryView(APIView):
             personal_income_total = 0
             shared_income_total = income_total
         else:
-            my_expenses = family_expenses.filter(
-                Q(paid_by_id__in=user_member_ids) | Q(created_by=request.user)
-            )
             personal_expense_total = (
-                my_expenses.aggregate(total=Sum("amount"))["total"] or 0
+                family_expenses.filter(scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
             )
-            shared_expense_total = expense_total
-            my_incomes = family_incomes.filter(
-                Q(received_by_id__in=user_member_ids) | Q(created_by=request.user)
+            shared_expense_total = (
+                family_expenses.filter(scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
             )
             personal_income_total = (
-                my_incomes.aggregate(total=Sum("amount"))["total"] or 0
-            ) if show_income else 0
-            shared_income_total = income_total
+                (
+                    family_incomes.filter(scope="PERSONAL").aggregate(total=Sum("amount"))["total"] or 0
+                )
+                if show_income
+                else 0
+            )
+            shared_income_total = (
+                family_incomes.filter(scope="SHARED").aggregate(total=Sum("amount"))["total"] or 0
+            )
 
         # Build recent transactions representation for backwards compatibility
         recent_tx_list = []
