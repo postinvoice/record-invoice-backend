@@ -485,29 +485,6 @@ class ExpenseView(APIView):
                 if expense_instances:
                     created_objs = Expense.objects.bulk_create(expense_instances)
                     
-                    # Create personal expense copies for paid_by users (for shared expenses where paid_by != user)
-                    personal_expenses = []
-                    for obj in created_objs:
-                        if obj.scope == ExpenseScope.SHARED and obj.paid_by and obj.paid_by != obj.user:
-                            personal_expenses.append(Expense(
-                                user=obj.paid_by,
-                                organization=obj.organization,
-                                scope=ExpenseScope.PERSONAL,
-                                family=None,
-                                paid_by=obj.paid_by,
-                                date=obj.date,
-                                category=obj.category,
-                                name=obj.name,
-                                price=obj.price,
-                                title=obj.title,
-                                remarks=obj.remarks,
-                                description=obj.description,
-                                shipping_charge=obj.shipping_charge,
-                                total_amount=obj.total_amount,
-                            ))
-                    if personal_expenses:
-                        Expense.objects.bulk_create(personal_expenses)
-                    
                     serialized_data = ExpenseSerializer(created_objs, many=True).data
                     return Response(
                         serialized_data if len(serialized_data) > 1 else (serialized_data[0] if serialized_data else "Expense Created"),
@@ -784,28 +761,6 @@ class IncomeView(APIView):
 
                 if income_instances:
                     created_objs = Income.objects.bulk_create(income_instances)
-                    
-                    # Create personal income copies for received_by users (for shared income where received_by != user)
-                    personal_incomes = []
-                    for obj in created_objs:
-                        if obj.scope == ExpenseScope.SHARED and obj.received_by and obj.received_by != obj.user:
-                            personal_incomes.append(Income(
-                                user=obj.received_by,
-                                organization=obj.organization,
-                                scope=ExpenseScope.PERSONAL,
-                                family=None,
-                                received_by=obj.received_by,
-                                date=obj.date,
-                                category=obj.category,
-                                name=obj.name,
-                                amount=obj.amount,
-                                title=obj.title,
-                                remarks=obj.remarks,
-                                description=obj.description,
-                                total_amount=obj.total_amount,
-                            ))
-                    if personal_incomes:
-                        Income.objects.bulk_create(personal_incomes)
                     
                     serialized_data = IncomeSerializer(created_objs, many=True).data
                     return Response(

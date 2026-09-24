@@ -549,20 +549,6 @@ class FamilyView(APIView):
         )
 
     def post(self, request):
-        user_email = (
-            request.user.email.strip().lower()
-            if getattr(request.user, "email", None) and request.user.email.strip()
-            else None
-        )
-        q = Q(created_by=request.user)
-        if user_email:
-            q |= Q(created_by__email__iexact=user_email)
-        if Family.objects.filter(q).exists():
-            return Response(
-                {"detail": "One email/user can create only one family account."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
         serializer = FamilySerializer(data=request.data, context={"request": request})
         serializer.is_valid(raise_exception=True)
         family = serializer.save(created_by=request.user)
@@ -1596,6 +1582,7 @@ class FamilyTransactionView(APIView):
                     serializer = FamilyIncomeSerializer(data=income_data)
                     serializer.is_valid(raise_exception=True)
                     inc_obj = serializer.save(created_by=request.user)
+
                     created_records.append(
                         {
                             "id": inc_obj.id,
@@ -1641,6 +1628,7 @@ class FamilyTransactionView(APIView):
                     serializer = FamilyExpenseSerializer(data=expense_data)
                     serializer.is_valid(raise_exception=True)
                     exp_obj = serializer.save(created_by=request.user)
+
                     created_records.append(
                         {
                             "id": exp_obj.id,
@@ -1984,18 +1972,14 @@ class FamilySummaryView(APIView):
         )
 
         if scope_filter == "personal":
-            # Personal scope: Personal incomes + Personal expenses paid by user
+            # Personal scope: Incomes/Expenses strictly paid/received by the user (regardless of scope)
             family_incomes = (
-                FamilyIncome.objects.filter(
-                    family_id__in=user_family_ids, scope="PERSONAL"
-                )
+                FamilyIncome.objects.filter(family_id__in=user_family_ids)
                 .filter(user_sum_income_receiver_q)
                 .distinct()
             )
             family_expenses = (
-                FamilyExpense.objects.filter(
-                    family_id__in=user_family_ids, scope="PERSONAL"
-                )
+                FamilyExpense.objects.filter(family_id__in=user_family_ids)
                 .filter(user_sum_expense_payer_q)
                 .distinct()
             )
@@ -2239,9 +2223,7 @@ class FamilySummaryView(APIView):
             shared_income_total = income_total
         else:
             personal_expense_total = (
-                family_expenses.filter(scope="PERSONAL").aggregate(total=Sum("amount"))[
-                    "total"
-                ]
+                family_expenses.filter(user_sum_expense_payer_q).aggregate(total=Sum("amount"))["total"]
                 or 0
             )
             shared_expense_total = (
@@ -2252,7 +2234,7 @@ class FamilySummaryView(APIView):
             )
             personal_income_total = (
                 (
-                    family_incomes.filter(scope="PERSONAL").aggregate(
+                    family_incomes.filter(user_sum_income_receiver_q).aggregate(
                         total=Sum("amount")
                     )["total"]
                     or 0
