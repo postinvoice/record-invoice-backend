@@ -121,11 +121,11 @@ DJANGO_SETTINGS_MODULE = os.environ.get("DJANGO_SETTINGS_MODULE")
 
 PROJECT_APPS = [
     "apps.account",
-    "apps.sales",
-    "apps.expense",
-    "apps.purchase",
-    "apps.finance",
-    "apps.order_management",
+    "apps.organization.sales",
+    "apps.organization.expense",
+    "apps.organization.purchase",
+    "apps.organization.finance",
+    "apps.organization.order_management",
     "apps.family",
     "apps.friends",
 ]
@@ -332,7 +332,7 @@ LOGGING = {
             "level": "INFO",
             # "filters": ["special"],
         },
-        "apps.sales.over_due_invoices": {
+        "apps.organization.sales.over_due_invoices": {
             "handlers": ["console", "over_due_invoices"],
             "propagate": False,
             "level": "INFO",

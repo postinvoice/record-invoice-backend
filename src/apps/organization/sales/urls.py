@@ -1,0 +1,71 @@
+from django.urls import path, include
+from rest_framework.routers import DefaultRouter
+from apps.organization.sales.utils.views import get_nepal_fiscal_year_api
+from apps.organization.sales.views import (
+    SalesProductView,
+    ProductView,
+    ClientView,
+    InvoiceAPIView,
+    QuotationApiView,
+    InvoicePaymentAPIView,
+    SalesPurchaseChartViewSet,
+    LedgerViewSet,
+    salesCount,
+    CreditNoteAPIView,
+    YtoClaimAPIView,
+    ClientSupprtAPIView,
+    TopClientsApiView,
+    MonthlySalesDuesOverDues,
+    MonthlyProductSales,
+    InvoiceStatusSummaryView,
+    RecentPaymentsView,
+    OrganizationListCreateView,
+    OrganizationSwitchView,
+    OrganizationArchiveView,
+    OrganizationSetPinView,
+    OrganizationEmailUpdateView,
+    ClientReportAPIView,
+)
+
+router = DefaultRouter()
+
+router.register(r"graph", SalesPurchaseChartViewSet, basename="graph")
+router.register(r"ledger", LedgerViewSet, basename="ledger")
+router.register(r"counts", salesCount, basename="counts")
+router.register(
+    r"monthly-product-sales", MonthlyProductSales, basename="monthly_product_sales"
+)
+
+urlpatterns = [
+    path("", include(router.urls)),
+    path("products/", ProductView.as_view()),
+    path("products/<int:pk>/", ProductView.as_view()),
+    path("clients/", ClientView.as_view()),
+    path("clients/<int:pk>/", ClientView.as_view()),
+    path("products/<int:pk>", ProductView.as_view()),
+    path("invoice/", InvoiceAPIView.as_view()),
+    path("quotation/", QuotationApiView.as_view()),
+    path("total-sales-product-chart/", SalesProductView.as_view()),
+    path("invoice-status-summary/", InvoiceStatusSummaryView.as_view()),
+    path("recent-payments/", RecentPaymentsView.as_view()),
+    path("invoice/<int:pk>/", InvoiceAPIView.as_view()),
+    path("payment/", InvoicePaymentAPIView.as_view()),
+    path("fiscal-year/", get_nepal_fiscal_year_api),
+    path("top-clients/", TopClientsApiView.as_view()),
+    path("monthly-sales-dues-overdues/", MonthlySalesDuesOverDues.as_view()),
+    path("client-report/", ClientReportAPIView.as_view(), name="client-report"),
+    # path("clients/", InvoicePaymentAPIView.as_view()),
+    path("credit-note/", CreditNoteAPIView.as_view()),
+    path("yto-claim/", YtoClaimAPIView.as_view()),
+    path("client-support/", ClientSupprtAPIView.as_view()),
+
+    path("organization/", OrganizationListCreateView.as_view()),
+    path("organization/<int:pk>/", OrganizationListCreateView.as_view()),
+    path("organization/<int:pk>/update/", OrganizationListCreateView.as_view()),
+    path("organization/<int:pk>/switch/", OrganizationSwitchView.as_view()),
+    path("portfolio/<int:pk>/switch/", OrganizationSwitchView.as_view()),
+    path("organization/<int:pk>/archive/", OrganizationArchiveView.as_view()),
+    path("organization/<int:pk>/delete/", OrganizationArchiveView.as_view()),
+    path("organization/<int:pk>/set-pin/", OrganizationSetPinView.as_view()),
+    path("organization/<int:pk>/email/", OrganizationEmailUpdateView.as_view()),
+]

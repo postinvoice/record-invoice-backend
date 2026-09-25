@@ -1,0 +1,3517 @@
+import base64
+import traceback
+from itertools import chain
+from apps.organization.sales.models import InvoiceProduct
+from django.shortcuts import render
+from django.http import HttpResponse
+from django.db import connection, router, transaction, IntegrityError
+from django.db.models import Sum, Q, F
+from django.db.models.functions import TruncDate, TruncMonth
+from django.core.exceptions import ObjectDoesNotExist
+
+# from apps.utils.clients_utils import decrypt_client_data
+from django.conf import settings
+
+
+from rest_framework.views import APIView
+from rest_framework.response import Response
+from rest_framework import status
+from rest_framework.exceptions import APIException
+from rest_framework.decorators import action
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.viewsets import ReadOnlyModelViewSet
+from rest_framework.exceptions import ValidationError
+
+from apps.organization.sales.emails.email_invoice import send_email
+from apps.organization.sales.emails.email_quotation import send_email as send_quotation_email
+
+
+# from apps.organization.purchase.models import PurchaseOrder, Payment as PurchasePayment
+from apps.organization.expense.models import Expense
+
+# from apps.account.utils import get_session_encryption_key
+from apps.account.models import get_active_organization, Organization
+from apps.organization.sales.models import (
+    Client,
+    Product,
+    Invoice,
+    Payment,
+    CreditNote,
+    CreditNoteProduct,
+    YtoClaim,
+    Support,
+    get_nepal_fiscal_year,
+    get_nepal_fiscal_year_from_ad,
+)
+from apps.organization.finance.models import Liability, LiabilityPayment
+from apps.organization.sales.serializers import (
+    SupportSerializer,
+    YTOSerializer,
+    ClientSerializer,
+    ProductSerializer,
+    InvoiceSerializer,
+    PaymentSerializer,
+    CreditNoteSerializer,
+    InvoiceProductGetSerializer,
+    CreditNoteProductSerializer,
+    InvoiceProductSerializer,
+)
+
+from datetime import date, timedelta, datetime
+import nepali_datetime
+
+
+def n_days_ago(n):
+    return date.today() - timedelta(days=n)
+
+
+class salesCount(ReadOnlyModelViewSet):
+
+    def list(self, request):
+        if not request.user or not request.user.is_authenticated:
+            return Response({"detail": "Authentication credentials were not provided."}, status=401)
+
+        client = request.query_params.get("client", None)
+        from_date = request.query_params.get("from_date", None)
+        to_date = request.query_params.get("to_date", None)
+
+        active_org = get_active_organization(request.user, request=request)
+        org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
+
+        def get_sales_data(filter_kwargs):
+            qs = Invoice.objects.filter(Q(**filter_kwargs) & org_filter)
+
+            return {
+                "sales": qs.aggregate(Sum("total_amount"))["total_amount__sum"],
+                "sales_count": qs.count(),
+            }
+
+        def get_receipts_data(filter_kwargs):
+            filter_kwargs_copy = filter_kwargs.copy()
+            filter_kwargs_copy.pop("client__id", None)
+            if client:
+                filter_kwargs_copy["invoice__client_id"] = client
+
+            pay_org_filter = Q(invoice__organization=active_org) if active_org else Q(invoice__user=request.user)
+            qs = Payment.objects.filter(
+                Q(**filter_kwargs_copy) & pay_org_filter
+            )
+
+            return {
+                "receipts": qs.aggregate(Sum("amount_paid"))["amount_paid__sum"],
+                "receipts_count": qs.count(),
+            }
+
+        def get_sales_dues_data(filter_kwargs):
+            qs = Invoice.objects.filter(
+                Q(**filter_kwargs) & Q(invoice_status="DUE") & org_filter
+            )
+            return {
+                "dues": qs.aggregate(Sum("due_amount"))["due_amount__sum"],
+                "dues_count": qs.count(),
+            }
+
+        def get_sales_over_dues_data(filter_kwargs):
+            qs = Invoice.objects.filter(
+                Q(**filter_kwargs) & Q(invoice_status="OVERDUE") & org_filter
+            )
+            return {
+                "over_dues": qs.aggregate(Sum("due_amount"))["due_amount__sum"],
+                "over_dues_count": qs.count(),
+            }
+
+        def get_nepal_fiscal_year():
+            today = nepali_datetime.date.today()
+            year = today.year
+            if today.month < 4:
+                return f"{year - 1}/{str(year)[-2:]}"
+            else:
+                return f"{year}/{str(year + 1)[-2:]}"
+
+        def client_date_and_fiscal_year_filter(filter_kwargs):
+            if client:
+                filter_kwargs["client__id"] = client
+            return filter_kwargs
+
+        def get_nepali_this_month_bounds():
+            import nepali_datetime
+            from datetime import timedelta
+            today_bs = nepali_datetime.date.today()
+            start_bs = nepali_datetime.date(today_bs.year, today_bs.month, 1)
+            
+            if today_bs.month == 12:
+                next_month = 1
+                next_year = today_bs.year + 1
+            else:
+                next_month = today_bs.month + 1
+                next_year = today_bs.year
+                
+            end_bs = nepali_datetime.date(next_year, next_month, 1) - timedelta(days=1)
+            return start_bs.to_datetime_date(), end_bs.to_datetime_date()
+
+        def get_nepali_fiscal_year_bounds():
+            import nepali_datetime
+            from datetime import date
+            today_bs = nepali_datetime.date.today()
+            fy_year = today_bs.year if today_bs.month >= 4 else today_bs.year - 1
+            return nepali_datetime.date(fy_year, 4, 1).to_datetime_date(), date.today()
+
+        def get_expense_data(filter_kwargs):
+            if client:
+                return {
+                    "expenses": 0.0,
+                    "expenses_count": 0,
+                }
+            filter_kwargs_copy = filter_kwargs.copy()
+            filter_kwargs_copy.pop("client__id", None)
+            if "fiscal_year" in filter_kwargs_copy:
+                filter_kwargs_copy.pop("fiscal_year")
+                if not any(k.startswith("date") for k in filter_kwargs_copy):
+                    fy_start, fy_end = get_nepali_fiscal_year_bounds()
+                    filter_kwargs_copy["date__date__gte"] = fy_start
+                    filter_kwargs_copy["date__date__lte"] = fy_end
+            qs = Expense.objects.filter(Q(**filter_kwargs_copy) & org_filter)
+            return {
+                "expenses": qs.aggregate(Sum("total_amount"))["total_amount__sum"],
+                "expenses_count": qs.count(),
+            }
+
+        start_of_month, end_of_month = get_nepali_this_month_bounds()
+
+        data = [
+            {
+                "timeframe": "Today",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date": date.today(),
+                        }
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date": date.today(),
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__date": date.today(),
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date": date.today(),
+                        }
+                    )
+                ),
+            },
+            {
+                "timeframe": "1 Week",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(7),
+                        }
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(7),
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__date__gt": n_days_ago(7),
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(7),
+                        }
+                    )
+                ),
+            },
+            {
+                "timeframe": "2 Weeks",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(14),
+                        }
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(14),
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__date__gt": n_days_ago(14),
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(14),
+                        }
+                    )
+                ),
+            },
+            {
+                "timeframe": "Last 30 Days",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(30),
+                        }
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(30),
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__date__gt": n_days_ago(30),
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(30),
+                        }
+                    )
+                ),
+            },
+            {
+                "timeframe": "3 Months",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(90),
+                        }
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(90),
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__date__gt": n_days_ago(90),
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(90),
+                        }
+                    )
+                ),
+            },
+            {
+                "timeframe": "6 Months",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(180),
+                        }
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(180),
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__date__gt": n_days_ago(180),
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(180),
+                        }
+                    )
+                ),
+            },
+            {
+                "timeframe": "1 Year",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(365),
+                        }
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(365),
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__date__gt": n_days_ago(365),
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__date__gt": n_days_ago(365),
+                        }
+                    )
+                ),
+            },
+            {
+                "timeframe": "Fiscal Year",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {"fiscal_year": get_nepal_fiscal_year()}
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {"fiscal_year": get_nepal_fiscal_year()}
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {"invoice__fiscal_year": get_nepal_fiscal_year()}
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {"fiscal_year": get_nepal_fiscal_year()}
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {"fiscal_year": get_nepal_fiscal_year()}
+                    )
+                ),
+                **get_sales_over_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {"fiscal_year": get_nepal_fiscal_year()}
+                    )
+                ),
+            },
+        ]
+        
+        if from_date and to_date:
+            from_date_cleaned = from_date.replace("/", "-")
+            to_date_cleaned = to_date.replace("/", "-")
+            from apps.utils import parse_date_range_bs_to_ad
+            start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date_cleaned, to_date_cleaned)
+            
+            data.append({
+                "timeframe": "Selected Range",
+                **get_sales_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__gte": start_datetime,
+                            "date__lte": end_datetime,
+                        }
+                    )
+                ),
+                **get_expense_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__gte": start_datetime,
+                            "date__lte": end_datetime,
+                        }
+                    )
+                ),
+                **get_receipts_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "payment_date__gte": start_datetime,
+                            "payment_date__lte": end_datetime,
+                        }
+                    )
+                ),
+                **get_sales_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__gte": start_datetime,
+                            "date__lte": end_datetime,
+                        }
+                    )
+                ),
+                **get_sales_over_dues_data(
+                    client_date_and_fiscal_year_filter(
+                        {
+                            "date__gte": start_datetime,
+                            "date__lte": end_datetime,
+                        }
+                    )
+                ),
+            })
+
+        return Response(data)
+
+
+class ClientView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk=None):
+        if settings.ENABLE_ENCRYPTION:
+            if not request.session.get("key_unlocked"):
+                return Response(
+                    {
+                        "error": "Session locked. Please unlock with password first to view encrypted data.",
+                        "unlock_required": True,
+                    },
+                    status=status.HTTP_412_PRECONDITION_FAILED,
+                )
+
+        try:
+            active_org = get_active_organization(request.user, request=request)
+            if pk:
+                # Get single client
+                if active_org:
+                    client = Client.objects.get(id=pk, organization=active_org)
+                else:
+                    client = Client.objects.get(id=pk, user=request.user)
+                # Decrypt the data
+                decrypted_data = client.decrypt_for_user(request.user, request=request)
+                return Response(
+                    decrypted_data,
+                    status=status.HTTP_200_OK,
+                )
+            else:
+                # Get all clients
+                if active_org:
+                    clients = Client.objects.filter(organization=active_org)
+                else:
+                    clients = Client.objects.filter(user=request.user)
+                serializers = ClientSerializer(clients, many=True)
+                print(clients, "clients queryset")
+                if settings.ENABLE_ENCRYPTION:
+                    decrypted_clients = []
+                    for client in clients:
+                        decrypted_data = client.decrypt_for_user(
+                            request.user, request=request
+                        )
+                        decrypted_clients.append(decrypted_data)
+
+                    return Response(
+                        decrypted_clients,
+                        status=status.HTTP_200_OK,
+                    )
+                return Response(
+                    serializers.data,
+                    status=status.HTTP_200_OK,
+                )
+
+        except Client.DoesNotExist:
+            return Response(
+                {"error": "No Client found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except Exception as e:
+            traceback.print_exc()
+            return Response(
+                {"error": f"Failed to retrieve clients: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def post(self, request):
+        if settings.ENABLE_ENCRYPTION:
+            if not request.session.get("key_unlocked"):
+                return Response(
+                    {
+                        "error": "Session locked. Please unlock with password first.",
+                        "unlock_required": True,
+                    },
+                    status=status.HTTP_412_PRECONDITION_FAILED,
+                )
+
+        # Handle both single object and array of objects
+        data_to_process = request.data
+        is_array = isinstance(request.data, list)
+
+        if not is_array:
+            data_to_process = [request.data]
+
+        serializer = ClientSerializer(
+            data=data_to_process, many=True, context={"request": request}
+        )
+
+        if serializer.is_valid():
+            instances = []
+
+            try:
+                active_org = get_active_organization(request.user, request=request)
+                with transaction.atomic():
+                    for item_data in serializer.validated_data:
+                        item_data["user"] = request.user
+                        item_data["organization"] = active_org
+                        instance = Client(**item_data)
+                        # Pass request instead of password
+                        instance.save(request=request)
+                        instances.append(instance)
+
+                return Response(
+                    serializer.data,
+                    status=status.HTTP_201_CREATED,
+                )
+
+            except Exception as e:
+                return Response(
+                    {"error": f"Failed to create clients: {str(e)}"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        else:
+            return Response(
+                {"error": "Validation failed", "details": serializer.errors},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def patch(self, request, pk=None):
+        # Check if session is unlocked
+        if settings.ENABLE_ENCRYPTION:
+            if not request.session.get("key_unlocked"):
+                return Response(
+                    {
+                        "error": "Session locked. Please unlock with password first.",
+                        "unlock_required": True,
+                    },
+                    status=status.HTTP_401_UNAUTHORIZED,
+                )
+
+        try:
+            if pk is None:
+                raise ValidationError("client_id must be provided to update")
+
+            active_org = get_active_organization(request.user, request=request)
+            if active_org:
+                client = Client.objects.get(id=pk, organization=active_org)
+            else:
+                client = Client.objects.get(id=pk, user=request.user)
+            serializer = ClientSerializer(client, data=request.data, partial=True)
+            serializer.is_valid(raise_exception=True)
+            serializer.save(user=request.user)
+
+            return Response(
+                {
+                    "error": False,
+                    "message": serializer.data,
+                    "status": status.HTTP_200_OK,
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Client.DoesNotExist:
+            return Response(
+                {
+                    "message": f"Client not found with id {pk}",
+                    "status": status.HTTP_404_NOT_FOUND,
+                },
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        except Exception as e:
+            return Response(
+                {"error": f"Update failed: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+    def delete(self, request, pk=None):
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            client = Client.objects.get(id=pk, organization=active_org)
+        else:
+            client = Client.objects.get(id=pk, user=request.user)
+        try:
+            client.delete()
+        except IntegrityError:
+            raise ValidationError("This client is linked with invoice")
+        return Response("Deleted", status=status.HTTP_200_OK)
+
+
+class UnlockSessionView(APIView):
+    def post(self, request):
+        password = request.data.get("password")
+
+        if not password:
+            return Response(
+                {"error": "Password required"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        try:
+            key_record = UserEncryptionKey.objects.get(user=request.user)
+        except ObjectDoesNotExist:
+            return Response(
+                {"error": "Encryption key not found for user"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        try:
+            actual_key = unwrap_key(key_record.wrapped_key, password, key_record.salt)
+        except Exception as e:
+            return Response(
+                {"error": f"Invalid password or decryption failed: {str(e)}"},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        # Store in session
+        request.session["encryption_key"] = base64.b64encode(actual_key).decode()
+        request.session["key_unlocked"] = True
+
+        return Response(
+            {"message": "Session unlocked successfully"},
+            status=status.HTTP_200_OK,
+        )
+
+
+class ProductView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk=None):
+        active_org = get_active_organization(request.user, request=request)
+        if pk is None:
+            if active_org:
+                units = Product.objects.filter(organization=active_org)
+            else:
+                units = Product.objects.filter(user=request.user)
+            if units:
+                serializer = ProductSerializer(units, many=True)
+                return Response(
+                    serializer.data,
+                    status=status.HTTP_200_OK,
+                )
+            else:
+                return Response(
+                    "Product Not Found",
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+        else:
+            try:
+                if active_org:
+                    unit = Product.objects.get(id=pk, organization=active_org)
+                else:
+                    unit = Product.objects.get(id=pk, user=request.user)
+                serializer = ProductSerializer(unit)
+                return Response(
+                    serializer.data,
+                    status=status.HTTP_200_OK,
+                )
+            except Product.DoesNotExist:
+                # Raised NotFound exception when the product does not exist
+                raise NotFound("Product Not Found")
+
+    def post(self, request):
+        serializer = ProductSerializer(data=request.data, many=True)
+        if serializer.is_valid():
+            try:
+                active_org = get_active_organization(request.user, request=request)
+                with transaction.atomic():
+                    serializer.save(user=request.user, organization=active_org)
+                return Response(serializer.data, status=status.HTTP_201_CREATED)
+            except IntegrityError as e:
+                return Response(
+                    {"error": "IntegrityError", "detail": str(e)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        return Response(
+            serializer.errors,
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    def patch(self, request, pk):
+        if pk is None:
+            raise ValidationError("Id is required")
+
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            product = Product.objects.get(id=pk, organization=active_org)
+        else:
+            product = Product.objects.get(id=pk, user=request.user)
+        serializer = ProductSerializer(product, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save(user=request.user)
+
+        return Response(
+            serializer.data,
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, pk):
+        if pk is None:
+            raise ValidationError("Product Id is required")
+
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            product = Product.objects.get(id=pk, organization=active_org)
+        else:
+            product = Product.objects.get(id=pk, user=request.user)
+        product.delete()
+        return Response(
+            "Deleted",
+            status=status.HTTP_200_OK,
+        )
+
+
+class InvoiceAPIView(APIView):
+    # def get_session_encryption_key(self, request):
+    #     """Get encryption key from session"""
+    #     if settings.ENABLE_ENCRYPTION:
+    #         if not request.session.get("key_unlocked"):
+    #             raise ValueError("Session not unlocked. Please provide password.")
+
+    #         key_b64 = request.session.get("encryption_key")
+    #         if not key_b64:
+    #             raise ValueError("Encryption key not found in session")
+
+    #         return base64.b64decode(key_b64)
+
+    def change_date_to_date_time(self, _date):
+        now = datetime.now().time().strftime("%H:%M:%S")
+        return f"{_date}T{now}"
+
+    def post(self, request, format=None):
+        try:
+            bill_number = request.data.get("bill_number", None)
+            if bill_number is None:
+                raise ValidationError("Bill number is required")
+
+            with transaction.atomic():
+                # VERIFY TOTAL COST AND RAISE IF ANY ERROR
+                request_data = request.data.copy()
+                __date = request_data.get("date", None)
+                if __date is None:
+                    raise ValidationError("Date is required")
+
+                request_data["date"] = self.change_date_to_date_time(__date)
+                serializer = InvoiceSerializer(data=request_data)
+
+                try:
+                    serializer.is_valid(raise_exception=True)
+                except IntegrityError as e:
+                    raise IntegrityError(e)
+
+                active_org = get_active_organization(request.user, request=request)
+                invoice = serializer.save(user=request.user, organization=active_org)
+                products = request.data.get("products", None)
+
+                if products is None:
+                    raise ValidationError("Products items are missing")
+
+                for product_data in products:
+                    product_data["invoice"] = invoice.id
+                    product_serializer = InvoiceProductSerializer(data=product_data)
+                    product_serializer.is_valid(raise_exception=True)
+                    product_serializer.save(user=request.user, organization=active_org)
+
+                if request.data["payment_status"] == "PAID":
+                    payment = Payment(
+                        invoice=invoice,
+                        amount_paid=float(request.data["total_amount"]),
+                        payment_date=request.data["date"],
+                        payment_status="PAID",
+                        payment_method=request.data["payment_method"],
+                        remarks=request.data.get("remarks", None),
+                        payment_type="invoice",
+                    )
+                    invoice.invoice_status = "PAID"
+                    payment.save()
+
+                if request.data["payment_status"] == "PARTIALLY_PAID":
+                    amount_paid = float(request.data["partial_amount"])
+                    total_amount = float(request.data["total_amount"])
+                    due_amount = float(total_amount) - float(amount_paid)
+                    invoice.due_amount = due_amount
+                    if due_amount == 0:
+                        payment_status = "PAID"
+                        invoice.invoice_status = "PAID"
+                    else:
+                        payment_status = "PARTIALLY_PAID"
+                        invoice.invoice_status = "DUE"
+                        invoice.due_amount = total_amount - amount_paid
+
+                    payment = Payment(
+                        invoice=invoice,
+                        amount_paid=amount_paid,
+                        payment_status=payment_status,
+                        payment_date=request.data["date"],
+                        payment_method=request.data.get("payment_method", None),
+                        remarks=request.data.get("remarks", None),
+                        payment_type="invoice",
+                    )
+                    payment.save()
+
+                    total_amount = request.data["total_amount"]
+
+                elif request.data["payment_status"] == "DUE":
+                    invoice.due_amount = request.data["total_amount"]
+                    invoice.invoice_status = "DUE"
+
+                invoice.save()
+                # try:
+                if invoice.client_type == "corporate":
+                    client_id_val = request_data["client"]
+                    if active_org:
+                        client_instance = Client.objects.filter(id=client_id_val, organization=active_org).first() or Client.objects.get(id=client_id_val, user=request.user)
+                    else:
+                        client_instance = Client.objects.get(id=client_id_val, user=request.user)
+                    receiver_email = (
+                        ClientSerializer(client_instance).data["email_address"],
+                    )
+                    receiver_address = ClientSerializer(client_instance).data[
+                        "address_line_1"
+                    ]
+                    receiver_name = (
+                        ClientSerializer(client_instance).data["client_name"],
+                    )
+
+                else:
+                    receiver_email = invoice.email_address
+                    receiver_address = invoice.address_line_1
+                    receiver_name = invoice.retailer_name
+
+                items = []
+                for item in request.data["products"]:
+                    product = Product.objects.get(id=item["product"])
+                    items.append({**item, "product_name": product.name})
+
+                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
+                context = {
+                    "items": items,
+                    "sender_org": sender_org_name,
+                    "receiver_org_email": receiver_email,
+                    "receiver_address": receiver_address,
+                    "receiver_name": receiver_name,
+                    "sender_name": request.user.name,
+                    "sender_add": settings.EMAIL_HOST_USER,
+                    "invoice_date": invoice.created_at,
+                    "bill_number": invoice.bill_number,
+                    "total_amount": invoice.total_amount,
+                    "shipping_charge": invoice.shipping_charge,
+                    "remarks": invoice.remarks,
+                }
+
+                if request_data.get("send_email"):
+                    send_email(**context)
+
+                return Response(
+                    {
+                        "message": "Invoice has been created",
+                        "invoice_id": invoice.pk,
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
+
+        except IntegrityError as e:
+            if "unique_bill_number_per_user" in str(e):
+                raise ValidationError("This bill number already exists.")
+            raise ValidationError(e)
+
+        except ValidationError as e:
+            return Response(
+                {"error": "ValidationError", "detail": e.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error", "detail": f"{e}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def get_invoice(self, request, type, pk=None, **kwargs):
+        try:
+            if type == "patch":
+                return Invoice.objects.get(bill_number=pk)
+            else:
+                return Invoice.objects.filter(bill_number=pk)
+        except Invoice.DoesNotExist:
+            raise
+
+    def get_invoice_product(self, invoice):
+        try:
+            return InvoiceProduct.objects.filter(
+                invoice=invoice, invoice__user=invoice.user
+            )
+        except Invoice.DoesNotExist:
+            print("invoice product")
+            raise
+
+    def get(self, request, pk=None):
+        from_date = request.query_params.get("from_date")
+        if from_date:
+            from_date = from_date.replace("/", "-")
+        to_date = request.query_params.get("to_date")
+        if to_date:
+            to_date = to_date.replace("/", "-")
+            
+        start_datetime = None
+        end_datetime = None
+        if from_date and to_date:
+            from apps.utils import parse_date_range_bs_to_ad
+            start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date, to_date)
+
+        if from_date and to_date is None:
+            raise ValidationError({"detail": "From date and To date is required"})
+            
+        active_org = get_active_organization(request.user, request=request)
+        if pk is not None:
+            filters = {"bill_number": pk}
+            if active_org:
+                filters["organization"] = active_org
+            else:
+                filters["user"] = request.user
+            if start_datetime and end_datetime:
+                filters["date__gte"] = start_datetime
+                filters["date__lte"] = end_datetime
+            invoice = Invoice.objects.get(**filters)
+            invoice_serializer = InvoiceSerializer(invoice)
+            invoice_product = self.get_invoice_product(invoice_serializer.data["id"])
+            invoice_product_serializer = InvoiceProductSerializer(
+                invoice_product, many=True
+            )
+            data = {
+                "id": invoice.id,
+                "due_date": invoice.due_date,
+                "remarks": invoice.remarks,
+                "payment_terms": invoice.payment_terms,
+                "payment_status": invoice.payment_status,
+                "bill_number": invoice.bill_number,
+                "client": ClientSerializer(invoice.client).data["client_name"],
+                "employee": None,
+                "products": invoice_product_serializer.data,
+            }
+        else:
+            client_id = request.query_params.get("client")
+            base_filters = {"organization": active_org} if active_org else {"user": request.user}
+            if start_datetime and end_datetime:
+                invoices = Invoice.objects.filter(
+                    **base_filters,
+                    date__gte=start_datetime,
+                    date__lte=end_datetime,
+                ).select_related("client")
+            else:
+                fiscal_year = request.query_params.get("fiscal_year")
+                invoices = Invoice.objects.filter(**base_filters).select_related("client")
+                if fiscal_year:
+                    if fiscal_year.lower() != "all":
+                        invoices = invoices.filter(fiscal_year=fiscal_year)
+                else:
+                    from apps.organization.sales.models import get_nepal_fiscal_year
+                    invoices = invoices.filter(fiscal_year=get_nepal_fiscal_year())
+                
+            if client_id:
+                invoices = invoices.filter(client_id=client_id)
+                
+            data = []
+
+            # Bulk fetch products and payments
+            invoice_ids = [inv.id for inv in invoices]
+            
+            all_products = InvoiceProduct.objects.filter(
+                invoice_id__in=invoice_ids
+            ).select_related("product")
+            
+            products_by_invoice = {}
+            for prod in all_products:
+                products_by_invoice.setdefault(prod.invoice_id, []).append(prod)
+
+            all_payments = Payment.objects.filter(
+                invoice_id__in=invoice_ids
+            ).order_by("payment_date", "id")
+            
+            payments_by_invoice = {}
+            for pay in all_payments:
+                payments_by_invoice.setdefault(pay.invoice_id, []).append(pay)
+
+            totals_inv_qty = {
+                item["invoice_id"]: item["total"]
+                for item in InvoiceProduct.objects.filter(invoice_id__in=invoice_ids)
+                .values("invoice_id")
+                .annotate(total=Sum("quantity"))
+            }
+
+            for invoice in invoices:
+                invoice_products = products_by_invoice.get(invoice.id, [])
+                invoice_product_serializer = InvoiceProductGetSerializer(
+                    invoice_products, many=True
+                )
+                
+                invoice_payments = payments_by_invoice.get(invoice.id, [])
+                payment_date = invoice_payments[0].payment_date if invoice_payments else None
+                client_type = invoice.client_type
+
+                if client_type == "corporate":
+                    client_instance = invoice.client
+                    client_serializer = ClientSerializer(client_instance)
+                try:
+                    payment = invoice_payments[-1] if invoice_payments else None
+                except Exception as e:
+                    print(">>>>>>>>>>>>>>>>>>>>", e)
+
+                try:
+                    _client = client_instance if invoice.client_type == "corporate" else None
+                    _contact_no = (
+                        getattr(_client, "contact_no", None)
+                        if _client
+                        else getattr(invoice, "contact_no", None)
+                    )
+                    _pan_number = (
+                        getattr(_client, "pan_number", None)
+                        if _client
+                        else getattr(invoice, "pan_number", None)
+                    )
+                    _vat_number = (
+                        getattr(_client, "vat_number", None)
+                        if _client
+                        else getattr(invoice, "vat_number", None)
+                    )
+                    _address_line_1 = (
+                        getattr(_client, "address_line_1", None)
+                        if _client
+                        else getattr(invoice, "address_line_1", None)
+                    )
+                    _email_address = (
+                        getattr(_client, "email_address", None)
+                        if _client
+                        else getattr(invoice, "email_address", None)
+                    )
+                    _latest_payment = payment
+                    _payment_method = None
+                    if _latest_payment:
+                        _pm = _latest_payment.payment_method
+                        _payment_method = _pm.value if hasattr(_pm, "value") else str(_pm) if _pm else None
+
+                    data.append(
+                        {
+                            "id": invoice.id,
+                            "date": invoice.date,
+                            "fiscal_year": invoice.fiscal_year,
+                            "due_date": invoice.due_date,
+                            "due_amount": invoice.due_amount,
+                            "remarks": invoice.remarks,
+                            "payment_terms": invoice.payment_terms,
+                            "invoice_status": invoice.invoice_status,
+                            "payment": PaymentSerializer(
+                                invoice_payments, many=True
+                            ).data,
+                            "payment_date": payment_date,
+                            "amount_paid": sum(float(pay.amount_paid) for pay in invoice_payments),
+                            "bill_number": invoice.bill_number,
+                            "client_type": invoice.client_type,
+                            "client": client_serializer.data
+                            if invoice.client_type == "corporate"
+                            else None,
+                            "retailer_name": getattr(invoice, "retailer_name", None),
+                            "address_line_1": _address_line_1,
+                            "email_address": _email_address,
+                            "contact_no": _contact_no,
+                            "pan_number": _pan_number,
+                            "vat_number": _vat_number,
+                            "payment_method": _payment_method,
+                            "bs_date": invoice.bs_date,
+                            "total_quantity": totals_inv_qty.get(invoice.id, 0),
+                            "total_amount": invoice.total_amount,
+                            "shipping_charge": getattr(invoice, "shipping_charge", 0.0) or 0.0,
+                            "delivered_by": getattr(invoice, "delivered_by", "SELF") or "SELF",
+                            "products": invoice_product_serializer.data,
+                        }
+                    )
+                except Exception as e:
+                    import traceback
+
+                    traceback.print_exc()
+                    return Response({"detail": f"{e}"})
+
+        if isinstance(data, list):
+            total_sales = sum(float(item.get("total_amount") or 0) for item in data)
+            total_due = sum(float(item.get("due_amount") or 0) for item in data)
+            total_received = sum(float(item.get("amount_paid") or 0) for item in data)
+            total_paid = total_received
+            total_delivery_self = sum(
+                float(item.get("shipping_charge") or 0)
+                for item in data
+                if item.get("delivered_by") != "OTHER"
+            )
+            total_delivery_other = sum(
+                float(item.get("shipping_charge") or 0)
+                for item in data
+                if item.get("delivered_by") == "OTHER"
+            )
+
+            summary = {
+                "total_invoices": len(data),
+                "total_sales": total_sales,
+                "total_due": total_due,
+                "total_paid": total_paid,
+                "total_received": total_received,
+                "total_delivery_self": total_delivery_self,
+                "total_delivery_other": total_delivery_other,
+            }
+
+            return Response({
+                "data": data,
+                "summary": summary,
+                "total_sales": total_sales,
+                "total_due": total_due,
+                "total_paid": total_paid,
+                "total_received": total_received,
+                "total_delivery_self": total_delivery_self,
+                "total_delivery_other": total_delivery_other,
+            })
+
+        return Response(data)
+
+    def patch(self, request, pk=None):
+        if "products" not in request.data or not isinstance(
+            request.data["products"], list
+        ):
+            return Response(
+                {"error": "No products found"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        for product_data in request.data["products"]:
+            if not all(k in product_data for k in ("product", "quantity", "rate")):
+                return Response(
+                    {"error": "Product, Quantity and Rate is required"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if float(product_data["rate"]) <= 0 or int(product_data["quantity"]) <= 0:
+                return Response(
+                    {"message": "Quantity and Rate must be greater than zero."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        try:
+            bill_number = request.data.get("bill_number", None)
+            if bill_number is None:
+                raise ValidationError("Bill Number is Required")
+
+            # with transaction.atomic(using_db):
+            with transaction.atomic():
+                # VERIFY TOTAL COST AND RAISE IF ANY ERROR
+                request_data = request.data.copy()
+
+                if "date" in request_data:
+                    today_str = request_data.get("date")
+                    now = datetime.now().time().strftime("%H:%M:%S")
+                    request_data["date"] = f"{today_str}T{now}"
+                active_org = get_active_organization(request.user, request=request)
+                if active_org:
+                    invoice = Invoice.objects.get(id=pk, organization=active_org)
+                else:
+                    invoice = Invoice.objects.get(id=pk, user=request.user)
+                serializer = InvoiceSerializer(invoice, data=request_data, partial=True)
+                try:
+                    serializer.is_valid(raise_exception=True)
+                except IntegrityError as e:
+                    raise IntegrityError(e)
+                invoice = serializer.save(user=request.user, organization=active_org)
+
+                for product_data in request.data["products"]:
+                    product_id = product_data.get("product_id", None)
+                    product_data["invoice"] = invoice.id
+                    if product_id:
+                        try:
+                            invoice_product = InvoiceProduct.objects.get(id=product_id)
+                            product_serializer = InvoiceProductSerializer(
+                                invoice_product, data=product_data, partial=True
+                            )
+                            print("invoice id is here", invoice.id)
+                            print("invoice is here", product_data["invoice"])
+
+                        except InvoiceProduct.DoesNotExist:
+                            raise ValidationError("Invalid product id")
+
+                        # invoice_product = InvoiceProduct.objects.get(id=product_id)
+                    else:
+                        product_serializer = InvoiceProductSerializer(data=product_data)
+                    product_serializer.is_valid(raise_exception=True)
+                    product_serializer.save(user=request.user, organization=active_org)
+
+                for inv_payent in request.data["payment"]:
+                    payment_id = inv_payent.get("id", None)
+                    if payment_id:
+                        try:
+                            payment = Payment.objects.get(id=payment_id)
+                        except Payment.DoesNotExist:
+                            return ValidationError("Invalid payment id")
+
+                        serializer = PaymentSerializer(
+                            payment,
+                            inv_payent,
+                            partial=True,
+                            context={"invoice_id": pk},
+                        )
+                    else:
+                        serializer = InvoiceProductSerializer(data=product_data)
+
+                    new_payments_total = sum(
+                        [float(item["amount_paid"]) for item in request_data["payment"]]
+                    )
+                    invoice_total = invoice.total_amount
+                    # existing_total = Payment.objects.filter(invoice_id=pk).aggregate(
+                    #     total=Sum("amount_paid")
+                    # )["total"]
+                    final_total = new_payments_total
+                    if final_total > invoice_total:
+                        raise ValidationError(
+                            "Payment exceeds total amount of this invoice"
+                        )
+                    if final_total == invoice_total:
+                        invoice.payment_status = "PAID"
+                    invoice.save()
+
+                    # ^^^^^^ VALIDATION ^^^^^^
+
+                    serializer.is_valid(raise_exception=True)
+                    serializer.save(user=request.user)
+
+                if request.data["payment_status"] == "PAID":
+                    try:
+                        payment_obj = Payment.objects.get(invoice_id=pk)
+                        if payment_obj is not None:
+                            new_dict = {}
+                            new_dict["amount_paid"] = float(
+                                request.data["total_amount"]
+                            )
+                            new_dict["payment_date"] = float(request.data["date"])
+                            new_dict["payment_method"] = request.data["payment_method"]
+                            new_dict["remarks"] = request.data.get("remarks", None)
+                            new_dict["invoice_type"] = "Invoice"
+                            new_dict["invoice_status"] = "PAID"
+                            serializer = PaymentSerializer(
+                                payment_obj, new_dict, partial=True
+                            )
+                            serializer.save()
+                    except Exception as e:
+                        print("Error: ", e)
+
+                if request.data["payment_status"] == "PARTIALLY_PAID":
+                    try:
+                        payment_obj = Payment.objects.get(invoice_id=pk)
+                        if payment_obj is not None:
+                            new_obj = {}
+                            amount_paid = float(request.data["partial_amount"])
+                            total_amount = float(request.data["total_amount"])
+                            payment_method = request.data.get("payment_method", None)
+                            remarks = request.data.get("remarks", None)
+                            payment_date = request.data["date"]
+                            new_obj["amount_paid"] = amount_paid
+                            new_obj["total_amount"] = total_amount
+                            new_obj["payment_date"] = payment_date
+                            new_obj["payment_method"] = payment_method
+                            new_obj["remarks"] = remarks
+                            payment = PaymentSerializer(
+                                payment_obj, new_dict, partial=True
+                            )
+                            payment.save()
+
+                        total_amount = request.data["total_amount"]
+                    except Exception as e:
+                        print("Error: ", e)
+
+                elif request.data["payment_status"] == "DUE":
+                    invoice.invoice_status = "DUE"
+                total_amount_paid = (
+                    Payment.objects.filter(invoice_id=pk)
+                    .aggregate(total_paid_amount=Sum("amount_paid"))
+                    .get("total_paid_amount")
+                ) or 0
+                invoice.due_amount = invoice.total_amount - total_amount_paid
+                if invoice.total_amount == total_amount_paid:
+                    invoice.invoice_status = "PAID"
+                else:
+                    invoice.invoice_status = "DUE"
+                invoice.save()
+
+                if invoice.client_type == "corporate":
+                    client_id_val = request_data["client"]
+                    if active_org:
+                        client_instance = Client.objects.filter(id=client_id_val, organization=active_org).first() or Client.objects.get(id=client_id_val, user=request.user)
+                    else:
+                        client_instance = Client.objects.get(id=client_id_val, user=request.user)
+                    receiver_email = (
+                        ClientSerializer(client_instance).data["email_address"],
+                    )
+                    receiver_address = ClientSerializer(client_instance).data[
+                        "address_line_1"
+                    ]
+                    receiver_name = (
+                        ClientSerializer(client_instance).data["client_name"],
+                    )
+
+                else:
+                    receiver_email = invoice.email_address
+                    receiver_address = invoice.address_line_1
+                    receiver_name = invoice.retailer_name
+
+                items = []
+                for item in request.data["products"]:
+                    product = Product.objects.get(id=item["product"])
+                    items.append({**item, "product_name": product.name})
+
+                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
+                context = {
+                    "items": items,
+                    "sender_org": sender_org_name,
+                    "receiver_org_email": receiver_email,
+                    "receiver_address": receiver_address,
+                    "receiver_name": receiver_name,
+                    "sender_name": request.user.name,
+                    "sender_add": settings.EMAIL_HOST_USER,
+                    "invoice_date": invoice.created_at,
+                    "bill_number": invoice.bill_number,
+                    "total_amount": invoice.total_amount,
+                    "shipping_charge": invoice.shipping_charge,
+                    "remarks": invoice.remarks,
+                }
+
+                if request_data.get("send_email"):
+                    send_email(**context)
+
+                # except Exception as e:
+                #     import traceback
+
+                #     traceback.print_exc()
+                #     print("Error sending Email", e)
+
+                return Response(
+                    {
+                        "message": "Invoice has been Updated",
+                        "invoice_id": invoice.pk,
+                    },
+                    status=status.HTTP_200_OK,
+                )
+
+        except IntegrityError as e:
+            if "unique_bill_number_per_user" in str(e):
+                raise ValidationError("This bill number already exists.")
+
+            return Response(
+                {"error": "IntegrityError", "detail": str(e)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except ValidationError as e:
+            return Response(
+                {"error": "ValidationError", "detail": e.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error", "detail": f"{e}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+    def delete(self, request, pk=None):
+        if pk is None:
+            raise ValidationError("Invoice ID is required")
+
+        if not request.user.is_authenticated:
+            return Response(
+                {"detail": "Authentication credentials were not provided."},
+                status=status.HTTP_401_UNAUTHORIZED,
+            )
+
+        try:
+            active_org = get_active_organization(request.user, request=request)
+            if active_org:
+                invoice = Invoice.objects.get(id=pk, organization=active_org)
+            else:
+                invoice = Invoice.objects.get(id=pk, user=request.user)
+            invoice.delete()
+            return Response("Deleted", status=status.HTTP_200_OK)
+        
+        except Invoice.DoesNotExist:
+            return Response(
+                {"error": "Invoice not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        
+        except Exception as e:
+            return Response(
+                {"error": f"Failed to delete invoice: {str(e)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+
+
+class QuotationApiView(APIView):
+    def post(self, request, format=None):
+        if "products" not in request.data or not isinstance(
+            request.data["products"], list
+        ):
+            return Response(
+                {"error": "No products found"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Validate product entries first
+        for product_data in request.data["products"]:
+            if not all(k in product_data for k in ("product", "quantity", "rate")):
+                return Response(
+                    {"error": "Product, Quantity and Rate is required"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if float(product_data["rate"]) <= 0 or int(product_data["quantity"]) <= 0:
+                return Response(
+                    {"message": "Quantity and Rate must be greater than zero."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        try:
+            with transaction.atomic():
+                # VERIFY TOTAL COST AND RAISE IF ANY ERROR
+                request_data = request.data.copy()
+                if "date" in request_data:
+                    today_str = request_data.get("date")
+                    now = datetime.now().time().strftime("%H:%M:%S")
+                    request_data["date"] = f"{today_str}T{now}"
+
+                # try:
+                if request_data.get("client_type") == "corporate":
+                    active_org = get_active_organization(request.user, request=request)
+                    client_id_val = request_data["client"]
+                    if active_org:
+                        client_instance = Client.objects.filter(id=client_id_val, organization=active_org).first() or Client.objects.get(id=client_id_val, user=request.user)
+                    else:
+                        client_instance = Client.objects.get(id=client_id_val, user=request.user)
+                    receiver_email = (
+                        ClientSerializer(client_instance).data["email_address"],
+                    )
+                    receiver_address = ClientSerializer(client_instance).data[
+                        "address_line_1"
+                    ]
+                    receiver_name = (
+                        ClientSerializer(client_instance).data["client_name"],
+                    )
+
+                else:
+                    receiver_email = request_data.get("email_address")
+                    receiver_address = request_data.get("address_line_1")
+                    receiver_name = request_data.get("retailer_name")
+
+                items = []
+                for item in request.data["products"]:
+                    product = Product.objects.get(id=item["product"])
+                    items.append({**item, "product_name": product.name})
+
+                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
+                context = {
+                    "items": items,
+                    "sender_org": sender_org_name,
+                    "receiver_org_email": receiver_email,
+                    "receiver_address": receiver_address,
+                    "receiver_name": receiver_name,
+                    "sender_name": request.user.name,
+                    "sender_add": settings.EMAIL_HOST_USER,
+                    "quotation_date": request_data.get("date"),
+                    "total_amount": request_data.get("total_amount"),
+                    "shipping_charge": request_data.get("shipping_charge"),
+                    "remarks": request_data.get("remarks"),
+                }
+
+                if request_data.get("send_email"):
+                    send_quotation_email(**context)
+
+                from apps.organization.sales.utils.report_utils import generate_quotation_pdf
+                pdf_bytes = generate_quotation_pdf(context)
+
+                export_format = (request.query_params.get("export") or request_data.get("export") or "pdf").lower()
+                if export_format == "json":
+                    return Response(
+                        {"message": "Quotation created successfully.", "context": context},
+                        status=status.HTTP_200_OK,
+                    )
+
+                response = HttpResponse(pdf_bytes, content_type="application/pdf")
+                response["Content-Disposition"] = 'attachment; filename="Price_Quotation.pdf"'
+                return response
+
+        except IntegrityError as e:
+            if "unique_bill_number_per_user" in str(e):
+                raise ValidationError("This bill number already exists.")
+
+            return Response(
+                {"error": "IntegrityError", "detail": str(e)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except ValidationError as e:
+            return Response(
+                {"error": "ValidationError", "detail": e.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error", "detail": f"{e}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class InvoicePaymentAPIView(APIView):
+    @staticmethod
+    def get_nepal_fiscal_year_from_ad(ad_date):
+        bs_date = nepali_datetime.date.from_datetime_date(ad_date.date())
+        year = bs_date.year
+        month = bs_date.month
+
+        if month < 4:  # Before Shrawan (BS month 4)
+            return f"{year - 1}/{str(year)[-2:]}"
+        return f"{year}/{str(year + 1)[-2:]}"
+
+    def post(self, request):
+        invoice_id = request.data.get("id")
+        payment_method = request.data.get("payment_method")
+        amount_paid = float(request.data.get("amount_paid", 0))
+
+        if not payment_method:
+            raise ValidationError({"message": "Payment Method is Required"})
+        if not invoice_id:
+            raise ValidationError({"message": "Invoice ID is Required"})
+
+        try:
+            invoice = Invoice.objects.get(id=invoice_id)
+        except Invoice.DoesNotExist:
+            raise ValidationError({"message": "Invoice not found"})
+
+        complete_payment = (
+            invoice.total_amount == amount_paid or invoice.due_amount == amount_paid
+        )
+        partially_or_fully = None
+        due_amount = invoice.due_amount
+
+        if not complete_payment:
+            if invoice.invoice_status in ["DUE", "OVERDUE"]:
+                if amount_paid > invoice.due_amount:
+                    raise ValidationError("Amount Paid is more than Due Amount")
+                date_string = request.data.get("payment_date")
+                string_format = "%Y-%m-%d"
+
+                serializer_map = {
+                    "CREDIT_NOTE": CreditNoteSerializer,
+                    "YTO": YTOSerializer,
+                    "SUPPORT": SupportSerializer,
+                }
+
+                if payment_method in serializer_map:
+                    data = {
+                        "invoice": invoice.id,
+                        "client": invoice.client.id,
+                        "total_amount": amount_paid,
+                        "credit_note_no": request.data.get("credit_note_no"),
+                        "fiscal_year": datetime.strptime(
+                            date_string, string_format
+                        ).date(),
+                        "date_issued": request.data.get("payment_date"),
+                        "reason": request.data.get("reason"),
+                        "description": request.data.get("description"),
+                    }
+
+                    serializer_class = serializer_map[payment_method]
+                    serializer = serializer_class(data=data)
+                    try:
+                        serializer.is_valid(raise_exception=True)
+                        serializer.save(user=request.user)
+                    except Exception as e:
+                        return Response(
+                            {"detail": str(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        )
+
+                due_amount -= amount_paid
+                partially_or_fully = "PARTIALLY_PAID"
+
+        else:
+            if invoice.invoice_status in ["DUE", "OVERDUE"]:
+                date_string = request.data.get("payment_date")
+                string_format = "%Y-%m-%d"
+
+                serializer_map = {
+                    "CREDIT_NOTE": CreditNoteSerializer,
+                    "YTO": YTOSerializer,
+                    "SUPPORT": SupportSerializer,
+                }
+
+                if payment_method in serializer_map:
+                    data = {
+                        "invoice": invoice.id,
+                        "client": invoice.client.id,
+                        "total_amount": amount_paid,
+                        "credit_note_no": request.data.get("credit_note_no"),
+                        "fiscal_year": datetime.strptime(
+                            date_string, string_format
+                        ).date(),
+                        "date_issued": request.data.get("payment_date"),
+                        "reason": request.data.get("reason"),
+                        "description": request.data.get("description"),
+                    }
+
+                    serializer_class = serializer_map[payment_method]
+                    serializer = serializer_class(data=data)
+                    try:
+                        serializer.is_valid(raise_exception=True)
+                        serializer.save(user=request.user)
+                        due_amount -= amount_paid
+                    except Exception as e:
+                        return Response(
+                            {"detail": str(e)},
+                            status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+                        )
+
+            if invoice.total_amount == amount_paid:
+                due_amount = invoice.total_amount - amount_paid
+            elif invoice.due_amount == amount_paid:
+                due_amount = invoice.due_amount - amount_paid
+
+            partially_or_fully = "PAID"
+            invoice.invoice_status = "PAID"
+
+        # Save payment
+        try:
+            payment = Payment.objects.create(
+                invoice=invoice,
+                amount_paid=amount_paid,
+                payment_status=partially_or_fully,
+                payment_date=request.data["payment_date"],
+                payment_method=payment_method,
+                remarks=request.data.get("remarks"),
+            )
+        except Exception as e:
+            return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
+
+        invoice.due_amount = due_amount
+        invoice.save()
+
+        # Response
+        data = {
+            "id": invoice.id,
+            "amount_paid": invoice.total_paid_amount,
+            "invoice_status": invoice.invoice_status,
+            "due_amount": invoice.due_amount,
+            "payment_status": payment.payment_status,
+            "payment_date": payment.payment_date,
+        }
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class SalesPurchaseChartViewSet(ReadOnlyModelViewSet):
+    @action(detail=False, methods=["get"])
+    def daily(self, request):
+        return self.get_aggregated_data(request, period="daily")
+
+    @action(detail=False, methods=["get"])
+    def monthly(self, request):
+        return self.get_aggregated_data(request, period="monthly")
+
+    def get_aggregated_data(self, request, period):
+        trunc = TruncDate if period == "daily" else TruncMonth
+        client = request.query_params.get("client")
+
+        active_org = get_active_organization(request.user, request=request)
+        invoice_filters = {"organization": active_org} if active_org else {"user": request.user}
+        purchase_filters = {"organization": active_org} if active_org else {"user": request.user}
+        expense_filters = {"organization": active_org} if active_org else {"user": request.user}
+
+        if client:
+            invoice_filters["client"] = client
+            # purchase_filters["purchase__client"] = client
+
+        try:
+            sales = (
+                Invoice.objects.filter(**invoice_filters)
+                .annotate(period=trunc("date"))
+                .values("period")
+                .annotate(sales=Sum(("total_amount")))
+                .order_by("period")
+            )
+            # sales = self.get_days_by_batched(sales)
+
+            purchase = (
+                PurchaseOrder.objects.filter(**purchase_filters)
+                .annotate(period=trunc("date"))
+                .values("period")
+                .annotate(purchase=Sum(("total_amount")))
+                .order_by("period")
+            )
+
+            expense = (
+                Expense.objects.filter(**expense_filters)
+                .annotate(period=trunc("date"))
+                .values("period")
+                .annotate(expense=Sum(("total_amount")))
+                .order_by("period")
+            )
+
+            return Response({"sales": sales, "purchase": purchase, "expense": expense})
+
+        except Exception as e:
+            return Response(
+                {"detail": f"{e}"}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
+
+
+class LedgerViewSet(ReadOnlyModelViewSet):
+    def list(self, request):
+        client_id = request.query_params.get("client_id", None)
+        from_date = request.query_params.get("from_date").replace("/", "-")
+        to_date = request.query_params.get("to_date").replace("/", "-")
+        active_org = get_active_organization(request.user, request=request)
+
+        if client_id:
+            org_filter_inv = {"organization": active_org} if active_org else {"user": request.user}
+            invoice_qs = Invoice.objects.filter(
+                client_id=client_id, date__range=[from_date, to_date], **org_filter_inv
+            )
+            pay_org_filter = {"invoice__organization": active_org} if active_org else {"invoice__user": request.user}
+            payment_qs = Payment.objects.filter(
+                invoice__client_id=client_id, payment_date__range=[from_date, to_date], **pay_org_filter
+            )
+            credit_note_qs = CreditNote.objects.filter(
+                client_id=client_id, date_issued__range=[from_date, to_date], **org_filter_inv
+            )
+
+            client_obj = Client.objects.filter(id=client_id).first()
+            if client_obj:
+                org_filter_liab = {"organization": active_org} if active_org else {"user": request.user}
+                liability_qs = Liability.objects.filter(
+                    Q(party__name=client_obj.client_name) | Q(lender_name=client_obj.client_name),
+                    **org_filter_liab
+                ).filter(
+                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                )
+                pay_liab_org_filter = {"liability__organization": active_org} if active_org else {"liability__user": request.user}
+                liability_payment_qs = LiabilityPayment.objects.filter(
+                    Q(liability__party__name=client_obj.client_name) | Q(liability__lender_name=client_obj.client_name),
+                    payment_date__range=[from_date, to_date],
+                    **pay_liab_org_filter
+                )
+            else:
+                liability_qs = Liability.objects.none()
+                liability_payment_qs = LiabilityPayment.objects.none()
+        else:
+            if active_org:
+                invoice_qs = Invoice.objects.filter(
+                    organization=active_org, date__date__range=[from_date, to_date]
+                )
+                payment_qs = Payment.objects.filter(
+                    invoice__organization=active_org,
+                    payment_date__date__range=[from_date, to_date],
+                )
+                credit_note_qs = CreditNote.objects.filter(
+                    organization=active_org, date_issued__range=[from_date, to_date]
+                )
+                liability_qs = Liability.objects.filter(
+                    organization=active_org
+                ).filter(
+                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                )
+                liability_payment_qs = LiabilityPayment.objects.filter(
+                    liability__organization=active_org,
+                    payment_date__range=[from_date, to_date],
+                )
+            else:
+                invoice_qs = Invoice.objects.filter(
+                    user=request.user, date__date__range=[from_date, to_date]
+                )
+                payment_qs = Payment.objects.filter(
+                    invoice__user=request.user,
+                    payment_date__date__range=[from_date, to_date],
+                )
+                credit_note_qs = CreditNote.objects.filter(
+                    user=request.user, date_issued__range=[from_date, to_date]
+                )
+                liability_qs = Liability.objects.filter(
+                    user=request.user
+                ).filter(
+                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                )
+                liability_payment_qs = LiabilityPayment.objects.filter(
+                    liability__user=request.user,
+                    payment_date__range=[from_date, to_date],
+                )
+
+        # Assign ledger type
+        for inv in invoice_qs:
+            inv.ledger_type = "debit"
+        for pay in payment_qs:
+            pay.ledger_type = "credit"
+        for cn in credit_note_qs:
+            cn.ledger_type = "credit"
+        for liab in liability_qs:
+            liab.ledger_type = "credit"
+        for liab_pay in liability_payment_qs:
+            liab_pay.ledger_type = "debit"
+
+        # Function to get naive datetime for sorting
+        def get_naive_datetime(obj):
+            dt = (
+                getattr(obj, "date", None)
+                or getattr(obj, "payment_date", None)
+                or getattr(obj, "date_issued", None)
+                or getattr(obj, "start_date", None)
+                or getattr(obj, "created_at", None)
+            )
+            if dt is None:
+                return datetime.min
+            if isinstance(dt, datetime):
+                return dt.replace(tzinfo=None)
+            # dt is a date
+            return datetime(dt.year, dt.month, dt.day)
+
+        combined_qs = sorted(
+            chain(invoice_qs, payment_qs, credit_note_qs, liability_qs, liability_payment_qs),
+            key=get_naive_datetime,
+        )
+
+        if not combined_qs:
+            return Response({"detail": "No ledger entries found."}, status=204)
+
+        ledger = []
+        for obj in combined_qs:
+            if isinstance(obj, Invoice):
+                serializer = InvoiceSerializer(obj)
+                data = serializer.data
+                data["transaction_type"] = "debit"
+                data["transaction_date"] = obj.date
+                client_name = (
+                    obj.retailer_name
+                    if obj.client_type == "retailer"
+                    else (obj.client.client_name if obj.client else "UNKNOWN")
+                )
+                data["client_name"] = client_name
+                data["payment_status"] = "-"
+                if obj.total_amount == obj.total_paid_amount:
+                    data["description"] = "This Invoice is fully paid"
+                else:
+                    data["description"] = "This Invoice has due"
+                ledger.append(data)
+
+            elif isinstance(obj, Payment):
+                serializer = PaymentSerializer(obj)
+                data = serializer.data
+                data["transaction_type"] = "credit"
+                data["transaction_date"] = obj.payment_date
+                data["bill_number"] = (
+                    obj.invoice.bill_number if obj.invoice else "UNKNOWN"
+                )
+                data["fiscal_year"] = (
+                    obj.invoice.fiscal_year if obj.invoice else "UNKNOWN"
+                )
+                data["client_name"] = (
+                    obj.invoice.retailer_name
+                    if obj.invoice and obj.invoice.client_type == "retailer"
+                    else (obj.invoice.client.client_name if obj.invoice and obj.invoice.client else "UNKNOWN")
+                )
+                data["payment_status"] = obj.payment_status
+                if obj.payment_method == "CREDIT_NOTE":
+                    data["description"] = "Credit Note"
+                elif obj.payment_method == "YTO":
+                    data["description"] = "YTO"
+                else:
+                    data["description"] = "Payment Made"
+                ledger.append(data)
+
+            elif isinstance(obj, CreditNote):
+                serializer = CreditNoteSerializer(obj, context={"request": request})
+                data = serializer.data
+                data["transaction_type"] = "credit"
+                data["transaction_date"] = obj.date_issued
+                data["bill_number"] = (
+                    obj.invoice.bill_number if obj.invoice else obj.credit_note_no
+                )
+                data["fiscal_year"] = (
+                    obj.invoice.fiscal_year if obj.invoice else obj.fiscal_year
+                )
+                if obj.invoice:
+                    data["client_name"] = (
+                        obj.invoice.retailer_name
+                        if obj.invoice.client_type == "retailer"
+                        else (obj.invoice.client.client_name if obj.invoice.client else "UNKNOWN")
+                    )
+                else:
+                    data["client_name"] = obj.client.client_name if obj.client else "UNKNOWN"
+                data["payment_status"] = "CREDIT_NOTE"
+                ledger.append(data)
+
+            elif isinstance(obj, Liability):
+                tx_date = obj.start_date or (obj.created_at.date() if obj.created_at else date.today())
+                fiscal_year = get_nepal_fiscal_year_from_ad(tx_date)
+                client_name = obj.lender_name or (obj.party.name if obj.party else "Liability")
+                data = {
+                    "id": obj.id,
+                    "bill_number": f"LIAB-{obj.id}",
+                    "total_amount": float(obj.principal_amount),
+                    "amount_paid": float(obj.principal_amount),
+                    "fiscal_year": fiscal_year,
+                    "transaction_type": "credit",
+                    "transaction_date": str(tx_date),
+                    "client_name": client_name,
+                    "payment_status": "LIABILITY",
+                    "description": f"Liability ({obj.get_liability_type_display()}): {obj.name}",
+                }
+                ledger.append(data)
+
+            elif isinstance(obj, LiabilityPayment):
+                tx_date = obj.payment_date
+                fiscal_year = get_nepal_fiscal_year_from_ad(tx_date)
+                client_name = obj.liability.lender_name or (obj.liability.party.name if obj.liability.party else "Liability")
+                data = {
+                    "id": obj.id,
+                    "bill_number": f"LPAY-{obj.id}",
+                    "total_amount": float(obj.amount),
+                    "amount_paid": float(obj.amount),
+                    "fiscal_year": fiscal_year,
+                    "transaction_type": "debit",
+                    "transaction_date": str(tx_date),
+                    "client_name": client_name,
+                    "payment_status": "LIABILITY_PAYMENT",
+                    "description": f"Liability Payment: {obj.liability.name} ({obj.get_payment_method_display()})",
+                }
+                ledger.append(data)
+
+        return Response(ledger)
+
+    @action(detail=False, methods=["get"], url_path="export-pdf")
+    def export_pdf(self, request):
+        from apps.organization.sales.utils.report_utils import generate_ledger_pdf
+
+        response = self.list(request)
+        if response.status_code != 200:
+            return response
+
+        ledger_data = response.data
+        if not ledger_data or not isinstance(ledger_data, list):
+            return Response({"detail": "No ledger entries to export."}, status=status.HTTP_400_BAD_REQUEST)
+
+        # Re-sort chronologically oldest first to calculate running balance correctly
+        sorted_entries = sorted(
+            ledger_data,
+            key=lambda x: str(x.get("transaction_date") or "")
+        )
+
+        balance = 0.0
+        tot_debit = 0.0
+        tot_credit = 0.0
+
+        computed_entries = []
+        for entry in sorted_entries:
+            tx_type = entry.get("transaction_type")
+            debit = float(entry.get("total_amount") or 0) if tx_type == "debit" else 0.0
+            credit = float(entry.get("amount_paid") or 0) if tx_type == "credit" else 0.0
+
+            tot_debit += debit
+            tot_credit += credit
+            balance += (debit - credit)
+
+            entry_copy = dict(entry)
+            entry_copy["balance"] = balance
+            computed_entries.append(entry_copy)
+
+        # Re-sort descending (newest first) for document display
+        computed_entries.sort(key=lambda x: str(x.get("transaction_date") or ""), reverse=True)
+
+        client_id = request.query_params.get("client_id", None)
+        active_org = get_active_organization(request.user, request=request)
+        org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
+
+        client_info = {}
+        if client_id:
+            try:
+                c_obj = Client.objects.get(Q(id=client_id) & org_filter)
+                client_info = {
+                    "id": c_obj.id,
+                    "client_name": c_obj.client_name,
+                    "contact_no": c_obj.contact_no,
+                    "email_address": c_obj.email_address,
+                    "address_line_1": c_obj.address_line_1,
+                    "pan_number": c_obj.pan_number,
+                    "vat_number": c_obj.vat_number,
+                }
+            except Client.DoesNotExist:
+                client_info = {"client_name": "Selected Client"}
+        else:
+            client_info = {"client_name": "All Parties"}
+
+        date_range = {
+            "from_date": request.query_params.get("from_date", "N/A"),
+            "to_date": request.query_params.get("to_date", "N/A"),
+        }
+
+        summary = {
+            "total_debit": round(tot_debit, 2),
+            "total_credit": round(tot_credit, 2),
+            "net_balance": round(balance, 2),
+        }
+
+        org_name = active_org.organization_name if active_org else "My Business"
+
+        pdf_bytes = generate_ledger_pdf(computed_entries, client_info, date_range, summary, org_name)
+
+        resp = HttpResponse(pdf_bytes, content_type="application/pdf")
+        filename = f"Statement_of_Account_{date_range['from_date']}_to_{date_range['to_date']}.pdf"
+        resp["Content-Disposition"] = f'attachment; filename="{filename}"'
+        return resp
+
+
+
+class SalesProductView(APIView):
+    def get(self, request):
+        client = request.query_params.get("client", None)
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            filter_kwargs = {"invoice__organization": active_org}
+        else:
+            filter_kwargs = {"user": request.user}
+        if client:
+            filter_kwargs["invoice__client__id"] = client
+        queryset = InvoiceProduct.objects.filter(**filter_kwargs)
+
+        # values(product__name).anno... In response, product__name aaucha
+        # Rename Gareko product = F("product__name")
+        try:
+            data = (
+                # __date this does not extract just date while grouping
+                queryset.annotate(
+                    period=TruncDate("invoice__date")
+                )  # extract just the date
+                .values(
+                    "period",
+                    product_name=F("product__name"),
+                )
+                .annotate(count=Sum("quantity"))
+                # .annotate(
+                #     row_number=Window(
+                #         expression=RowNumber(),
+                #         order_by=F("count").desc(),
+                #     )
+                # )
+                # .filter(row_number__lte=4)
+                .order_by("period")
+            )
+        except Exception as e:
+            traceback.print_exc()
+            return Response(repr(e), status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+        return Response(data, status=status.HTTP_200_OK)
+
+
+class InvoiceStatusSummaryView(APIView):
+    """
+    GET /api/sales/invoice-status-summary/   — Paid / partial / due / overdue
+    breakdown for the dashboard, scoped to the authenticated user's data.
+
+    Supports query params:
+        ?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD
+        ?client=<id>
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            from django.db.models import Sum as _Sum
+            from apps.account.models import get_active_organization
+            from apps.utils import parse_date_range_bs_to_ad
+
+            active_org = get_active_organization(request.user, request=request)
+            org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
+
+            client = request.query_params.get("client")
+            from_date_str = request.query_params.get("from_date")
+            to_date_str = request.query_params.get("to_date")
+
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+
+            qs = Invoice.objects.filter(org_filter)
+            if client and str(client).isdigit():
+                qs = qs.filter(client_id=int(client))
+            if from_datetime:
+                qs = qs.filter(date__gte=from_datetime)
+            if to_datetime:
+                qs = qs.filter(date__lte=to_datetime)
+
+            invoices = list(
+                qs.annotate(_paid=_Sum("payment__amount_paid")).select_related("client")
+            )
+
+            result = {
+                "total": {"count": 0, "amount": 0.0},
+                "paid": {"count": 0, "amount": 0.0},
+                "partial": {"count": 0, "amount": 0.0},
+                "due": {"count": 0, "amount": 0.0},
+                "overdue": {"count": 0, "amount": 0.0},
+            }
+            today = date.today()
+
+            for inv in invoices:
+                total = float(inv.total_amount or 0)
+                paid = float(inv._paid or 0) if inv._paid else 0.0
+                due = inv.due_amount
+                due_amt = float(due) if due is not None else max(0.0, total - paid)
+                is_overdue = inv.invoice_status == "OVERDUE" or (
+                    inv.due_date and inv.due_date < today and due_amt > 0
+                )
+
+                result["total"]["count"] += 1
+                result["total"]["amount"] += total
+
+                if due_amt <= 0:
+                    result["paid"]["count"] += 1
+                    result["paid"]["amount"] += total
+                elif is_overdue:
+                    result["overdue"]["count"] += 1
+                    result["overdue"]["amount"] += due_amt
+                elif inv.invoice_status == "PARTIALLY_PAID" or paid > 0:
+                    result["partial"]["count"] += 1
+                    result["partial"]["amount"] += due_amt
+                else:
+                    result["due"]["count"] += 1
+                    result["due"]["amount"] += due_amt
+
+            outstanding = (
+                result["partial"]["amount"]
+                + result["due"]["amount"]
+                + result["overdue"]["amount"]
+            )
+            unpaid_count = (
+                result["partial"]["count"]
+                + result["due"]["count"]
+                + result["overdue"]["count"]
+            )
+
+            def rounded(bucket):
+                return {
+                    "count": bucket["count"],
+                    "amount": round(bucket["amount"], 2),
+                }
+
+            return Response(
+                {
+                    "total": rounded(result["total"]),
+                    "paid": rounded(result["paid"]),
+                    "partial": rounded(result["partial"]),
+                    "due": rounded(result["due"]),
+                    "overdue": rounded(result["overdue"]),
+                    "outstanding": round(outstanding, 2),
+                    "unpaid": {
+                        "count": unpaid_count,
+                        "amount": round(outstanding, 2),
+                    },
+                },
+                status=status.HTTP_200_OK,
+            )
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class RecentPaymentsView(APIView):
+    """
+    GET /api/sales/recent-payments/   — Latest payment records for the dashboard.
+
+    Supports query params:
+        ?from_date=YYYY-MM-DD&to_date=YYYY-MM-DD
+        ?client=<id>
+        ?limit=<int>
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        try:
+            from apps.account.models import get_active_organization
+            from apps.utils import parse_date_range_bs_to_ad
+
+            active_org = get_active_organization(request.user, request=request)
+            pay_org_filter = (
+                Q(invoice__organization=active_org)
+                if active_org
+                else Q(invoice__user=request.user)
+            )
+
+            client = request.query_params.get("client")
+            from_date_str = request.query_params.get("from_date")
+            to_date_str = request.query_params.get("to_date")
+            try:
+                limit = max(1, min(50, int(request.query_params.get("limit", 8))))
+            except (TypeError, ValueError):
+                limit = 8
+
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+
+            qs = Payment.objects.filter(pay_org_filter).select_related("invoice__client")
+            if client and str(client).isdigit():
+                qs = qs.filter(invoice__client_id=int(client))
+            if from_datetime:
+                qs = qs.filter(payment_date__gte=from_datetime)
+            if to_datetime:
+                qs = qs.filter(payment_date__lte=to_datetime)
+
+            payments = qs.order_by("-payment_date")[:limit]
+
+            data = []
+            for p in payments:
+                inv = p.invoice
+                client_name = None
+                if inv:
+                    if getattr(inv, "client", None):
+                        client_name = inv.client.client_name
+                    else:
+                        client_name = inv.retailer_name
+                data.append(
+                    {
+                        "id": p.id,
+                        "invoice_id": inv.id if inv else None,
+                        "bill_number": inv.bill_number if inv else None,
+                        "client_name": client_name,
+                        "date": p.payment_date,
+                        "method": p.payment_method,
+                        "amount": p.amount_paid,
+                        "status": p.payment_status,
+                    }
+                )
+
+            return Response(data, status=status.HTTP_200_OK)
+        except Exception:
+            import traceback
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class CreditNoteAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            credit_notes = CreditNote.objects.filter(organization=active_org)
+        else:
+            credit_notes = CreditNote.objects.filter(user=request.user)
+        serializer = CreditNoteSerializer(
+            credit_notes, many=True, context={"request": request}
+        )
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def post(self, request, format=None):
+        if "products" not in request.data or not isinstance(
+            request.data["products"], list
+        ):
+            return Response(
+                {"error": "No products found"}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        # Validate product entries first
+        for product_data in request.data["products"]:
+            if not all(k in product_data for k in ("product", "quantity", "price")):
+                return Response(
+                    {"error": "Product, Quantity and Price is required"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if float(product_data["price"]) <= 0 or int(product_data["quantity"]) <= 0:
+                return Response(
+                    {"message": "Quantity and price must be greater than zero."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        try:
+            with transaction.atomic():
+                # VERIFY TOTAL COST AND RAISE IF ANY ERROR
+                products = request.data.get("products", [])
+                calc_total = sum(
+                    float(p.get("quantity", 0)) * float(p.get("price", 0))
+                    for p in products
+                )
+
+                request_data = request.data.copy()
+                if (
+                    "total_amount" not in request_data
+                    or not request_data["total_amount"]
+                ):
+                    request_data["total_amount"] = calc_total
+
+                if "date" in request_data:
+                    today_str = request_data.get("date")
+                    now = datetime.now().time().strftime("%H:%M:%S")
+                    request_data["date_issued"] = f"{today_str}T{now}"
+
+                serializer = CreditNoteSerializer(
+                    data=request_data, context={"request": request}
+                )
+                serializer.is_valid(raise_exception=True)
+
+                active_org = get_active_organization(request.user, request=request)
+                credit_note = serializer.save(user=request.user, organization=active_org)
+
+                for product_data in request.data["products"]:
+                    product_data["credit_note"] = credit_note.id
+                    product_serializer = CreditNoteProductSerializer(
+                        data=product_data, context={"request": request}
+                    )
+                    product_serializer.is_valid(raise_exception=True)
+                    product_serializer.save(user=request.user)
+
+                # Update the invoice due_amount if invoice is linked
+                if credit_note.invoice:
+                    invoice = credit_note.invoice
+                    credit_amount = float(credit_note.total_amount)
+
+                    if float(invoice.due_amount) > credit_amount:
+                        invoice.due_amount = (
+                            float(invoice.due_amount) - credit_amount
+                        )
+                        invoice.invoice_status = "PARTIALLY_PAID"
+                    else:
+                        invoice.due_amount = 0.0
+                        invoice.invoice_status = "PAID"
+                    invoice.save()
+
+                credit_note.save()
+
+                return Response(
+                    {
+                        "message": "Credit note has been created",
+                        "credit_note_id": credit_note.pk,
+                        "invoice_id": credit_note.pk,
+                    },
+                    status=status.HTTP_201_CREATED,
+                )
+
+        except IntegrityError as e:
+            return Response(
+                {"error": "IntegrityError", "detail": str(e)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except ValidationError as e:
+            if "credit_note_no" in str(e):
+                raise ValidationError(
+                    "Credit note with thie Credit Note Number already exists."
+                )
+            return Response(
+                {"error": "ValidationError", "detail": e.detail},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        except Exception as e:
+            import traceback
+
+            traceback.print_exc()
+            return Response(
+                {"error": "Unexpected error", "detail": f"{e}"},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+class YtoClaimAPIView(APIView):
+    def get(self, request):
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            credit_notes = YtoClaim.objects.filter(invoice__organization=active_org)
+        else:
+            credit_notes = YtoClaim.objects.filter(user=request.user)
+        serializer = YTOSerializer(credit_notes, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+class ClientSupprtAPIView(APIView):
+    def get(self, request):
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            credit_notes = Support.objects.filter(invoice__organization=active_org)
+        else:
+            credit_notes = Support.objects.filter(user=request.user)
+        serializer = SupportSerializer(credit_notes, many=True)
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+
+def get_top_clients(user_id, organization_id, fiscal_year=None, from_date=None, to_date=None):
+    if from_date or to_date:
+        query = """
+            SELECT NULL::text AS fiscal_year,
+                   c.id::integer AS client_id,
+                   c.client_name::text,
+                   SUM(inv.total_amount)::numeric AS total_sales
+            FROM sales_data.client c
+            JOIN sales_data.invoice inv ON c.id = inv.client_id
+            WHERE (%s IS NOT NULL AND inv.organization_id = %s
+                   OR (%s IS NULL AND c.user_id = %s))
+              AND (%s IS NULL OR inv.date >= %s)
+              AND (%s IS NULL OR inv.date <= %s)
+            GROUP BY c.id, c.client_name
+            ORDER BY total_sales DESC;
+        """
+        with connection.cursor() as cursor:
+            cursor.execute(
+                query,
+                [
+                    organization_id,
+                    organization_id,
+                    organization_id,
+                    user_id,
+                    from_date,
+                    from_date,
+                    to_date,
+                    to_date,
+                ],
+            )
+            columns = [col[0] for col in cursor.description]
+            result = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return result
+    if not fiscal_year:
+        fiscal_year = get_nepal_fiscal_year()
+    query = """
+        SELECT * FROM sales_data.top_clients(%s, %s, %s);
+    """
+    with connection.cursor() as cursor:
+        cursor.execute(query, [user_id, organization_id, fiscal_year])
+        columns = [col[0] for col in cursor.description]
+        result = [dict(zip(columns, row)) for row in cursor.fetchall()]
+    return result
+
+
+class TopClientsApiView(APIView):
+    def get(self, request):
+        fiscal_year = request.query_params.get("fiscal_year")
+        from_date_str = request.query_params.get("from_date")
+        to_date_str = request.query_params.get("to_date")
+        from_date = None
+        to_date = None
+        if from_date_str or to_date_str:
+            from apps.utils import parse_date_range_bs_to_ad
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+            from_date = from_datetime.date() if from_datetime else None
+            to_date = to_datetime.date() if to_datetime else None
+        active_org = get_active_organization(request.user, request=request)
+        org_id = active_org.id if active_org else None
+        clients = get_top_clients(request.user.id, org_id, fiscal_year, from_date, to_date)
+        return Response(clients, status=status.HTTP_200_OK)
+
+
+class MonthlySalesDuesOverDues(APIView):
+    def get_fiscal_year(self):
+        today = nepali_datetime.date.today()
+        year = today.year
+        if today.month < 4:
+            return f"{year - 1}/{str(year)[-2:]}"
+        else:
+            return f"{year}/{str(year + 1)[-2:]}"
+
+    def monthly_sales_dues_overdues(self, fiscal_year, user_id, organization_id=None):
+        where_cond = "i.organization_id = %s" if organization_id else "i.user_id = %s"
+        target_id = organization_id if organization_id else user_id
+        query = f"""
+            SELECT
+                i.fiscal_year::text,
+                i.user_id::int,
+                CASE EXTRACT(MONTH FROM i.date)
+                    WHEN 4 THEN 'Baishakh'
+                    WHEN 5 THEN 'Jestha'
+                    WHEN 6 THEN 'Ashadh'
+                    WHEN 7 THEN 'Shrawan'
+                    WHEN 8 THEN 'Bhadra'
+                    WHEN 9 THEN 'Ashwin'
+                    WHEN 10 THEN 'Kartik'
+                    WHEN 11 THEN 'Mangsir'
+                    WHEN 12 THEN 'Poush'
+                    WHEN 1 THEN 'Magh'
+                    WHEN 2 THEN 'Falgun'
+                    WHEN 3 THEN 'Chaitra'
+                END AS nepali_month,
+                COALESCE(SUM(i.due_amount), 0)::numeric AS total_dues,
+                COALESCE(SUM(
+                    CASE 
+                        WHEN i.invoice_status = 'OVERDUE' THEN i.due_amount
+                        ELSE 0
+                    END
+                ), 0)::numeric AS total_overdues,
+                COALESCE(SUM(i.total_amount), 0)::numeric AS total_sales,
+                COALESCE(SUM(p.total_paid), 0)::numeric AS paid_amount
+            FROM sales_data.invoice i
+            LEFT JOIN (
+                SELECT invoice_id, SUM(amount_paid) AS total_paid
+                FROM sales_data.payment
+                GROUP BY invoice_id
+            ) p ON p.invoice_id = i.id
+            WHERE i.fiscal_year = %s
+              AND {where_cond}
+            GROUP BY 
+                i.fiscal_year,
+                i.user_id,
+                nepali_month
+            ORDER BY 
+                MIN(EXTRACT(MONTH FROM i.date));
+        """
+        with connection.cursor() as cursor:
+            cursor.execute(query, [fiscal_year, target_id])
+            columns = []
+            for col in cursor.description:
+                columns.append(col[0])
+            result = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return result
+
+    def monthly_sales_dues_overdues_client_wise(self, fiscal_year, user_id, client_id, organization_id=None):
+        where_cond = "i.organization_id = %s" if organization_id else "i.user_id = %s"
+        target_id = organization_id if organization_id else user_id
+        query = f"""
+            SELECT
+                i.fiscal_year::text,
+                i.user_id::int,
+                CASE EXTRACT(MONTH FROM i.date)
+                    WHEN 4 THEN 'Baishakh'
+                    WHEN 5 THEN 'Jestha'
+                    WHEN 6 THEN 'Ashadh'
+                    WHEN 7 THEN 'Shrawan'
+                    WHEN 8 THEN 'Bhadra'
+                    WHEN 9 THEN 'Ashwin'
+                    WHEN 10 THEN 'Kartik'
+                    WHEN 11 THEN 'Mangsir'
+                    WHEN 12 THEN 'Poush'
+                    WHEN 1 THEN 'Magh'
+                    WHEN 2 THEN 'Falgun'
+                    WHEN 3 THEN 'Chaitra'
+                END AS nepali_month,
+                COALESCE(SUM(i.due_amount), 0)::numeric AS total_dues,
+                COALESCE(SUM(
+                    CASE 
+                        WHEN i.invoice_status = 'OVERDUE' THEN i.due_amount
+                        ELSE 0
+                    END
+                ), 0)::numeric AS total_overdues,
+                COALESCE(SUM(i.total_amount), 0)::numeric AS total_sales,
+                COALESCE(SUM(p.total_paid), 0)::numeric AS paid_amount,
+                i.client_id::int
+            FROM sales_data.invoice i
+            LEFT JOIN (
+                SELECT invoice_id, SUM(amount_paid) AS total_paid
+                FROM sales_data.payment
+                GROUP BY invoice_id
+            ) p ON p.invoice_id = i.id
+            WHERE i.fiscal_year = %s
+              AND {where_cond}
+              AND i.client_id = %s
+            GROUP BY 
+                i.fiscal_year,
+                i.user_id,
+                nepali_month,
+                i.client_id
+            ORDER BY 
+                MIN(EXTRACT(MONTH FROM i.date));
+        """
+        with connection.cursor() as cursor:
+            cursor.execute(query, [fiscal_year, target_id, client_id])
+            columns = []
+            for col in cursor.description:
+                columns.append(col[0])
+            result = [dict(zip(columns, row)) for row in cursor.fetchall()]
+        return result
+
+    def get(self, request):
+        from_date = request.query_params.get("from_date")
+        to_date = request.query_params.get("to_date")
+        client_id = request.query_params.get("client", None)
+        active_org = get_active_organization(request.user, request=request)
+        org_id = active_org.id if active_org else None
+
+        if from_date and to_date:
+            from_date_cleaned = from_date.replace("/", "-")
+            to_date_cleaned = to_date.replace("/", "-")
+            from apps.utils import parse_date_range_bs_to_ad
+            start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date_cleaned, to_date_cleaned)
+            
+            where_cond = "i.organization_id = %s" if org_id else "i.user_id = %s"
+            target_id = org_id if org_id else request.user.id
+            query = f"""
+                SELECT
+                    i.fiscal_year::text,
+                    i.user_id::int,
+                    CASE EXTRACT(MONTH FROM i.date)
+                        WHEN 4 THEN 'Baishakh'
+                        WHEN 5 THEN 'Jestha'
+                        WHEN 6 THEN 'Ashadh'
+                        WHEN 7 THEN 'Shrawan'
+                        WHEN 8 THEN 'Bhadra'
+                        WHEN 9 THEN 'Ashwin'
+                        WHEN 10 THEN 'Kartik'
+                        WHEN 11 THEN 'Mangsir'
+                        WHEN 12 THEN 'Poush'
+                        WHEN 1 THEN 'Magh'
+                        WHEN 2 THEN 'Falgun'
+                        WHEN 3 THEN 'Chaitra'
+                    END AS nepali_month,
+                    COALESCE(SUM(i.due_amount), 0)::numeric AS total_dues,
+                    COALESCE(SUM(CASE WHEN i.invoice_status = 'OVERDUE' THEN i.due_amount ELSE 0 END), 0)::numeric AS total_overdues,
+                    COALESCE(SUM(i.total_amount), 0)::numeric AS total_sales,
+                    COALESCE(SUM(p.total_paid), 0)::numeric AS paid_amount
+                FROM sales_data.invoice i
+                LEFT JOIN (
+                    SELECT invoice_id, SUM(amount_paid) AS total_paid
+                    FROM sales_data.payment
+                    GROUP BY invoice_id
+                ) p ON p.invoice_id = i.id
+                WHERE {where_cond}
+                  AND i.date >= %s
+                  AND i.date <= %s
+            """
+            params = [target_id, start_datetime, end_datetime]
+            if client_id:
+                query += " AND i.client_id = %s"
+                params.append(client_id)
+                
+            query += " GROUP BY i.fiscal_year, i.user_id, nepali_month ORDER BY MIN(EXTRACT(MONTH FROM i.date))"
+            
+            with connection.cursor() as cursor:
+                cursor.execute(query, params)
+                columns = [col[0] for col in cursor.description]
+                result = [dict(zip(columns, row)) for row in cursor.fetchall()]
+            return Response(result, status=status.HTTP_200_OK)
+
+        fiscal_year = request.query_params.get("fiscal_year", self.get_fiscal_year())
+        if client_id:
+            result = self.monthly_sales_dues_overdues_client_wise(
+                fiscal_year, request.user.id, client_id, org_id
+            )
+        else:
+            result = self.monthly_sales_dues_overdues(fiscal_year, request.user.id, org_id)
+
+        print("HERE I AM ARE RESULT")
+        return Response(result, status=status.HTTP_200_OK)
+
+
+class MonthlyProductSales(ReadOnlyModelViewSet):
+    def sales_product_monthly(
+        self, user_id, client_id, organization_id=None, from_date=None, to_date=None
+    ):
+        where_cond = "i.organization_id = %s" if organization_id else "i.user_id = %s"
+        target_id = organization_id if organization_id else user_id
+        date_cond = ""
+        if from_date or to_date:
+            date_cond = " AND "
+            if from_date:
+                date_cond += "i.date >= %s"
+            if from_date and to_date:
+                date_cond += " AND "
+            if to_date:
+                date_cond += "i.date <= %s"
+        query = f"""
+            SELECT
+              CASE
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '01' THEN 'Baishakh'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '02' THEN 'Jestha'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '03' THEN 'Ashadh'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '04' THEN 'Shrawan'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '05' THEN 'Bhadra'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '06' THEN 'Ashwin'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '07' THEN 'Kartik'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '08' THEN 'Mangsir'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '09' THEN 'Poush'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '10' THEN 'Magh'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '11' THEN 'Falgun'
+                WHEN SPLIT_PART(i.bs_date, '-', 2) = '12' THEN 'Chaitra'
+              END AS month,
+              sp.name AS product_name,
+              SUM(ip.quantity) AS total_quantity
+            FROM sales_data.invoice_product AS ip
+            JOIN sales_data.invoice AS i ON i.id = ip.invoice_id
+            JOIN sales_data.product AS sp ON ip.product_id = sp.id
+            WHERE {where_cond}
+              AND (%s IS NULL OR i.client_id = %s){date_cond}
+            GROUP BY
+              i.user_id,
+              SPLIT_PART(i.bs_date, '-', 2),
+              ip.product_id,
+              sp.name,
+              i.client_id
+            ORDER BY
+              CAST(SPLIT_PART(i.bs_date, '-', 2) AS INTEGER),
+              sp.name;
+        """
+        with connection.cursor() as cursor:
+            client_val = None if not client_id else int(client_id)
+            params = [target_id, client_val, client_val]
+            if from_date or to_date:
+                if from_date:
+                    params.append(from_date)
+                if to_date:
+                    params.append(to_date)
+            cursor.execute(query, params)
+            columns = [col[0] for col in cursor.description]
+            result = [dict(zip(columns, row)) for row in cursor.fetchall()]
+            return result
+
+    def list(self, request):
+        user_id = request.user.id
+        client = request.query_params.get("client", None)
+        from_date_str = request.query_params.get("from_date")
+        to_date_str = request.query_params.get("to_date")
+        from_date = None
+        to_date = None
+        if from_date_str or to_date_str:
+            from apps.utils import parse_date_range_bs_to_ad
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+            from_date = from_datetime.date() if from_datetime else None
+            to_date = to_datetime.date() if to_datetime else None
+        try:
+            active_org = get_active_organization(request.user, request=request)
+            org_id = active_org.id if active_org else None
+            data = self.sales_product_monthly(user_id, client, org_id, from_date, to_date)
+            return Response(data)
+        except Exception as e:
+            raise APIException(f"Failed to fetch monthly product sales: {str(e)}")
+
+
+
+
+
+class OrganizationSwitchView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            from apps.account.models import Organization
+            from django.db.models import Q
+            organization = Organization.objects.filter(id=pk, archive=False).filter(
+                Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user)
+            ).distinct().first()
+            if not organization:
+                raise Organization.DoesNotExist
+        except Organization.DoesNotExist:
+            return Response(
+                {"error": "Organization not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        if request.user.active_organization_id == organization.id:
+            return Response(
+                {
+                    "message": "Already active on this organization",
+                    "organization_id": organization.id,
+                    "organization_name": organization.name,
+                    "account_type": "BUSINESS",
+                    "prompt_pin_creation": False,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        if getattr(organization, 'require_otp_for_switch', False):
+            # OTP is required for switching organizations
+            from apps.account.models import get_organization_associated_emails
+            target_emails = get_organization_associated_emails(organization)
+    
+            # Fallback to current user's email if no other associated emails found
+            if not target_emails and request.user.email and "@" in str(request.user.email):
+                target_emails = [str(request.user.email).strip()]
+    
+            if not target_emails:
+                return Response(
+                    {"error": "No valid email address found for OTP verification."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+    
+            emails_str = ", ".join(target_emails)
+            otp = request.data.get("otp")
+            if not otp:
+                # Trigger OTP send to all associated emails automatically
+                from apps.account.email import send_otp
+                success, error = send_otp(target_emails, request.user)
+                if error:
+                    return Response(
+                        {"error": f"Failed to send verification code to {emails_str}", "detail": str(error)},
+                        status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                    )
+                return Response(
+                    {
+                        "message": f"Verification code sent to {emails_str}",
+                        "error": f"Verification code sent to {emails_str}",
+                        "otp_required": True,
+                        "email": emails_str,
+                        "emails": target_emails,
+                        "otp_sent": bool(success),
+                    },
+                    status=status.HTTP_200_OK,
+                )
+            else:
+                from apps.account.models import OTP
+                from django.utils import timezone
+                from datetime import timedelta
+                user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+                if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                    return Response(
+                        {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": emails_str, "emails": target_emails},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                if str(user_otp.otp) != str(otp):
+                    return Response(
+                        {"error": "Invalid OTP code", "otp_required": True, "email": emails_str, "emails": target_emails},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                user_otp.delete()
+
+        with transaction.atomic():
+            if organization.user_id == request.user.id:
+                Organization.objects.filter(user=request.user).update(is_default=False)
+                organization.is_default = True
+                organization.save(update_fields=["is_default"])
+            request.user.active_organization = organization
+        from apps.account.models import OrganizationMember
+        member = OrganizationMember.objects.filter(organization=organization, user=request.user).first()
+        role = member.role if member else ("OWNER" if organization.user_id == request.user.id else "MEMBER")
+
+        return Response(
+            {
+                "message": "Switched organization successfully",
+                "organization_id": organization.id,
+                "organization_name": organization.name,
+                "portfolio_id": organization.id,
+                "portfolio_name": organization.name,
+                "account_type": "BUSINESS",
+                "role": role,
+                "prompt_pin_creation": False,
+            },
+            status=status.HTTP_200_OK
+        )
+
+
+class OrganizationArchiveView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            from apps.account.models import Organization
+            from django.db.models import Q
+            organization = Organization.objects.filter(id=pk, archive=False).filter(
+                Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user)
+            ).distinct().first()
+            if not organization:
+                raise Organization.DoesNotExist
+        except Organization.DoesNotExist:
+            return Response(
+                {"error": "Organization not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        if organization.is_initial_default and organization.user_id == request.user.id:
+            return Response(
+                {"error": "Cannot archive the initial default organization"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        email = organization.email or request.user.email
+        otp = request.data.get("otp")
+
+        if not otp:
+            from apps.account.email import send_otp
+            success, error = send_otp(email, request.user)
+            if error:
+                return Response(
+                    {"error": "Failed to send verification code. Please check email.", "detail": str(error)},
+                    status=status.HTTP_503_SERVICE_UNAVAILABLE,
+                )
+            return Response(
+                {
+                    "message": f"Verification code sent to {email}",
+                    "otp_required": True,
+                    "email": email,
+                },
+                status=status.HTTP_200_OK
+            )
+        else:
+            from apps.account.models import OTP
+            from django.utils import timezone
+            from datetime import timedelta
+            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                return Response(
+                    {"error": "OTP expired. Please request a new code.", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+            if str(user_otp.otp) != str(otp):
+                return Response(
+                    {"error": "Invalid OTP code", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
+
+            with transaction.atomic():
+                organization.archive = True
+                organization.save(update_fields=["archive"])
+
+                if organization.is_default:
+                    organization.is_default = False
+                    organization.save(update_fields=["is_default"])
+                    
+                next_org = Organization.objects.filter(
+                    Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user),
+                    archive=False
+                ).exclude(id=organization.id).distinct().first()
+
+                if next_org:
+                    if next_org.user_id == request.user.id:
+                        next_org.is_default = True
+                        next_org.save(update_fields=["is_default"])
+                    request.user.active_organization = next_org
+                else:
+                    request.user.active_organization = None
+                request.user.save(update_fields=["active_organization"])
+
+            return Response(
+                {
+                    "message": "Organization deleted successfully",
+                    "organization_archived": True,
+                    "next_organization_id": request.user.active_organization_id,
+                },
+                status=status.HTTP_200_OK
+            )
+
+
+class OrganizationListCreateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.account.models import Organization, OrganizationMember
+
+        user = request.user
+        # Auto-bind legacy owned organizations
+        owned_orgs = Organization.objects.filter(user=user, archive=False)
+        for org in owned_orgs:
+            OrganizationMember.objects.get_or_create(
+                organization=org, user=user, defaults={"role": "OWNER"}
+            )
+
+        # Get all memberships
+        memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+        active_memberships = [m for m in memberships if not m.organization.archive]
+
+        data = []
+        active_org_id = user.active_organization_id or (user.active_organization.id if getattr(user, "active_organization", None) else None)
+        for m in memberships:
+            p = m.organization
+            if p.archive:
+                continue
+            is_verified = bool(getattr(p, "is_varified", False) or getattr(p, "is_verified", False))
+            is_active_org = bool(active_org_id == p.id)
+            data.append(
+                {
+                    "id": p.id,
+                    "name": p.name,
+                    "organization_name": p.organization_name or p.name,
+                    "business_category": p.business_category or "",
+                    "email": p.email,
+                    "country": getattr(p, "country", "Nepal") or "Nepal",
+                    "fiscal_year_start_month": getattr(p, "fiscal_year_start_month", 4) or 4,
+                    "require_otp_for_switch": bool(getattr(p, "require_otp_for_switch", False)),
+                    "is_varified": is_verified,
+                    "is_verified": is_verified,
+                    "is_active": is_active_org,
+                    "is_default": is_active_org,
+                    "is_initial_default": bool(p.is_initial_default),
+                    "has_pin": bool(p.pin),
+                    "role": m.role,
+                    "is_owner": m.role == "OWNER",
+                }
+            )
+        return Response(data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        name = request.data.get("name")
+        organization_name = request.data.get("organization_name")
+        business_category = request.data.get("business_category")
+        email = request.data.get("email")
+        country = request.data.get("country", "Nepal")
+        fiscal_year_start_month = request.data.get("fiscal_year_start_month", 4)
+
+        if not name:
+            return Response(
+                {"error": "Organization name is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from apps.account.models import Organization, OrganizationMember
+
+        with transaction.atomic():
+            is_first = not Organization.objects.filter(user=request.user).exists()
+
+            org = Organization.objects.create(
+                user=request.user,
+                created_by=request.user,
+                name=name,
+                organization_name=organization_name or name,
+                business_category=business_category,
+                email=email,
+                country=country,
+                fiscal_year_start_month=fiscal_year_start_month,
+                pin=None,
+                is_default=is_first,
+                is_initial_default=is_first,
+                is_varified=False,
+            )
+            OrganizationMember.objects.create(organization=org, user=request.user, role="OWNER")
+            if not getattr(request.user, "active_organization", None) or is_first:
+                request.user.active_organization = org
+                request.user.save(update_fields=["active_organization"])
+
+            # Account app models
+            from apps.account.models import Draft
+            Draft.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+            # Expense app models
+            from apps.organization.expense.models import Expense
+            Expense.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+            # Finance app models
+            from apps.organization.finance.models import Party, Liability
+            Party.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            Liability.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+            # Order management app models
+            from apps.organization.order_management.models import Order
+            Order.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+            # Purchase app models
+            from apps.organization.purchase.models import Product as PurchaseProduct, Supplier, PurchaseOrder, PurchaseOrderProduct, Payment as PurchasePayment
+            PurchaseProduct.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            Supplier.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            PurchaseOrder.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            PurchaseOrderProduct.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            PurchasePayment.objects.filter(purchase__user=request.user, organization__isnull=True).update(organization=org)
+
+            # Sales app models
+            from apps.organization.sales.models import Product as SalesProduct, Client, Invoice, InvoiceProduct, CreditNote
+            SalesProduct.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            Client.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            Invoice.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            InvoiceProduct.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            CreditNote.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+        return Response(
+            {
+                "id": org.id,
+                "name": org.name,
+                "organization_name": org.organization_name,
+                "business_category": org.business_category,
+                "email": org.email,
+                "require_otp_for_switch": bool(getattr(org, "require_otp_for_switch", False)),
+                "is_varified": org.is_varified,
+                "is_verified": org.is_varified,
+                "is_default": org.is_default,
+                "is_initial_default": org.is_initial_default,
+                "has_pin": bool(org.pin),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    def patch(self, request, pk=None):
+        from apps.account.models import Organization, OrganizationMember
+        org_id = pk or request.data.get("id") or request.data.get("organization_id")
+        if not org_id:
+            return Response({"error": "Organization ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            org = Organization.objects.get(id=org_id, archive=False)
+        except Organization.DoesNotExist:
+            return Response({"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        membership = OrganizationMember.objects.filter(organization=org, user=request.user).first()
+        if not membership or membership.role != "OWNER":
+            return Response({"error": "You do not have permission to edit this organization"}, status=status.HTTP_403_FORBIDDEN)
+
+        update_fields = []
+        if "name" in request.data:
+            org.name = request.data["name"]
+            update_fields.append("name")
+        if "organization_name" in request.data:
+            org.organization_name = request.data["organization_name"]
+            update_fields.append("organization_name")
+        if "business_category" in request.data:
+            org.business_category = request.data["business_category"]
+            update_fields.append("business_category")
+        if "country" in request.data:
+            org.country = request.data["country"]
+            update_fields.append("country")
+        if "fiscal_year_start_month" in request.data:
+            try:
+                org.fiscal_year_start_month = int(request.data["fiscal_year_start_month"])
+                update_fields.append("fiscal_year_start_month")
+            except (ValueError, TypeError):
+                pass
+        if "require_otp_for_switch" in request.data:
+            org.require_otp_for_switch = bool(request.data["require_otp_for_switch"])
+            update_fields.append("require_otp_for_switch")
+
+        if update_fields:
+            org.save(update_fields=update_fields)
+
+        return Response({
+            "message": "Organization updated successfully",
+            "id": org.id,
+            "name": org.name,
+            "organization_name": org.organization_name,
+            "business_category": org.business_category,
+            "country": org.country,
+            "fiscal_year_start_month": org.fiscal_year_start_month,
+        }, status=status.HTTP_200_OK)
+
+
+class OrganizationSetPinView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            from apps.account.models import Organization
+            from django.db.models import Q
+            organization = Organization.objects.filter(id=pk, archive=False).filter(
+                Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user)
+            ).distinct().first()
+            if not organization:
+                raise Organization.DoesNotExist
+        except Organization.DoesNotExist:
+            return Response(
+                {"error": "Organization not found"},
+                status=status.HTTP_404_NOT_FOUND
+            )
+
+        pin = request.data.get("pin")
+        if not pin or not str(pin).isdigit() or len(str(pin)) != 4:
+            return Response(
+                {"error": "PIN must be a 4-digit number"},
+                status=status.HTTP_400_BAD_REQUEST
+            )
+
+        organization.pin = str(pin)
+        organization.save(update_fields=["pin"])
+
+        return Response(
+            {"message": "PIN updated successfully"},
+            status=status.HTTP_200_OK
+        )
+
+
+class OrganizationEmailUpdateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        try:
+            from apps.account.models import Organization
+            from django.db.models import Q
+            organization = Organization.objects.filter(id=pk, archive=False).filter(
+                Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user)
+            ).distinct().first()
+            if not organization:
+                raise Organization.DoesNotExist
+        except Organization.DoesNotExist:
+            return Response(
+                {"error": "Organization not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        new_email = request.data.get("email")
+        otp = request.data.get("otp")
+
+        if not new_email:
+            return Response(
+                {"error": "Email is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        new_email = str(new_email).strip()
+
+        # OTP is always required for updating organization email
+        if not otp:
+            target_email = new_email
+            
+            from apps.account.serializers import EmailValidationSerializer
+            serializer = EmailValidationSerializer(data={"email": target_email}, context={"user": request.user})
+            if not serializer.is_valid():
+                return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+                
+            from apps.account.email import send_otp
+            success, error = send_otp(target_email, request.user)
+            if error:
+                return Response(
+                    {"error": error, "detail": str(error)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            return Response(
+                {
+                    "message": f"Verification code sent to {target_email}",
+                    "otp_required": True,
+                    "email": target_email,
+                    "target_email": target_email,
+                },
+                status=status.HTTP_200_OK,
+            )
+        else:
+            from apps.account.models import OTP
+            from django.utils import timezone
+            from datetime import timedelta
+            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+                return Response(
+                    {"error": "OTP expired. Please request a new code.", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if str(user_otp.otp) != str(otp):
+                return Response(
+                    {"error": "Invalid OTP code", "otp_required": True},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            organization.email = new_email
+            organization.is_varified = True
+            organization.save(update_fields=["email", "is_varified"])
+
+            if organization.is_default and not request.user.email:
+                from apps.account.models import User
+                if not User.objects.filter(email__iexact=new_email).exclude(id=request.user.id).exists():
+                    request.user.email = new_email
+                    request.user.save(update_fields=["email"])
+
+            return Response(
+                {"message": "Email verified and updated successfully", "is_verified": True, "email": new_email},
+                status=status.HTTP_200_OK,
+            )
+
+
+class ClientReportAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.organization.sales.utils.report_utils import (
+            generate_client_report_excel,
+            generate_client_report_pdf,
+        )
+
+        client_id = request.query_params.get("client") or request.query_params.get("client_id")
+        start_date = request.query_params.get("start_date")
+        end_date = request.query_params.get("end_date")
+        export_format = (request.query_params.get("export") or request.query_params.get("format") or "json").lower()
+
+        active_org = get_active_organization(request.user, request=request)
+        org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
+
+        # Build Invoices Query
+        invoices_qs = (
+            Invoice.objects.filter(org_filter)
+            .select_related("client")
+            .prefetch_related("products__product", "payment")
+        )
+
+        client_info = None
+        if client_id and str(client_id).lower() not in ["all", "null", "undefined", ""]:
+            invoices_qs = invoices_qs.filter(client_id=client_id)
+            try:
+                client_obj = Client.objects.get(Q(id=client_id) & org_filter)
+                client_info = {
+                    "id": client_obj.id,
+                    "client_name": client_obj.client_name,
+                    "contact_no": client_obj.contact_no,
+                    "email_address": client_obj.email_address,
+                    "address_line_1": client_obj.address_line_1,
+                    "pan_number": client_obj.pan_number,
+                    "vat_number": client_obj.vat_number,
+                    "payment_terms": client_obj.payment_terms,
+                }
+            except Client.DoesNotExist:
+                client_info = {"client_name": "Selected Client"}
+        else:
+            client_info = {"client_name": "All Clients"}
+
+        # Date range filtering
+        if start_date:
+            try:
+                s_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+                invoices_qs = invoices_qs.filter(date__date__gte=s_dt)
+            except ValueError:
+                pass
+
+        if end_date:
+            try:
+                e_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+                invoices_qs = invoices_qs.filter(date__date__lte=e_dt)
+            except ValueError:
+                pass
+
+        invoices_qs = invoices_qs.order_by("-date", "-bill_number")
+
+        # Invoices list formatting
+        invoices_data = []
+        total_sales = 0.0
+        total_paid = 0.0
+        total_dues = 0.0
+        overdue_dues = 0.0
+
+        for inv in invoices_qs:
+            tot = float(inv.total_amount or 0.0)
+            paid = float(inv.total_paid_amount or 0.0)
+            due = float(inv.due_amount or 0.0)
+
+            total_sales += tot
+            total_paid += paid
+            total_dues += due
+            if inv.invoice_status == "OVERDUE":
+                overdue_dues += due
+
+            inv_date_str = inv.date.strftime("%Y-%m-%d") if inv.date else ""
+
+            products = []
+            for p in inv.products.all():
+                products.append({
+                    "product_name": p.product.name if p.product else "N/A",
+                    "quantity": p.quantity,
+                    "rate": p.rate,
+                    "row_total": p.row_total,
+                })
+
+            invoices_data.append({
+                "id": inv.id,
+                "bill_number": inv.bill_number,
+                "date": inv_date_str,
+                "bs_date": str(inv.bs_date or ""),
+                "client_name": inv.client.client_name if inv.client else (inv.retailer_name or "N/A"),
+                "total_amount": tot,
+                "total_paid_amount": paid,
+                "due_amount": due,
+                "payment_terms": inv.payment_terms or "-",
+                "invoice_status": inv.invoice_status or "-",
+                "products": products,
+            })
+
+        # Fetch payments associated with filtered invoices
+        invoice_ids = [inv["id"] for inv in invoices_data]
+        payments_qs = Payment.objects.filter(invoice_id__in=invoice_ids).select_related("invoice").order_by("-payment_date")
+
+        payments_data = []
+        for pay in payments_qs:
+            p_date = pay.payment_date.strftime("%Y-%m-%d %H:%M") if pay.payment_date else ""
+            payments_data.append({
+                "id": pay.id,
+                "invoice_bill_number": pay.invoice.bill_number if pay.invoice else "-",
+                "payment_date": p_date,
+                "amount_paid": float(pay.amount_paid or 0.0),
+                "payment_method": pay.payment_method or "-",
+                "payment_status": pay.payment_status or "-",
+                "remarks": pay.remarks or "",
+            })
+
+        # Fetch Credit Notes (Sales Returns)
+        credit_notes_qs = CreditNote.objects.filter(org_filter).select_related("client", "invoice")
+        if client_id and str(client_id).lower() not in ["all", "null", "undefined", ""]:
+            credit_notes_qs = credit_notes_qs.filter(client_id=client_id)
+
+        if start_date:
+            try:
+                s_dt = datetime.strptime(start_date, "%Y-%m-%d").date()
+                credit_notes_qs = credit_notes_qs.filter(date_issued__gte=s_dt)
+            except ValueError:
+                pass
+
+        if end_date:
+            try:
+                e_dt = datetime.strptime(end_date, "%Y-%m-%d").date()
+                credit_notes_qs = credit_notes_qs.filter(date_issued__lte=e_dt)
+            except ValueError:
+                pass
+
+        credit_notes_qs = credit_notes_qs.order_by("-date_issued", "-id")
+
+        credit_notes_data = []
+        total_credit_notes = 0.0
+        for cn in credit_notes_qs:
+            cn_amt = float(cn.total_amount or 0.0)
+            if cn.status != "cancelled":
+                total_credit_notes += cn_amt
+
+            cn_date_str = cn.date_issued.strftime("%Y-%m-%d") if cn.date_issued else ""
+            credit_notes_data.append({
+                "id": cn.id,
+                "credit_note_no": cn.credit_note_no,
+                "date_issued": cn_date_str,
+                "invoice_bill_number": cn.invoice.bill_number if cn.invoice else "-",
+                "client_name": cn.client.client_name if cn.client else "N/A",
+                "total_amount": cn_amt,
+                "reason": cn.reason or "",
+                "status": cn.status or "issued",
+            })
+
+        net_sales = total_sales - total_credit_notes
+        org_name = active_org.organization_name if active_org else "My Business"
+
+        report_data = {
+            "organization_name": org_name,
+            "client_info": client_info,
+            "start_date": start_date or "Beginning",
+            "end_date": end_date or "Present",
+            "summary": {
+                "total_invoices_count": len(invoices_data),
+                "total_sales": round(total_sales, 2),
+                "total_credit_notes": round(total_credit_notes, 2),
+                "net_sales": round(net_sales, 2),
+                "total_paid": round(total_paid, 2),
+                "total_dues": round(total_dues, 2),
+                "overdue_dues": round(overdue_dues, 2),
+            },
+            "invoices": invoices_data,
+            "credit_notes": credit_notes_data,
+            "payments": payments_data,
+        }
+
+        if export_format == "excel":
+            excel_bytes = generate_client_report_excel(report_data)
+            response = HttpResponse(
+                excel_bytes,
+                content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+            response["Content-Disposition"] = f'attachment; filename="Client_Report_{start_date or "all"}_to_{end_date or "all"}.xlsx"'
+            return response
+
+        elif export_format == "pdf":
+            pdf_bytes = generate_client_report_pdf(report_data)
+            response = HttpResponse(pdf_bytes, content_type="application/pdf")
+            response["Content-Disposition"] = f'attachment; filename="Client_Report_{start_date or "all"}_to_{end_date or "all"}.pdf"'
+            return response
+
+        return Response(report_data, status=status.HTTP_200_OK)
+

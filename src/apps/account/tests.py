@@ -176,8 +176,8 @@ class OrganizationInvitationAndMemberTests(TestCase):
 
 class OrganizationSwitchDataVisibilityTests(TestCase):
     def setUp(self):
-        from apps.sales.models import Client, Product, Invoice
-        from apps.expense.models import Category, Expense
+        from apps.organization.sales.models import Client, Product, Invoice
+        from apps.organization.expense.models import Category, Expense
         from django.utils import timezone
 
         self.client = APIClient()

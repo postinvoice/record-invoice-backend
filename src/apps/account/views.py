@@ -383,7 +383,7 @@ class TriggerInvoiceDueStatusView(APIView):
         user = request.user
         if user and user.is_authenticated:
             try:
-                from apps.sales.tasks import invoice_due_status
+                from apps.organization.sales.tasks import invoice_due_status
                 try:
                     invoice_due_status.delay(user_id=user.id)
                 except Exception:
@@ -1217,9 +1217,9 @@ class GrowthMetricsAPIView(APIView):
     def get(self, request):
         from datetime import date, datetime, timedelta
         from django.db.models import Sum
-        from apps.sales.models import Invoice
-        from apps.purchase.models import PurchaseOrder
-        from apps.expense.models import Expense
+        from apps.organization.sales.models import Invoice
+        from apps.organization.purchase.models import PurchaseOrder
+        from apps.organization.expense.models import Expense
         import nepali_datetime
 
         from_date_str = request.query_params.get("from_date")
@@ -1342,10 +1342,10 @@ class NetSummaryAPIView(APIView):
     def get(self, request):
         from datetime import date, datetime, timedelta, time
         from django.db.models import Sum, Q
-        from apps.sales.models import Invoice, Payment, CreditNote
-        from apps.purchase.models import PurchaseOrder
-        from apps.expense.models import Expense
-        from apps.finance.models import LiabilityPayment
+        from apps.organization.sales.models import Invoice, Payment, CreditNote
+        from apps.organization.purchase.models import PurchaseOrder
+        from apps.organization.expense.models import Expense
+        from apps.organization.finance.models import LiabilityPayment
         import nepali_datetime
 
         from_date_str = request.query_params.get("from_date")
