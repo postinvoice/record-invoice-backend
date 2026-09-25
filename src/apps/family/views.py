@@ -1298,9 +1298,7 @@ class FamilyTransactionView(APIView):
                 expenses = expenses.filter(
                     Q(paid_by_id=m_id) | Q(paid_by__user_id=m_id)
                 )
-                incomes = incomes.filter(
-                    Q(user_id=m_id) | Q(created_by_id=m_id)
-                )
+                incomes = incomes.filter(Q(user_id=m_id) | Q(created_by_id=m_id))
             except (ValueError, TypeError):
                 incomes = incomes.filter(
                     Q(email__icontains=member)
@@ -1558,8 +1556,7 @@ class FamilyTransactionView(APIView):
                         (inc_obj.user.first_name or inc_obj.user.username)
                         if inc_obj.user
                         else (
-                            inc_obj.created_by.first_name
-                            or inc_obj.created_by.username
+                            inc_obj.created_by.first_name or inc_obj.created_by.username
                             if inc_obj.created_by
                             else None
                         )
@@ -1570,7 +1567,8 @@ class FamilyTransactionView(APIView):
                             "family": target_family.id,
                             "user": inc_obj.user_id,
                             "user_name": user_display_name,
-                            "email": inc_obj.email or (inc_obj.user.email if inc_obj.user else None),
+                            "email": inc_obj.email
+                            or (inc_obj.user.email if inc_obj.user else None),
                             "member": None,
                             "member_name": user_display_name,
                             "paid_by": None,
@@ -1781,18 +1779,20 @@ class FamilyInvestmentView(APIView):
                 serializer = FamilyInvestmentSerializer(data=data)
                 serializer.is_valid(raise_exception=True)
                 inv = serializer.save(user=request.user, created_by=request.user)
-                
+
                 # If option to deduct from salary is enabled, record corresponding expense
-                if getattr(inv, 'deduct_from_salary', False):
+                if getattr(inv, "deduct_from_salary", False):
                     target_family = None
-                    if inv.member and getattr(inv.member, 'family_id', None):
+                    if inv.member and getattr(inv.member, "family_id", None):
                         target_family = inv.member.family
                     else:
                         target_family = get_user_families(request.user).first()
 
                     if target_family:
                         cat = FamilyCategory.objects.filter(
-                            user=request.user, name__iexact="Investments", type="EXPENSE"
+                            user=request.user,
+                            name__iexact="Investments",
+                            type="EXPENSE",
                         ).first()
                         if not cat:
                             cat = FamilyCategory.objects.filter(
@@ -1807,6 +1807,7 @@ class FamilyInvestmentView(APIView):
                             )
 
                         from datetime import date as dt_date
+
                         exp_date = inv.start_date or dt_date.today()
                         FamilyExpense.objects.create(
                             family=target_family,
@@ -1819,7 +1820,8 @@ class FamilyInvestmentView(APIView):
                             payment_method="SALARY_DEDUCTION",
                             scope="PERSONAL",
                             is_private=inv.is_private,
-                            notes=inv.notes or f"Auto-deducted from salary for investment: {inv.name}",
+                            notes=inv.notes
+                            or f"Auto-deducted from salary for investment: {inv.name}",
                             created_by=request.user,
                         )
 
@@ -2064,7 +2066,9 @@ class FamilySummaryView(APIView):
             family_incomes = family_incomes.filter(income_date__lte=end)
 
         # Personal income for the logged in user is always available for summary
-        user_personal_incomes = family_incomes.filter(user_sum_income_receiver_q).distinct()
+        user_personal_incomes = family_incomes.filter(
+            user_sum_income_receiver_q
+        ).distinct()
         personal_income_total = (
             user_personal_incomes.aggregate(total=Sum("amount"))["total"] or 0
         )
@@ -2240,7 +2244,9 @@ class FamilySummaryView(APIView):
             shared_income_total = 0
         else:
             personal_expense_total = (
-                family_expenses.filter(user_sum_expense_payer_q).aggregate(total=Sum("amount"))["total"]
+                family_expenses.filter(user_sum_expense_payer_q).aggregate(
+                    total=Sum("amount")
+                )["total"]
                 or 0
             )
             shared_expense_total = (
