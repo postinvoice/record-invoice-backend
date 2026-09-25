@@ -62,8 +62,12 @@ class FriendInvitationSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id", "created_at", "accepted_at", "token", "status", 
-            "group_name", "invited_by_name"
+            "group_name", "invited_by_name", "invited_by", "invited_user"
         ]
+        extra_kwargs = {
+            "invited_by": {"required": False, "allow_null": True},
+            "invited_user": {"required": False, "allow_null": True},
+        }
 
 
 class FriendMemberSerializer(serializers.ModelSerializer):
@@ -96,6 +100,8 @@ class FriendMemberSerializer(serializers.ModelSerializer):
         ]
         read_only_fields = [
             "id",
+            "user",
+            "created_by",
             "created_at",
             "updated_at",
             "group_name",
@@ -104,6 +110,11 @@ class FriendMemberSerializer(serializers.ModelSerializer):
             "paid_total",
             "owed_total",
         ]
+        extra_kwargs = {
+            "user": {"required": False, "allow_null": True},
+            "member_user": {"required": False, "allow_null": True},
+            "created_by": {"required": False, "allow_null": True},
+        }
 
     def get_paid_total(self, obj):
         total = 0

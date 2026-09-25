@@ -48,6 +48,9 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
             "id",
             "family",
             "family_name",
+            "user",
+            "member_user",
+            "created_by",
             "name",
             "relation",
             "date_of_birth",
@@ -58,7 +61,12 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "family_name"]
+        read_only_fields = ["id", "created_at", "updated_at", "family_name", "user", "created_by"]
+        extra_kwargs = {
+            "user": {"required": False, "allow_null": True},
+            "member_user": {"required": False, "allow_null": True},
+            "created_by": {"required": False, "allow_null": True},
+        }
 
 
 class FamilyTransactionSerializer(serializers.ModelSerializer):

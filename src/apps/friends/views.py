@@ -403,6 +403,10 @@ class FriendMemberView(APIView):
         
         data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
         data["group"] = group.id
+        if "member_user" in data and not data["member_user"]:
+            data.pop("member_user", None)
+        if "user" in data and not data["user"]:
+            data.pop("user", None)
         serializer = FriendMemberSerializer(data=data)
         serializer.is_valid(raise_exception=True)
         member = serializer.save(user=request.user, created_by=request.user)
