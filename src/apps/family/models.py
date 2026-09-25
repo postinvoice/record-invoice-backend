@@ -317,7 +317,8 @@ class FamilyInvestment(models.Model):
         max_length=30, choices=TYPE_CHOICES, default="OTHER"
     )
     invested_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    current_value = models.DecimalField(max_digits=15, decimal_places=2, default=0)
+    current_value = models.DecimalField(max_digits=15, decimal_places=2, default=0, null=True, blank=True)
+    deduct_from_salary = models.BooleanField(default=False)
     start_date = models.DateField(null=True, blank=True)
     is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)
@@ -334,10 +335,6 @@ class FamilyInvestment(models.Model):
     class Meta:
         db_table = '"family_data"."family_investment"'
         ordering = ["-created_at"]
-
-    @property
-    def gain_loss(self):
-        return self.current_value - self.invested_amount
 
     def __str__(self):
         return f"{self.name} ({self.get_investment_type_display()})"

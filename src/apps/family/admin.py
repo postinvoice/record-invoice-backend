@@ -21,8 +21,8 @@ class FamilyTransactionAdmin(admin.ModelAdmin):
 
 @admin.register(FamilyInvestment)
 class FamilyInvestmentAdmin(admin.ModelAdmin):
-    list_display = ["name", "investment_type", "invested_amount", "current_value", "user"]
-    list_filter = ["investment_type"]
+    list_display = ["name", "investment_type", "invested_amount", "deduct_from_salary", "user"]
+    list_filter = ["investment_type", "deduct_from_salary"]
 
 
 @admin.register(FamilyBudget)

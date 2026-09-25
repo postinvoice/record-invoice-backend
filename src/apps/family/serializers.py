@@ -95,7 +95,6 @@ class FamilyTransactionSerializer(serializers.ModelSerializer):
 
 class FamilyInvestmentSerializer(serializers.ModelSerializer):
     member_name = serializers.CharField(source="member.name", read_only=True)
-    gain_loss = serializers.DecimalField(max_digits=15, decimal_places=2, read_only=True)
 
     class Meta:
         model = FamilyInvestment
@@ -106,15 +105,14 @@ class FamilyInvestmentSerializer(serializers.ModelSerializer):
             "name",
             "investment_type",
             "invested_amount",
-            "current_value",
-            "gain_loss",
+            "deduct_from_salary",
             "start_date",
             "is_private",
             "notes",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "member_name", "gain_loss"]
+        read_only_fields = ["id", "created_at", "updated_at", "member_name"]
 
 
 class FamilyBudgetSerializer(serializers.ModelSerializer):

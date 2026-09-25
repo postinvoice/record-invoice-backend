@@ -1781,6 +1781,48 @@ class FamilyInvestmentView(APIView):
                 serializer = FamilyInvestmentSerializer(data=data)
                 serializer.is_valid(raise_exception=True)
                 inv = serializer.save(user=request.user, created_by=request.user)
+                
+                # If option to deduct from salary is enabled, record corresponding expense
+                if getattr(inv, 'deduct_from_salary', False):
+                    target_family = None
+                    if inv.member and getattr(inv.member, 'family_id', None):
+                        target_family = inv.member.family
+                    else:
+                        target_family = get_user_families(request.user).first()
+
+                    if target_family:
+                        cat = FamilyCategory.objects.filter(
+                            user=request.user, name__iexact="Investments", type="EXPENSE"
+                        ).first()
+                        if not cat:
+                            cat = FamilyCategory.objects.filter(
+                                user=None, name__iexact="Investments", type="EXPENSE"
+                            ).first()
+                        if not cat:
+                            cat = FamilyCategory.objects.create(
+                                name="Investments",
+                                type="EXPENSE",
+                                user=request.user,
+                                description="Investment deductions",
+                            )
+
+                        from datetime import date as dt_date
+                        exp_date = inv.start_date or dt_date.today()
+                        FamilyExpense.objects.create(
+                            family=target_family,
+                            paid_by=inv.member,
+                            name=f"Investment: {inv.name}",
+                            description=f"Deducted from salary for investment: {inv.name}",
+                            category=cat,
+                            amount=inv.invested_amount,
+                            expense_date=exp_date,
+                            payment_method="SALARY_DEDUCTION",
+                            scope="PERSONAL",
+                            is_private=inv.is_private,
+                            notes=inv.notes or f"Auto-deducted from salary for investment: {inv.name}",
+                            created_by=request.user,
+                        )
+
                 created_investments.append(FamilyInvestmentSerializer(inv).data)
 
         if is_many:
@@ -2032,7 +2074,7 @@ class FamilySummaryView(APIView):
         invested_total = (
             investments.aggregate(total=Sum("invested_amount"))["total"] or 0
         )
-        value_total = investments.aggregate(total=Sum("current_value"))["total"] or 0
+        value_total = invested_total
         budget_total = budgets.aggregate(total=Sum("limit_amount"))["total"] or 0
 
         def _category_totals_income():
@@ -2081,7 +2123,7 @@ class FamilySummaryView(APIView):
                 inc = 0
 
             inv_value = (
-                investments.filter(member=mem).aggregate(total=Sum("current_value"))[
+                investments.filter(member=mem).aggregate(total=Sum("invested_amount"))[
                     "total"
                 ]
                 or 0
@@ -2169,6 +2211,22 @@ class FamilySummaryView(APIView):
                 "total": item["total"],
             }
             for item in monthly_expense_qs
+            if item["month"]
+        ]
+
+        # Monthly investment
+        monthly_investment_qs = (
+            investments.annotate(month=TruncMonth("start_date"))
+            .values("month")
+            .annotate(total=Sum("invested_amount"))
+            .order_by("-month")[:12]
+        )
+        monthly_investment = [
+            {
+                "month": item["month"].strftime("%Y-%m") if item["month"] else None,
+                "total": item["total"],
+            }
+            for item in monthly_investment_qs
             if item["month"]
         ]
 
@@ -2286,6 +2344,7 @@ class FamilySummaryView(APIView):
             ).data,
             "monthly_income": monthly_income,
             "monthly_expense": monthly_expense,
+            "monthly_investment": monthly_investment,
         }
         return Response(data, status=status.HTTP_200_OK)
 
