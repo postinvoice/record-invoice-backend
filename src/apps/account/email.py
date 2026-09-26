@@ -226,3 +226,92 @@ def send_organization_invitation_email(invite):
         return False, error_msg
 
 
+
+
+def send_tourism_invitation_email(invite):
+    """
+    Sends a tourism-account invitation email via Django send_mail (Gmail / Resend).
+    Uses the same pattern as send_organization_invitation_email – no Twilio / SMS.
+
+    Parameters
+    ----------
+    invite : apps.tourism.models.TourismInvite
+    """
+    from django.utils.html import escape
+    import urllib.parse
+
+    email          = invite.email.strip()
+    account_name   = invite.tourism_account.name
+    account_type   = invite.tourism_account.get_account_type_display()
+    inviter_name   = (
+        invite.invited_by.name
+        or invite.invited_by.username
+        or "A team member"
+    )
+    role_name      = dict(invite.ROLE_CHOICES).get(invite.role, invite.role)
+    frontend_url   = getattr(settings, "FRONTEND_URL", "http://localhost:9200").rstrip("/")
+
+    params = urllib.parse.urlencode({
+        "token":        invite.token,
+        "account_id":   str(invite.tourism_account_id),
+        "account_name": account_name,
+        "email":        email,
+        "role":         invite.role,
+    })
+    accept_link = f"{frontend_url}/#/tourism/accept-invite?{params}"
+
+    subject = f"Invitation to join {account_name} (Tourism) on Record Invoice"
+    message = (
+        f"Hello,\n\n"
+        f"{inviter_name} has invited you to join the tourism account "
+        f'"{account_name}" ({account_type}) on Record Invoice as a {role_name}.\n\n'
+        f"Click the link below to accept the invitation:\n"
+        f"{accept_link}\n\n"
+        f"Your invitation token: {invite.token}\n"
+        f"This invitation will expire in 7 days.\n\n"
+        f"If you did not expect this invitation, you can safely ignore this email.\n\n"
+        f"Kind regards,\n"
+        f"Record Invoice\n"
+    )
+
+    html_message = (
+        '<div style="font-family:-apple-system,BlinkMacSystemFont,\'Segoe UI\',Roboto,Helvetica,Arial,sans-serif;'
+        'max-width:600px;margin:0 auto;padding:24px;border:1px solid #e5e7eb;border-radius:8px;background:#fff;">'
+        '<h2 style="color:#111827;margin-top:0;">Record Invoice</h2>'
+        '<div style="background:linear-gradient(135deg,#1e40af,#065f46);padding:16px 20px;border-radius:8px;margin-bottom:20px;">'
+        '<p style="color:#fff;font-size:13px;margin:0;opacity:.85;">Tourism Account Invitation</p>'
+        f'<p style="color:#fff;font-size:22px;font-weight:700;margin:4px 0 0;">{escape(account_name)}</p>'
+        f'<p style="color:#a7f3d0;font-size:13px;margin:2px 0 0;">{escape(account_type)}</p>'
+        '</div>'
+        '<p style="color:#4b5563;font-size:15px;">Hello,</p>'
+        '<p style="color:#4b5563;font-size:15px;">'
+        f'<strong>{escape(inviter_name)}</strong> has invited you to join '
+        f'<strong>{escape(account_name)}</strong> on Record Invoice as a <strong>{escape(role_name)}</strong>.'
+        '</p>'
+        '<div style="background:#f0fdf4;border-left:4px solid #16a34a;padding:16px 20px;border-radius:6px;margin:20px 0;">'
+        f'<p style="margin:0 0 8px;font-size:14px;color:#374151;"><strong>Tourism Account:</strong> {escape(account_name)}</p>'
+        f'<p style="margin:0 0 8px;font-size:14px;color:#374151;"><strong>Type:</strong> {escape(account_type)}</p>'
+        f'<p style="margin:0 0 8px;font-size:14px;color:#374151;"><strong>Assigned Role:</strong> {escape(role_name)}</p>'
+        '<p style="margin:0;font-size:13px;color:#6b7280;">Expires in 7 days</p>'
+        '</div>'
+        '<p style="margin:24px 0;">'
+        f'<a href="{accept_link}" style="display:inline-block;padding:12px 24px;background:#16a34a;color:#fff;'
+        'text-decoration:none;border-radius:6px;font-weight:600;font-size:15px;">Accept Invitation</a>'
+        '</p>'
+        f'<p style="color:#6b7280;font-size:13px;">Or paste this token in your dashboard: '
+        f'<code style="background:#e5e7eb;padding:2px 6px;border-radius:4px;font-weight:bold;">{escape(invite.token)}</code></p>'
+        '<p style="color:#6b7280;font-size:13px;margin-top:24px;">If you did not expect this invitation, you can safely ignore this email.</p>'
+        '<hr style="border:none;border-top:1px solid #e5e7eb;margin:20px 0;" />'
+        '<p style="color:#9ca3af;font-size:12px;margin-bottom:0;">Kind regards,<br>Record Invoice Team</p>'
+        '</div>'
+    )
+
+    try:
+        sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
+        send_mail(subject, message, sender, [email], html_message=html_message)
+        return True, None
+    except Exception as e:
+        error_msg = str(e)
+        if "API key is invalid" in error_msg or "401" in error_msg:
+            error_msg = "Email service configuration error (Invalid API Key). Please contact the administrator."
+        return False, error_msg

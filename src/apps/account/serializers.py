@@ -340,6 +340,9 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     family_count = serializers.SerializerMethodField()
     has_friends = serializers.SerializerMethodField()
     friends_count = serializers.SerializerMethodField()
+    has_tourism = serializers.SerializerMethodField()
+    tourism_count = serializers.SerializerMethodField()
+    tourism_accounts = serializers.SerializerMethodField()
 
     class Meta:
         model = User
@@ -371,6 +374,9 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "family_count",
             "has_friends",
             "friends_count",
+            "has_tourism",
+            "tourism_count",
+            "tourism_accounts",
         ]
 
     def validate_email(self, value):
@@ -505,6 +511,37 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_friends_count(self, obj):
         from apps.friends.views import get_user_groups
         return get_user_groups(obj).count()
+
+    def get_has_tourism(self, obj):
+        from apps.tourism.models import TourismMember
+        return TourismMember.objects.filter(
+            user=obj,
+            tourism_account__archive=False,
+            tourism_account__is_active=True,
+        ).exists()
+
+    def get_tourism_count(self, obj):
+        from apps.tourism.models import TourismMember
+        return TourismMember.objects.filter(
+            user=obj,
+            tourism_account__archive=False,
+            tourism_account__is_active=True,
+        ).count()
+
+    def get_tourism_accounts(self, obj):
+        from apps.tourism.models import TourismMember
+        from apps.tourism.serializers import TourismAccountMiniSerializer
+        memberships = TourismMember.objects.filter(
+            user=obj,
+            tourism_account__archive=False,
+            tourism_account__is_active=True,
+        ).select_related("tourism_account")
+        accounts = [m.tourism_account for m in memberships]
+        return TourismAccountMiniSerializer(
+            accounts,
+            many=True,
+            context=self.context,
+        ).data
 
     def to_representation(self, instance):
         data = super().to_representation(instance)

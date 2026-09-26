@@ -23,6 +23,10 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 
 IMAGE_ROOT = os.path.join(BASE_DIR, "image")
 IMAGE_URL = "/image/"
+
+DEBUG = os.environ.get("DEBUG", "True").lower() in ("true", "1", "t")
+ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "*").split(",") if h.strip()]
+
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/3.2/howto/deployment/checklist/
 
@@ -128,6 +132,7 @@ PROJECT_APPS = [
     "apps.organization.order_management",
     "apps.family",
     "apps.friends",
+    "apps.tourism",
 ]
 
 INSTALLED_APPS = DJANGO_APPS + THIRD_PARTY_APPS + PROJECT_APPS

@@ -134,7 +134,6 @@ class User(AbstractBaseUser):
             # Regular save for existing users or users without encryption
             super().save(*args, **kwargs)
 
-
     def has_perm(self, perm, obj=None):
         return self.is_admin
 
@@ -212,6 +211,11 @@ class BlacklistedToken(models.Model):
 
 
 class Organization(models.Model):
+    ACCOUNT_TYPE_CHOICES = [
+        ("BUSINESS", "Business"),
+        ("TOURISM", "Tourism / Travel Group"),
+    ]
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -228,6 +232,12 @@ class Organization(models.Model):
     )
     name = models.CharField(max_length=255, default="Default Organization")
     organization_name = models.TextField(null=True, blank=True)
+    # account_type distinguishes a regular business workspace from a tourism/travel group
+    account_type = models.CharField(
+        max_length=20,
+        choices=ACCOUNT_TYPE_CHOICES,
+        default="BUSINESS",
+    )
     business_category = models.CharField(
         max_length=50,
         choices=User.BUSINESS_CATEGORY_CHOICES,
@@ -252,9 +262,10 @@ class Organization(models.Model):
     def __str__(self):
         return f"{self.name} ({self.user.username if self.user else 'No Owner'})"
 
+
 class CeleryTaskLog(models.Model):
     task_name = models.CharField(max_length=255)
-    status = models.CharField(max_length=50) # e.g., 'SUCCESS', 'FAILED', 'STARTED'
+    status = models.CharField(max_length=50)  # e.g., 'SUCCESS', 'FAILED', 'STARTED'
     message = models.TextField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
@@ -290,7 +301,6 @@ class OrganizationMember(models.Model):
 
     def __str__(self):
         return f"{self.user.username} ({self.role}) - {self.organization.name}"
-
 
 
 class OrganizationInvite(models.Model):
@@ -329,7 +339,6 @@ class OrganizationInvite(models.Model):
         return f"Invite for {self.email} to {self.organization.name} ({self.role})"
 
 
-
 def get_active_organization(user, request=None, require_header=False):
     if not user or not user.is_authenticated:
         return None
@@ -339,14 +348,12 @@ def get_active_organization(user, request=None, require_header=False):
     # 1. Header or query param lookup
     org_id = None
     if request:
-        org_id = (
-            request.META.get("HTTP_X_ORGINAZATION_ID")
-            or request.META.get("HTTP_X_ORGANIZATION_ID")
+        org_id = request.META.get("HTTP_X_ORGINAZATION_ID") or request.META.get(
+            "HTTP_X_ORGANIZATION_ID"
         )
         if not org_id and hasattr(request, "headers"):
-            org_id = (
-                request.headers.get("x-orginazation-id")
-                or request.headers.get("x-organization-id")
+            org_id = request.headers.get("x-orginazation-id") or request.headers.get(
+                "x-organization-id"
             )
         if not org_id and hasattr(request, "query_params"):
             org_id = request.query_params.get("organization_id")
@@ -354,11 +361,15 @@ def get_active_organization(user, request=None, require_header=False):
     if org_id:
         try:
             org_id_int = int(org_id)
-            member = OrganizationMember.objects.filter(
-                organization_id=org_id_int,
-                organization__archive=False,
-                user=user,
-            ).select_related("organization").first()
+            member = (
+                OrganizationMember.objects.filter(
+                    organization_id=org_id_int,
+                    organization__archive=False,
+                    user=user,
+                )
+                .select_related("organization")
+                .first()
+            )
             if member:
                 return member.organization
             return None
@@ -369,20 +380,34 @@ def get_active_organization(user, request=None, require_header=False):
         return None
 
     # 2. Check user.active_organization (must NOT be archived)
-    if getattr(user, "active_organization", None) and not user.active_organization.archive:
-        if OrganizationMember.objects.filter(organization=user.active_organization, user=user).exists():
+    if (
+        getattr(user, "active_organization", None)
+        and not user.active_organization.archive
+    ):
+        if OrganizationMember.objects.filter(
+            organization=user.active_organization, user=user
+        ).exists():
             return user.active_organization
-        if user.active_organization.user_id == user.id or user.active_organization.created_by_id == user.id:
+        if (
+            user.active_organization.user_id == user.id
+            or user.active_organization.created_by_id == user.id
+        ):
             OrganizationMember.objects.get_or_create(
-                organization=user.active_organization, user=user, defaults={"role": "OWNER"}
+                organization=user.active_organization,
+                user=user,
+                defaults={"role": "OWNER"},
             )
             return user.active_organization
 
     # 3. Check membership records with non-archived organizations
-    membership = OrganizationMember.objects.filter(
-        user=user,
-        organization__archive=False,
-    ).select_related("organization").first()
+    membership = (
+        OrganizationMember.objects.filter(
+            user=user,
+            organization__archive=False,
+        )
+        .select_related("organization")
+        .first()
+    )
     if membership:
         user.active_organization = membership.organization
         user.save(update_fields=["active_organization"])
@@ -426,11 +451,19 @@ def get_organization_associated_emails(organization):
         emails.append(str(organization.email).strip())
 
     # 2. Organization owner's email
-    if organization.user and organization.user.email and "@" in str(organization.user.email):
+    if (
+        organization.user
+        and organization.user.email
+        and "@" in str(organization.user.email)
+    ):
         emails.append(str(organization.user.email).strip())
 
     # 3. Organization creator's email
-    if organization.created_by and organization.created_by.email and "@" in str(organization.created_by.email):
+    if (
+        organization.created_by
+        and organization.created_by.email
+        and "@" in str(organization.created_by.email)
+    ):
         emails.append(str(organization.created_by.email).strip())
 
     # 4. Organization members' emails
@@ -463,20 +496,18 @@ def get_organization_associated_emails(organization):
     return unique_emails
 
 
-
-
 class Draft(models.Model):
     FORM_TYPE_CHOICES = [
-        ('invoice', 'Invoice'),
-        ('order', 'Order'),
-        ('expense', 'Expense'),
-        ('purchase', 'Purchase'),
+        ("invoice", "Invoice"),
+        ("order", "Order"),
+        ("expense", "Expense"),
+        ("purchase", "Purchase"),
     ]
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
-        related_name='drafts',
+        related_name="drafts",
     )
     organization = models.ForeignKey(
         "Organization",
@@ -492,7 +523,7 @@ class Draft(models.Model):
 
     class Meta:
         db_table = '"account_data"."draft"'
-        unique_together = [('user', 'organization', 'form_type')]
+        unique_together = [("user", "organization", "form_type")]
 
     def __str__(self):
         return f"Draft({self.form_type}) - {self.user}"
@@ -504,7 +535,11 @@ class Feedback(models.Model):
         ("feedback", "Feedback"),
     ]
     user = models.ForeignKey(
-        User, on_delete=models.CASCADE, related_name="user_feedbacks", null=True, blank=True
+        User,
+        on_delete=models.CASCADE,
+        related_name="user_feedbacks",
+        null=True,
+        blank=True,
     )
     feedback_type = models.CharField(max_length=20, choices=FEEDBACK_TYPES)
     message = models.TextField()
@@ -516,14 +551,14 @@ class Feedback(models.Model):
         verbose_name_plural = "Feedbacks"
 
     def __str__(self):
-        return f"{self.feedback_type} by {self.user or 'Anonymous'} at {self.created_at}"
+        return (
+            f"{self.feedback_type} by {self.user or 'Anonymous'} at {self.created_at}"
+        )
 
 
 class FCMDeviceToken(models.Model):
     user = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="fcm_tokens"
+        settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="fcm_tokens"
     )
     token = models.TextField(unique=True)
     created_at = models.DateTimeField(auto_now_add=True)
