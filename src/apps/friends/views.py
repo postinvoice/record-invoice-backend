@@ -83,6 +83,42 @@ def send_friend_invitation_email(email, group_name, inviter_name, group_id, toke
         return False, error_msg
 
 
+def ensure_group_owner_is_member(group):
+    """Ensure the group creator/owner has an active FriendMember record in the group."""
+    if not group or not group.user:
+        return None
+    owner = group.user
+    # 1. Check if member_user already linked
+    member = FriendMember.objects.filter(group=group, member_user=owner).first()
+    if member:
+        if not member.is_active:
+            member.is_active = True
+            member.save(update_fields=["is_active", "updated_at"])
+        return member
+
+    # 2. Check if unlinked member exists with owner's email
+    if owner.email:
+        member = FriendMember.objects.filter(group=group, email__iexact=owner.email.strip()).first()
+        if member:
+            member.member_user = owner
+            member.is_active = True
+            if not member.name or member.name == "You" or member.name == "Member":
+                member.name = owner.name or getattr(owner, "first_name", "") or owner.username or "You"
+            member.save()
+            return member
+
+    # 3. Create member record for owner
+    return FriendMember.objects.create(
+        group=group,
+        user=owner,
+        member_user=owner,
+        created_by=owner,
+        name=owner.name or getattr(owner, "first_name", "") or owner.username or "You",
+        email=owner.email,
+        is_active=True,
+    )
+
+
 def get_user_groups(request_user):
     """Get all groups where user is owner or member."""
     member_groups = FriendGroup.objects.filter(members__member_user=request_user, members__is_active=True)
@@ -144,17 +180,8 @@ class FriendInvitationView(APIView):
                     name=group_name,
                     description="Default friend circle",
                 )
-                FriendMember.objects.get_or_create(
-                    group=group,
-                    member_user=request.user,
-                    defaults={
-                        "user": request.user,
-                        "created_by": request.user,
-                        "name": request.user.name or request.user.username or "You",
-                        "email": request.user.email,
-                        "is_active": True,
-                    }
-                )
+        if group:
+            ensure_group_owner_is_member(group)
         
         if isinstance(emails, str):
             emails = [e.strip() for e in emails.split(",") if e.strip()]
@@ -238,25 +265,38 @@ class FriendInvitationAcceptView(APIView):
         invitation.accepted_at = timezone.now()
         invitation.save()
         
-        # Create or update FriendMember for this user
-        member, created = FriendMember.objects.get_or_create(
-            group=invitation.group,
-            member_user=request.user,
-            defaults={
-                "user": invitation.group.user,  # group owner
-                "created_by": invitation.invited_by,
-                "name": request.user.name or request.user.username or email.split("@")[0],
-                "email": email,
-                "is_active": True,
-            }
-        )
-        
-        if not created:
+        # Ensure group creator/owner has an active member record
+        ensure_group_owner_is_member(invitation.group)
+
+        # Create or update FriendMember for the accepting user
+        member = FriendMember.objects.filter(
+            group=invitation.group, member_user=request.user
+        ).first()
+        if not member and email:
+            member = FriendMember.objects.filter(
+                group=invitation.group, email__iexact=email.strip()
+            ).first()
+
+        user_display_name = request.user.name or getattr(request.user, "first_name", "") or request.user.username or (email.split("@")[0] if email else "Member")
+
+        if member:
             member.is_active = True
             member.member_user = request.user
-            member.email = email
-            member.name = request.user.name or request.user.username or email.split("@")[0]
+            if email:
+                member.email = email
+            if not member.name or member.name == "Member" or member.name == "You":
+                member.name = user_display_name
             member.save()
+        else:
+            member = FriendMember.objects.create(
+                group=invitation.group,
+                user=invitation.group.user,
+                member_user=request.user,
+                created_by=invitation.invited_by,
+                name=user_display_name,
+                email=email or request.user.email,
+                is_active=True,
+            )
         
         return Response({
             "success": True,
@@ -274,6 +314,8 @@ class FriendGroupView(APIView):
     def get(self, request):
         """Get all groups where user is owner or member."""
         groups = get_user_groups(request.user)
+        for g in groups:
+            ensure_group_owner_is_member(g)
         return Response(FriendGroupSerializer(groups, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
@@ -282,17 +324,7 @@ class FriendGroupView(APIView):
         group = serializer.save(user=request.user, created_by=request.user)
 
         # Add creator as member
-        FriendMember.objects.get_or_create(
-            group=group,
-            member_user=request.user,
-            defaults={
-                "user": request.user,
-                "created_by": request.user,
-                "name": request.user.name or request.user.username or "You",
-                "email": request.user.email,
-                "is_active": True,
-            }
-        )
+        ensure_group_owner_is_member(group)
 
         # Send invitations if emails are passed
         raw_invites = request.data.get("invite_emails") or request.data.get("members") or []
@@ -366,6 +398,8 @@ class FriendMemberView(APIView):
     def get(self, request):
         """Get members of groups where user is owner or member."""
         group_ids = get_user_group_ids(request.user)
+        for group in FriendGroup.objects.filter(id__in=group_ids):
+            ensure_group_owner_is_member(group)
         qs = FriendMember.objects.filter(group_id__in=group_ids, is_active=True)
         group_id = request.query_params.get("group")
         if group_id:
@@ -389,17 +423,8 @@ class FriendMemberView(APIView):
                     name=group_name,
                     description="Default friend circle",
                 )
-                FriendMember.objects.get_or_create(
-                    group=group,
-                    member_user=request.user,
-                    defaults={
-                        "user": request.user,
-                        "created_by": request.user,
-                        "name": request.user.name or request.user.username or "You",
-                        "email": request.user.email,
-                        "is_active": True,
-                    }
-                )
+        if group:
+            ensure_group_owner_is_member(group)
         
         data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
         data["group"] = group.id
@@ -588,6 +613,8 @@ class FriendZoneSummaryView(APIView):
     def get(self, request):
         group_id = request.query_params.get("group")
         groups = get_user_groups(request.user)
+        for g in groups:
+            ensure_group_owner_is_member(g)
         active_group = None
         if group_id:
             active_group = groups.filter(id=group_id).first()
