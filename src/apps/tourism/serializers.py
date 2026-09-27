@@ -273,9 +273,13 @@ class TourismPlaceSerializer(serializers.ModelSerializer):
     place_type_display = serializers.CharField(
         source="get_place_type_display", read_only=True
     )
+    category = serializers.SerializerMethodField()
     distance_km = serializers.FloatField(read_only=True, required=False)
     distance_formatted = serializers.CharField(read_only=True, required=False)
     estimated_walk_minutes = serializers.IntegerField(read_only=True, required=False)
+
+    def get_category(self, obj):
+        return obj.place_type.lower() if obj.place_type else "hotel"
 
     class Meta:
         model = TourismPlace
@@ -284,14 +288,25 @@ class TourismPlaceSerializer(serializers.ModelSerializer):
             "name",
             "place_type",
             "place_type_display",
+            "category",
+            "sub_type",
             "region",
             "settlement",
+            "city",
+            "district",
+            "address",
             "elevation",
             "latitude",
             "longitude",
             "phone",
+            "emergency_phone",
             "email",
             "website",
+            "opening_hours",
+            "operator",
+            "network",
+            "wheelchair",
+            "emergency",
             "price_range",
             "rating",
             "has_wifi",
@@ -300,6 +315,9 @@ class TourismPlaceSerializer(serializers.ModelSerializer):
             "has_charging",
             "description",
             "image_url",
+            "source",
+            "osm_id",
+            "raw_tags",
             "is_active",
             "distance_km",
             "distance_formatted",

@@ -1,3 +1,5 @@
+import time
+import math
 from django.core.cache import cache
 """
 apps/tourism/views.py
@@ -34,7 +36,7 @@ from datetime import timedelta
 
 from django.utils import timezone
 from rest_framework import status
-from rest_framework.permissions import IsAuthenticated
+from rest_framework.permissions import IsAuthenticated, AllowAny
 from rest_framework.response import Response
 from rest_framework.views import APIView
 
@@ -924,3 +926,241 @@ class TrekRouteListView(APIView):
         serializer = TrekRouteSerializer(routes, many=True)
         cache.set(cache_key, serializer.data, 86400) # 24hr cache
         return Response(serializer.data)
+
+
+# ---------------------------------------------------------------------------
+# Nearby Services & POI Views with Redis Caching & OSM Sync
+# ---------------------------------------------------------------------------
+
+class NearbyServicesListView(APIView):
+    """
+    List Nearby POIs (hospitals, banks, ATMs, pharmacies, police, fuel, hotels, restaurants).
+    Stores results in PostgreSQL & caches heavily in Redis.
+    """
+    permission_classes = [AllowAny]
+
+    def get(self, request):
+        categories_param = request.query_params.get("categories") or request.query_params.get("category") or "all"
+        search = request.query_params.get("search", "").strip()
+        city = request.query_params.get("city", "").strip()
+        lat_str = request.query_params.get("lat")
+        lon_str = request.query_params.get("lon")
+        radius_km_str = request.query_params.get("radius_km") or request.query_params.get("radius")
+        limit_str = request.query_params.get("limit", "1000")
+
+        try:
+            limit = min(int(limit_str), 2000)
+        except ValueError:
+            limit = 1000
+
+        user_lat = None
+        user_lon = None
+        radius_km = None
+
+        if lat_str and lon_str:
+            try:
+                user_lat = float(lat_str)
+                user_lon = float(lon_str)
+            except ValueError:
+                pass
+
+        if radius_km_str:
+            try:
+                radius_km = float(radius_km_str)
+            except ValueError:
+                pass
+
+        # Parse requested categories
+        cat_list = [c.strip().lower() for c in categories_param.split(",") if c.strip()]
+        cat_key_part = "_".join(sorted(cat_list)) if cat_list and "all" not in cat_list else "all"
+
+        loc_key_part = "noloc"
+        if user_lat is not None and user_lon is not None:
+            loc_key_part = f"{round(user_lat, 2)}_{round(user_lon, 2)}_{radius_km or 'all'}"
+
+        redis_cache_key = f"nearby_services:{cat_key_part}:{loc_key_part}:{search}:{city}:{limit}"
+        cached_data = cache.get(redis_cache_key)
+        if cached_data is not None:
+            return Response(cached_data)
+
+        # Check if DB has places; if empty, trigger automatic initial OSM sync / seed
+        if TourismPlace.objects.count() == 0:
+            try:
+                from .osm_sync import sync_osm_places_to_db
+                sync_osm_places_to_db(limit=400)
+            except Exception as e:
+                logger.warning("Auto sync on empty DB failed: %s", e)
+
+        queryset = TourismPlace.objects.filter(is_active=True)
+
+        # Category filter
+        if cat_list and "all" not in cat_list:
+            type_mapping = {
+                "hospital": TourismPlaceType.HOSPITAL,
+                "bank": TourismPlaceType.BANK,
+                "atm": TourismPlaceType.ATM,
+                "pharmacy": TourismPlaceType.PHARMACY,
+                "police": TourismPlaceType.POLICE,
+                "fuel": TourismPlaceType.FUEL,
+                "hotel": TourismPlaceType.HOTEL,
+                "restaurant": TourismPlaceType.RESTAURANT,
+                "tea_house": TourismPlaceType.TEA_HOUSE,
+                "destination": TourismPlaceType.DESTINATION,
+                "viewpoint": TourismPlaceType.VIEWPOINT,
+                "medical_post": TourismPlaceType.MEDICAL_POST,
+                "water_point": TourismPlaceType.WATER_POINT,
+                "checkpoint": TourismPlaceType.CHECKPOINT,
+            }
+            types_to_filter = [type_mapping[c] for c in cat_list if c in type_mapping]
+            if types_to_filter:
+                queryset = queryset.filter(place_type__in=types_to_filter)
+
+        # Search filter
+        if search:
+            queryset = queryset.filter(
+                Q(name__icontains=search)
+                | Q(address__icontains=search)
+                | Q(settlement__icontains=search)
+                | Q(city__icontains=search)
+                | Q(operator__icontains=search)
+                | Q(sub_type__icontains=search)
+            )
+
+        # City filter
+        if city:
+            queryset = queryset.filter(
+                Q(city__icontains=city)
+                | Q(settlement__icontains=city)
+                | Q(region__icontains=city)
+            )
+
+        places_data = []
+        all_places = list(queryset[:limit * 2])
+
+        # Category counts across all active records
+        cat_counts = {
+            "hospital": 0, "bank": 0, "atm": 0, "pharmacy": 0,
+            "police": 0, "fuel": 0, "hotel": 0, "restaurant": 0
+        }
+
+        for p in all_places:
+            cat_name = p.place_type.lower()
+            if cat_name in cat_counts:
+                cat_counts[cat_name] += 1
+
+            distance_km = None
+            if user_lat is not None and user_lon is not None and p.latitude and p.longitude:
+                distance_km = _calculate_haversine(user_lat, user_lon, p.latitude, p.longitude)
+                if radius_km is not None and distance_km > radius_km:
+                    continue
+
+            item = {
+                "id": p.osm_id or f"place_{p.id}",
+                "name": p.name,
+                "category": cat_name,
+                "place_type": p.place_type,
+                "subType": p.sub_type or p.get_place_type_display(),
+                "latitude": p.latitude,
+                "longitude": p.longitude,
+                "address": p.address or p.settlement or "",
+                "city": p.city or "",
+                "district": p.district or "",
+                "phone": p.phone or "",
+                "emergencyPhone": p.emergency_phone or "",
+                "openingHours": p.opening_hours or "",
+                "operator": p.operator or "",
+                "network": p.network or "",
+                "wheelchair": p.wheelchair,
+                "emergency": p.emergency,
+                "website": p.website or "",
+                "email": p.email or "",
+                "priceRange": p.price_range or "",
+                "rating": p.rating or 4.5,
+                "hasWifi": p.has_wifi,
+                "hasHotShower": p.has_hot_shower,
+                "hasHeating": p.has_heating,
+                "hasCharging": p.has_charging,
+                "description": p.description or "",
+                "source": p.source or "manual",
+                "rawTags": p.raw_tags or {},
+                "cachedAt": int(time.time() * 1000),
+            }
+
+            if distance_km is not None:
+                item["distanceKm"] = round(distance_km, 2)
+                item["distanceFormatted"] = f"{distance_km:.2f} km" if distance_km >= 1 else f"{int(distance_km * 1000)} m"
+
+            places_data.append(item)
+
+        # If user coords given, sort by distance
+        if user_lat is not None and user_lon is not None:
+            places_data.sort(key=lambda x: x.get("distanceKm", 999999))
+
+        places_data = places_data[:limit]
+
+        # Get global sync metadata from Redis
+        sync_meta = cache.get("nearby_services_global_sync_meta") or {
+            "total_records_in_db": TourismPlace.objects.count(),
+            "last_synced_at": int(time.time() * 1000),
+            "category_counts": cat_counts,
+        }
+
+        response_payload = {
+            "status": "success",
+            "count": len(places_data),
+            "totalRecords": TourismPlace.objects.count(),
+            "results": places_data,
+            "categoryCounts": cat_counts,
+            "syncMeta": sync_meta,
+            "cachedAt": int(time.time() * 1000),
+        }
+
+        # Store in Redis cache for 24 hours (86400 seconds)
+        cache.set(redis_cache_key, response_payload, timeout=86400)
+        return Response(response_payload)
+
+
+class NearbyServicesSyncView(APIView):
+    """
+    Trigger server-side OpenStreetMap Overpass sync into PostgreSQL.
+    Invalidates Redis cache on completion.
+    """
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from .osm_sync import sync_osm_places_to_db
+
+        categories = request.data.get("categories")
+        center = request.data.get("center")
+        radius_meters = int(request.data.get("radius_meters", 30000))
+        limit = int(request.data.get("limit", 1000))
+
+        try:
+            result = sync_osm_places_to_db(
+                categories=categories,
+                center=center,
+                radius_meters=radius_meters,
+                limit=limit,
+            )
+            return Response(result, status=status.HTTP_200_OK)
+        except Exception as exc:
+            logger.error("Failed to sync OSM places: %s", exc)
+            return Response(
+                {"status": "error", "message": str(exc)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+
+def _calculate_haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
+    """Haversine formula in km."""
+    R = 6371.0
+    dlat = math.radians(lat2 - lat1)
+    dlon = math.radians(lon2 - lon1)
+    a = (
+        math.sin(dlat / 2.0) ** 2
+        + math.cos(math.radians(lat1))
+        * math.cos(math.radians(lat2))
+        * math.sin(dlon / 2.0) ** 2
+    )
+    c = 2.0 * math.atan2(math.sqrt(a), math.sqrt(1.0 - a))
+    return R * c

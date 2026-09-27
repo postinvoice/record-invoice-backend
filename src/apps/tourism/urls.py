@@ -1,5 +1,7 @@
 from django.urls import path
 from .views import (
+    NearbyServicesListView,
+    NearbyServicesSyncView,
     TrekRouteListView,
     SyncScrapedHotelsView,
     TourismPlaceListCreateView,
@@ -20,6 +22,10 @@ from .views import (
 )
 
 urlpatterns = [
+    # Nearby Services & POIs (Redis-cached, PostgreSQL-persisted, OSM-synced)
+    path("nearby-services/", NearbyServicesListView.as_view(), name="nearby-services-list"),
+    path("nearby-services/sync/", NearbyServicesSyncView.as_view(), name="nearby-services-sync"),
+
     # Dynamic Trek Routes
     path("routes/", TrekRouteListView.as_view(), name="tourism-route-list"),
     # Proximity & Places

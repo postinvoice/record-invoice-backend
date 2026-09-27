@@ -10,6 +10,31 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
+        migrations.CreateModel(
+            name='TrekRoute',
+            fields=[
+                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
+                ('code', models.CharField(max_length=30, unique=True)),
+                ('name', models.CharField(max_length=255)),
+                ('region', models.CharField(max_length=150)),
+                ('start_point_name', models.CharField(default='Trailhead', max_length=255)),
+                ('start_latitude', models.FloatField(default=27.7154)),
+                ('start_longitude', models.FloatField(default=85.3123)),
+                ('destination_name', models.CharField(max_length=255)),
+                ('destination_elevation', models.CharField(default='4,000m', max_length=50)),
+                ('icon', models.CharField(default='landscape', max_length=50)),
+                ('description', models.TextField(blank=True, null=True)),
+                ('is_active', models.BooleanField(default=True)),
+                ('created_at', models.DateTimeField(auto_now_add=True)),
+                ('updated_at', models.DateTimeField(auto_now=True)),
+            ],
+            options={
+                'verbose_name': 'Trek Route',
+                'verbose_name_plural': 'Trek Routes',
+                'db_table': '"tourism_data"."trek_route"',
+                'ordering': ['code'],
+            },
+        ),
         migrations.AddField(
             model_name='tourismplace',
             name='address',
@@ -99,9 +124,5 @@ class Migration(migrations.Migration):
             model_name='tourismplace',
             name='settlement',
             field=models.CharField(blank=True, help_text='Village or settlement e.g. Namche Bazaar, Chhomrong, Deurali, Kyanjin Gompa', max_length=150, null=True),
-        ),
-        migrations.AlterModelTable(
-            name='trekroute',
-            table='"tourism_data"."trek_route"',
         ),
     ]
