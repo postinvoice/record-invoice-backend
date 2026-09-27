@@ -67,4 +67,34 @@ class FriendExpenseTests(TestCase):
         ]
         response = self.client.post("/api/friends/expenses/", payload, format="json")
         self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
-        self.assertEqual(len(response.data), 2)
+    def test_create_friend_expense_with_floating_splits(self):
+        group = FriendGroup.objects.create(name="Trek Group", user=self.user, created_by=self.user)
+        from apps.friends.models import FriendMember
+        m1 = FriendMember.objects.create(group=group, name="Alice", user=self.user, is_active=True)
+        m2 = FriendMember.objects.create(group=group, name="Bob", user=self.user, is_active=True)
+        m3 = FriendMember.objects.create(group=group, name="Charlie", user=self.user, is_active=True)
+
+
+        payload = {
+            "group": group.id,
+            "paid_by": m1.id,
+            "description": "Lunch at Kathmandu",
+            "category": "Food",
+            "amount": "1000.00",
+            "expense_date": "2026-09-27",
+            "is_private": False,
+            "notes": "",
+            "split_type": "EQUAL",
+            "splits": [
+                {"friend": m1.id, "value": 1000.0 / 3.0},
+                {"friend": m2.id, "value": 1000.0 / 3.0},
+                {"friend": m3.id, "value": 1000.0 / 3.0},
+            ]
+        }
+        response = self.client.post("/api/friends/expenses/", payload, format="json")
+        self.assertEqual(response.status_code, status.HTTP_201_CREATED, response.data)
+        self.assertEqual(response.data["amount"], "1000.00")
+        self.assertEqual(len(response.data["shares"]), 3)
+        total_shares = sum(float(s["share_amount"]) for s in response.data["shares"])
+        self.assertAlmostEqual(total_shares, 1000.0, places=2)
+

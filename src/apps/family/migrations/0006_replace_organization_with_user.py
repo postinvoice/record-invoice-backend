@@ -82,7 +82,8 @@ def populate_user_from_created_by(apps, schema_editor):
     FamilyCategory has no created_by, so its rows remain user=None (global defaults).
     """
     User = apps.get_model(settings.AUTH_USER_MODEL)
-    fallback_user = User.objects.filter(is_superuser=True).first()
+    fallback_user = User.objects.first()
+
 
     for model_name in ("FamilyMember", "FamilyTransaction", "FamilyInvestment", "FamilyBudget"):
         Model = apps.get_model("family", model_name)

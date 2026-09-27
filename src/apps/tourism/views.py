@@ -955,7 +955,7 @@ class NearbyServicesListView(APIView):
         limit_str = request.query_params.get("limit", "1000")
 
         try:
-            limit = min(int(limit_str), 2000)
+            limit = min(int(limit_str), 10000)
         except ValueError:
             limit = 1000
 

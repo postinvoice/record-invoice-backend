@@ -11,7 +11,8 @@ def populate_user_from_created_by(apps, schema_editor):
     Rows with created_by=None fall back to the first superuser.
     """
     User = apps.get_model(settings.AUTH_USER_MODEL)
-    fallback_user = User.objects.filter(is_superuser=True).first()
+    fallback_user = User.objects.first()
+
 
     for model_name in ("FriendGroup", "FriendMember", "FriendExpense", "FriendSettlement"):
         Model = apps.get_model("friends", model_name)
