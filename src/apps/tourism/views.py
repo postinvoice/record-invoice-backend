@@ -1,6 +1,12 @@
-import time
+import logging
 import math
+import time
 from django.core.cache import cache
+from django.db.models import Count, Q
+
+logger = logging.getLogger(__name__)
+
+
 """
 apps/tourism/views.py
 
@@ -1037,22 +1043,26 @@ class NearbyServicesListView(APIView):
         places_data = []
         all_places = list(queryset[:limit * 2])
 
-        # Category counts across all active records
+        # Category counts across all active records in database
+        db_type_counts = TourismPlace.objects.filter(is_active=True).values("place_type").annotate(c=Count("id"))
         cat_counts = {
             "hospital": 0, "bank": 0, "atm": 0, "pharmacy": 0,
             "police": 0, "fuel": 0, "hotel": 0, "restaurant": 0
         }
+        for item in db_type_counts:
+            key = item["place_type"].lower()
+            if key in cat_counts:
+                cat_counts[key] = item["c"]
+
 
         for p in all_places:
             cat_name = p.place_type.lower()
-            if cat_name in cat_counts:
-                cat_counts[cat_name] += 1
-
             distance_km = None
             if user_lat is not None and user_lon is not None and p.latitude and p.longitude:
                 distance_km = _calculate_haversine(user_lat, user_lon, p.latitude, p.longitude)
                 if radius_km is not None and distance_km > radius_km:
                     continue
+
 
             item = {
                 "id": p.osm_id or f"place_{p.id}",
@@ -1128,20 +1138,27 @@ class NearbyServicesSyncView(APIView):
     permission_classes = [IsAuthenticated]
 
     def post(self, request):
-        from .osm_sync import sync_osm_places_to_db
+        from .osm_sync import sync_osm_places_to_db, sync_all_nepal_hubs_to_db
 
         categories = request.data.get("categories")
         center = request.data.get("center")
-        radius_meters = int(request.data.get("radius_meters", 30000))
-        limit = int(request.data.get("limit", 1000))
+        sync_all = request.data.get("sync_all", False)
+        radius_meters = int(request.data.get("radius_meters", 25000))
+        limit = int(request.data.get("limit", 800))
 
         try:
-            result = sync_osm_places_to_db(
-                categories=categories,
-                center=center,
-                radius_meters=radius_meters,
-                limit=limit,
-            )
+            if sync_all or not center:
+                result = sync_all_nepal_hubs_to_db(
+                    categories=categories,
+                    limit_per_hub=limit,
+                )
+            else:
+                result = sync_osm_places_to_db(
+                    categories=categories,
+                    center=center,
+                    radius_meters=radius_meters,
+                    limit=limit,
+                )
             return Response(result, status=status.HTTP_200_OK)
         except Exception as exc:
             logger.error("Failed to sync OSM places: %s", exc)
@@ -1149,6 +1166,7 @@ class NearbyServicesSyncView(APIView):
                 {"status": "error", "message": str(exc)},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
 
 
 def _calculate_haversine(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
