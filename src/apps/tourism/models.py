@@ -337,12 +337,19 @@ class TourismPlaceType(models.TextChoices):
     MEDICAL_POST  = "MEDICAL_POST",  "High Altitude Medical Post / Clinic"
     WATER_POINT   = "WATER_POINT",   "Clean Water Station / Rest Stop"
     CHECKPOINT    = "CHECKPOINT",    "TIMS / Permit Checkpoint"
+    HOSPITAL      = "HOSPITAL",      "Hospital"
+    BANK          = "BANK",          "Bank"
+    ATM           = "ATM",           "ATM"
+    PHARMACY      = "PHARMACY",      "Pharmacy"
+    POLICE        = "POLICE",        "Police Station"
+    FUEL          = "FUEL",          "Fuel Station"
+    RESTAURANT    = "RESTAURANT",    "Restaurant"
 
 
 class TourismPlace(models.Model):
     """
-    Points of interest along trekking routes: Hotels, Tea Houses, Destinations,
-    Viewpoints, and Emergency Centers to notify trekkers as they walk by.
+    Points of interest along trekking routes and nearby services: Hotels, Tea Houses, Destinations,
+    Viewpoints, Hospitals, ATMs, Banks, Pharmacies, Police, Fuel stations, and Emergency Centers.
     """
 
     name         = models.CharField(max_length=255)
@@ -351,23 +358,36 @@ class TourismPlace(models.Model):
         choices=TourismPlaceType.choices,
         default=TourismPlaceType.TEA_HOUSE,
     )
+    sub_type     = models.CharField(max_length=100, null=True, blank=True)
     region       = models.CharField(
         max_length=100,
-        default="Annapurna Region",
-        help_text="e.g. Annapurna Base Camp, Everest Base Camp, Langtang Valley, Manaslu",
+        default="Nepal",
+        help_text="e.g. Annapurna Base Camp, Everest Base Camp, Langtang Valley, Manaslu, Kathmandu, Pokhara",
     )
     settlement   = models.CharField(
         max_length=150,
+        null=True,
+        blank=True,
         help_text="Village or settlement e.g. Namche Bazaar, Chhomrong, Deurali, Kyanjin Gompa",
     )
-    elevation    = models.CharField(max_length=50, default="3,440 m")
+    city         = models.CharField(max_length=100, null=True, blank=True)
+    district     = models.CharField(max_length=100, null=True, blank=True)
+    address      = models.CharField(max_length=255, null=True, blank=True)
+    elevation    = models.CharField(max_length=50, default="1,400 m", null=True, blank=True)
     latitude     = models.FloatField()
     longitude    = models.FloatField()
 
     phone        = models.CharField(max_length=50, null=True, blank=True)
+    emergency_phone = models.CharField(max_length=50, null=True, blank=True)
     email        = models.EmailField(null=True, blank=True)
     website      = models.URLField(null=True, blank=True)
-    price_range  = models.CharField(max_length=100, default="Rs 800 - 2,500 / night")
+    opening_hours = models.CharField(max_length=150, null=True, blank=True)
+    operator     = models.CharField(max_length=150, null=True, blank=True)
+    network      = models.CharField(max_length=150, null=True, blank=True)
+    wheelchair   = models.BooleanField(default=False)
+    emergency    = models.BooleanField(default=False)
+
+    price_range  = models.CharField(max_length=100, default="Rs 800 - 2,500 / night", null=True, blank=True)
     rating       = models.FloatField(default=4.8)
 
     has_wifi       = models.BooleanField(default=True)
@@ -377,6 +397,9 @@ class TourismPlace(models.Model):
 
     description  = models.TextField(null=True, blank=True)
     image_url    = models.URLField(null=True, blank=True)
+    source       = models.CharField(max_length=50, default="manual")
+    osm_id       = models.CharField(max_length=100, null=True, blank=True, db_index=True)
+    raw_tags     = models.JSONField(default=dict, blank=True)
     is_active    = models.BooleanField(default=True)
 
     created_at   = models.DateTimeField(auto_now_add=True)
