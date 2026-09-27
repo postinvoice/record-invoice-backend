@@ -35,6 +35,8 @@ except Exception as e:
 "; then
     echo "Starting Celery worker in background..."
     celery -A config worker --loglevel=info --concurrency=1 --max-tasks-per-child=10 &
+    echo "Starting Celery beat in background..."
+    celery -A config beat --loglevel=info &
   else
     echo "WARNING: Redis connection failed. Celery worker not started."
   fi

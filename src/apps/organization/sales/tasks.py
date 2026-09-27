@@ -58,7 +58,7 @@ def invoice_due_status(user_id=None):
 
 @shared_task(name="daily_summary_notification")
 def daily_summary_notification():
-    from apps.account.models import User
+    from apps.account.models import User, OrganizationMember
     from apps.organization.expense.models import Expense
     from apps.organization.sales.models import Invoice, Client
     from apps.account.notifications import send_push_notification
@@ -73,15 +73,21 @@ def daily_summary_notification():
 
     for user in users:
         # Iterate over all organizations the user is a member of
-        memberships = user.members.all().select_related("organization")
+        memberships = OrganizationMember.objects.filter(
+            user=user,
+            organization__isnull=False,
+            organization__archive=False,
+        ).select_related("organization")
         for member in memberships:
             org = member.organization
+            if not org:
+                continue
 
             # 1. Daily Expenses
             expenses_sum = Expense.objects.filter(
                 organization=org, 
                 date__date=today
-            ).aggregate(total=Sum('amount'))['total'] or 0
+            ).aggregate(total=Sum('total_amount'))['total'] or 0
 
             # 2. Daily Sales
             sales_sum = Invoice.objects.filter(
@@ -92,7 +98,7 @@ def daily_summary_notification():
             # 3. Daily Fresh Overdues
             overdues_count = Invoice.objects.filter(
                 organization=org, 
-                invoice_status='DUE', 
+                invoice_status__in=['DUE', 'OVERDUE'], 
                 due_date=today
             ).count()
 
@@ -140,7 +146,7 @@ def daily_summary_notification():
 
 @shared_task(name="weekly_summary_notification")
 def weekly_summary_notification():
-    from apps.account.models import User
+    from apps.account.models import User, OrganizationMember
     from apps.organization.expense.models import Expense
     from apps.organization.sales.models import Invoice, Client
     from apps.account.notifications import send_push_notification
@@ -156,15 +162,21 @@ def weekly_summary_notification():
 
     for user in users:
         # Iterate over all organizations the user is a member of
-        memberships = user.members.all().select_related("organization")
+        memberships = OrganizationMember.objects.filter(
+            user=user,
+            organization__isnull=False,
+            organization__archive=False,
+        ).select_related("organization")
         for member in memberships:
             org = member.organization
+            if not org:
+                continue
 
             # 1. Expenses
             expenses_sum = Expense.objects.filter(
                 organization=org, 
                 date__date__range=[start_date, today]
-            ).aggregate(total=Sum('amount'))['total'] or 0
+            ).aggregate(total=Sum('total_amount'))['total'] or 0
 
             # 2. Sales
             sales_sum = Invoice.objects.filter(
@@ -175,7 +187,7 @@ def weekly_summary_notification():
             # 3. Fresh Overdues
             overdues_count = Invoice.objects.filter(
                 organization=org, 
-                invoice_status='DUE', 
+                invoice_status__in=['DUE', 'OVERDUE'], 
                 due_date__range=[start_date, today]
             ).count()
 
@@ -204,14 +216,14 @@ def weekly_summary_notification():
                 send_push_notification(
                     user, 
                     title=f"Weekly Overdue Invoices - {org.name}", 
-                    body=f"You had {overdues_count} invoice(s) become overdue this weekly."
+                    body=f"You had {overdues_count} invoice(s) become overdue this week."
                 )
                 
             if new_clients_count > 0:
                 send_push_notification(
                     user, 
                     title=f"Weekly New Clients - {org.name}", 
-                    body=f"You added {new_clients_count} new client(s) this weekly."
+                    body=f"You added {new_clients_count} new client(s) this week."
                 )
 
     logger.info("Cron task for weekly_summary_notification finished")
@@ -223,7 +235,7 @@ def weekly_summary_notification():
 
 @shared_task(name="monthly_summary_notification")
 def monthly_summary_notification():
-    from apps.account.models import User
+    from apps.account.models import User, OrganizationMember
     from apps.organization.expense.models import Expense
     from apps.organization.sales.models import Invoice, Client
     from apps.account.notifications import send_push_notification
@@ -239,15 +251,21 @@ def monthly_summary_notification():
 
     for user in users:
         # Iterate over all organizations the user is a member of
-        memberships = user.members.all().select_related("organization")
+        memberships = OrganizationMember.objects.filter(
+            user=user,
+            organization__isnull=False,
+            organization__archive=False,
+        ).select_related("organization")
         for member in memberships:
             org = member.organization
+            if not org:
+                continue
 
             # 1. Expenses
             expenses_sum = Expense.objects.filter(
                 organization=org, 
                 date__date__range=[start_date, today]
-            ).aggregate(total=Sum('amount'))['total'] or 0
+            ).aggregate(total=Sum('total_amount'))['total'] or 0
 
             # 2. Sales
             sales_sum = Invoice.objects.filter(
@@ -258,7 +276,7 @@ def monthly_summary_notification():
             # 3. Fresh Overdues
             overdues_count = Invoice.objects.filter(
                 organization=org, 
-                invoice_status='DUE', 
+                invoice_status__in=['DUE', 'OVERDUE'], 
                 due_date__range=[start_date, today]
             ).count()
 
@@ -287,14 +305,14 @@ def monthly_summary_notification():
                 send_push_notification(
                     user, 
                     title=f"Monthly Overdue Invoices - {org.name}", 
-                    body=f"You had {overdues_count} invoice(s) become overdue this monthly."
+                    body=f"You had {overdues_count} invoice(s) become overdue this month."
                 )
                 
             if new_clients_count > 0:
                 send_push_notification(
                     user, 
                     title=f"Monthly New Clients - {org.name}", 
-                    body=f"You added {new_clients_count} new client(s) this monthly."
+                    body=f"You added {new_clients_count} new client(s) this month."
                 )
 
     logger.info("Cron task for monthly_summary_notification finished")

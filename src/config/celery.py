@@ -22,6 +22,10 @@ app.autodiscover_tasks()
 from celery.schedules import crontab
 
 app.conf.beat_schedule = {
+    "payment-status": {
+        "task": "invoice-due-status",
+        "schedule": crontab(minute="*/5"),
+    },
     "daily-summary-notification": {
         "task": "daily_summary_notification",
         "schedule": crontab(hour=23, minute=0),

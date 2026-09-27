@@ -105,18 +105,25 @@ DATABASES = {
 
 
 CELERY_BEAT_SCHEDULE = {
-    # # "vegitables-daily-price": {
-    # #     "task": "vegitable-daily-price",
-    # #     "schedule": crontab(minute="*"),
-    # # },
     # Execute every 5 minutes.
     "payment-status": {
         "task": "invoice-due-status",
         "schedule": crontab(minute="*/5"),
     },
-    # # Execute daily at 8 Am.
-    # "invoice-due-status-morning": {
-    #     "task": "invoice-due-status",
-    #     "schedule": crontab(minute=51, hour=11),
-    # },
+    "daily-summary-notification": {
+        "task": "daily_summary_notification",
+        "schedule": crontab(hour=23, minute=0),
+    },
+    "weekly-summary-notification": {
+        "task": "weekly_summary_notification",
+        "schedule": crontab(day_of_week=6, hour=20, minute=0),  # Saturday at 8 PM
+    },
+    "monthly-summary-notification": {
+        "task": "monthly_summary_notification",
+        "schedule": crontab(day_of_month=1, hour=21, minute=0),  # 1st of month at 9 PM
+    },
+    "truncate-celery-logs": {
+        "task": "truncate-celery-logs",
+        "schedule": crontab(day_of_week=6, hour=0, minute=0),  # Saturday at midnight
+    },
 }
