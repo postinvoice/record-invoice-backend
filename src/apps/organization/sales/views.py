@@ -1733,6 +1733,81 @@ class InvoicePaymentAPIView(APIView):
         }
         return Response(data, status=status.HTTP_200_OK)
 
+    def patch(self, request, pk=None):
+        """Edit an existing Payment record by its ID."""
+        if not pk:
+            pk = request.data.get("payment_id")
+        if not pk:
+            return Response({"detail": "Payment ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            payment = Payment.objects.select_related("invoice").get(id=pk)
+        except Payment.DoesNotExist:
+            return Response({"detail": "Payment not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        invoice = payment.invoice
+        if invoice.user != request.user:
+            return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
+
+        if "amount_paid" in request.data:
+            payment.amount_paid = float(request.data["amount_paid"])
+        if "payment_method" in request.data:
+            payment.payment_method = request.data["payment_method"]
+        if "payment_date" in request.data:
+            payment.payment_date = request.data["payment_date"]
+        if "remarks" in request.data:
+            payment.remarks = request.data.get("remarks")
+        payment.save()
+
+        # Re-sync invoice status
+        from django.db.models import Sum
+        total_paid = invoice.payment.aggregate(total=Sum("amount_paid"))["total"] or 0
+        invoice.due_amount = max(float(invoice.total_amount or 0) - float(total_paid), 0)
+        if invoice.due_amount == 0:
+            invoice.invoice_status = "PAID"
+            payment.payment_status = "PAID"
+            payment.save()
+        else:
+            invoice.invoice_status = "DUE"
+        invoice.save()
+
+        return Response(PaymentSerializer(payment).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk=None):
+        """Delete a Payment record and re-sync the invoice status."""
+        if not pk:
+            pk = request.query_params.get("payment_id")
+        if not pk:
+            return Response({"detail": "Payment ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            payment = Payment.objects.select_related("invoice").get(id=pk)
+        except Payment.DoesNotExist:
+            return Response({"detail": "Payment not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        invoice = payment.invoice
+        if invoice.user != request.user:
+            return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
+
+        payment.delete()
+
+        from django.db.models import Sum
+        total_paid = invoice.payment.aggregate(total=Sum("amount_paid"))["total"] or 0
+        invoice.due_amount = max(float(invoice.total_amount or 0) - float(total_paid), 0)
+        invoice.invoice_status = "PAID" if invoice.due_amount == 0 and total_paid > 0 else "DUE"
+        invoice.save()
+
+        return Response(
+            {
+                "detail": "Payment deleted.",
+                "invoice_id": invoice.id,
+                "invoice_status": invoice.invoice_status,
+                "due_amount": invoice.due_amount,
+                "amount_paid": total_paid,
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 class SalesPurchaseChartViewSet(ReadOnlyModelViewSet):
     @action(detail=False, methods=["get"])

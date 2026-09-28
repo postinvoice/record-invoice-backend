@@ -50,6 +50,7 @@ urlpatterns = [
     path("recent-payments/", RecentPaymentsView.as_view()),
     path("invoice/<int:pk>/", InvoiceAPIView.as_view()),
     path("payment/", InvoicePaymentAPIView.as_view()),
+    path("payment/<int:pk>/", InvoicePaymentAPIView.as_view()),
     path("fiscal-year/", get_nepal_fiscal_year_api),
     path("top-clients/", TopClientsApiView.as_view()),
     path("monthly-sales-dues-overdues/", MonthlySalesDuesOverDues.as_view()),
