@@ -230,5 +230,71 @@ class FamilySharedExpensesTests(APITestCase):
         self.assertEqual(float(data["shared_expense_total"]), 2000.00)
         self.assertEqual(float(data["personal_expense_total"]), 500.00)
 
+    def test_family_member_is_self_flag(self):
+        # When User A calls /members/, member_head is_self=True, member_b is_self=False
+        self.client.force_authenticate(user=self.user_a)
+        response_a = self.client.get("/api/family/members/")
+        self.assertEqual(response_a.status_code, status.HTTP_200_OK)
+        members_a = {m["id"]: m for m in response_a.data}
+        self.assertTrue(members_a[self.member_head.id]["is_self"])
+        self.assertFalse(members_a[self.member_b.id]["is_self"])
+
+        # When User B calls /members/, member_b is_self=True, member_head is_self=False
+        self.client.force_authenticate(user=self.user_b)
+        response_b = self.client.get("/api/family/members/")
+        self.assertEqual(response_b.status_code, status.HTTP_200_OK)
+        members_b = {m["id"]: m for m in response_b.data}
+        self.assertTrue(members_b[self.member_b.id]["is_self"])
+        self.assertFalse(members_b[self.member_head.id]["is_self"])
+
+    def test_user_b_cannot_see_user_a_personal_expense_in_default_list(self):
+        # When User B queries all expenses without scope param, User B gets shared + B's personal
+        self.client.force_authenticate(user=self.user_b)
+        response = self.client.get("/api/family/expenses/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        exp_ids = [e["id"] for e in response.data]
+
+        self.assertIn(self.family_expense.id, exp_ids)
+        self.assertIn(self.personal_expense_b.id, exp_ids)
+        self.assertNotIn(self.personal_expense_a.id, exp_ids)
+
+    def test_user_b_cannot_access_or_modify_user_a_personal_expense(self):
+        self.client.force_authenticate(user=self.user_b)
+
+        # GET detail of User A's personal expense returns 404
+        get_res = self.client.get(f"/api/family/expenses/{self.personal_expense_a.id}/")
+        self.assertEqual(get_res.status_code, status.HTTP_404_NOT_FOUND)
+
+        # PATCH User A's personal expense returns 404
+        patch_res = self.client.patch(
+            f"/api/family/expenses/{self.personal_expense_a.id}/",
+            {"name": "Hacked Expense"},
+        )
+        self.assertEqual(patch_res.status_code, status.HTTP_404_NOT_FOUND)
+
+        # DELETE User A's personal expense returns 404
+        del_res = self.client.delete(f"/api/family/expenses/{self.personal_expense_a.id}/")
+        self.assertEqual(del_res.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_create_personal_expense_auto_assigns_to_self(self):
+        self.client.force_authenticate(user=self.user_b)
+        payload = {
+            "family": self.family.id,
+            "name": "User B Coffee",
+            "amount": 150.00,
+            "expense_date": "2026-09-22",
+            "scope": "PERSONAL",
+        }
+        res = self.client.post("/api/family/expenses/", payload)
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED)
+        created_id = res.data["id"]
+
+        # Verify User A cannot see this new personal expense
+        self.client.force_authenticate(user=self.user_a)
+        res_a = self.client.get("/api/family/expenses/")
+        self.assertEqual(res_a.status_code, status.HTTP_200_OK)
+        exp_ids_a = [e["id"] for e in res_a.data]
+        self.assertNotIn(created_id, exp_ids_a)
+
 
 

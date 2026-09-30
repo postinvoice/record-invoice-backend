@@ -41,6 +41,7 @@ class FamilyCategorySerializer(serializers.ModelSerializer):
 
 class FamilyMemberSerializer(serializers.ModelSerializer):
     family_name = serializers.CharField(source="family.name", read_only=True)
+    is_self = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = FamilyMember
@@ -57,16 +58,47 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
             "phone",
             "email",
             "is_dependent",
+            "is_self",
             "notes",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "family_name", "user", "created_by"]
+        read_only_fields = [
+            "id",
+            "created_at",
+            "updated_at",
+            "family_name",
+            "user",
+            "created_by",
+            "is_self",
+        ]
         extra_kwargs = {
             "user": {"required": False, "allow_null": True},
             "member_user": {"required": False, "allow_null": True},
             "created_by": {"required": False, "allow_null": True},
         }
+
+    def get_is_self(self, obj):
+        request = self.context.get("request")
+        if not request or not getattr(request, "user", None) or not request.user.is_authenticated:
+            return False
+        user = request.user
+        if obj.member_user_id == user.id:
+            return True
+        user_email = (
+            user.email.strip().lower()
+            if getattr(user, "email", None) and user.email.strip()
+            else None
+        )
+        if user_email and obj.email and obj.email.strip().lower() == user_email:
+            return True
+        if (
+            (obj.user_id == user.id or obj.created_by_id == user.id)
+            and obj.relation == "HEAD"
+            and not obj.email
+        ):
+            return True
+        return False
 
 
 class FamilyTransactionSerializer(serializers.ModelSerializer):
@@ -223,31 +255,14 @@ class FamilyIncomeSerializer(serializers.ModelSerializer):
         return None
 
 
-class FamilyBudgetSerializer(serializers.ModelSerializer):
-    spent = serializers.SerializerMethodField()
-    remaining = serializers.SerializerMethodField()
-
-    class Meta:
-        model = FamilyBudget
-        fields = [
-            "id",
-            "month",
-            "category",
-            "limit_amount",
-            "spent",
-            "remaining",
-            "notes",
-            "created_at",
-            "updated_at",
-        ]
-        read_only_fields = ["id", "created_at", "updated_at", "spent", "remaining"]
-
     def get_spent(self, obj):
         total = FamilyExpense.objects.filter(
             family__members__user=obj.user,
             category__name__iexact=obj.category,
             expense_date__startswith=obj.month,
-        ).aggregate(total=models.Sum("amount"))["total"]
+        ).filter(
+            models.Q(scope="SHARED") | models.Q(paid_by__user=obj.user) | models.Q(paid_by__member_user=obj.user) | models.Q(created_by=obj.user)
+        ).distinct().aggregate(total=models.Sum("amount"))["total"]
         return total or 0
 
     def get_remaining(self, obj):
