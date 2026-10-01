@@ -751,7 +751,7 @@ class FamilyExpenseView(APIView):
 
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
-            qs = qs.filter(scope="PERSONAL").filter(user_expense_payer_q)
+            qs = qs.filter(user_expense_payer_q)
         elif scope and scope.upper() == "SHARED":
             qs = qs.filter(scope="SHARED")
         else:
@@ -1119,7 +1119,7 @@ class FamilyIncomeView(APIView):
 
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
-            qs = qs.filter(scope="PERSONAL").filter(user_income_receiver_q)
+            qs = qs.filter(user_income_receiver_q)
         elif scope and scope.upper() == "SHARED":
             qs = qs.filter(scope="SHARED")
         else:
@@ -1352,13 +1352,11 @@ class FamilyTransactionView(APIView):
         if scope == "PERSONAL":
             expenses = (
                 FamilyExpense.objects.filter(family_id__in=user_family_ids)
-                .filter(scope="PERSONAL")
                 .filter(user_tx_expense_payer_q)
                 .distinct()
             )
             incomes = (
                 FamilyIncome.objects.filter(family_id__in=user_family_ids)
-                .filter(scope="PERSONAL")
                 .filter(user_tx_income_receiver_q)
                 .distinct()
             )

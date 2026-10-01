@@ -300,8 +300,9 @@ class ExpenseView(APIView):
         else:
             if scope == "PERSONAL":
                 queryset = Expense.objects.filter(
-                    user=request.user,
-                    scope=ExpenseScope.PERSONAL
+                    models.Q(user=request.user, scope=ExpenseScope.PERSONAL) |
+                    models.Q(paid_by=request.user, scope=ExpenseScope.SHARED, family_id__in=family_ids) |
+                    models.Q(user=request.user, scope=ExpenseScope.SHARED, family_id__in=family_ids)
                 )
             elif scope == "SHARED":
                 queryset = Expense.objects.filter(
@@ -331,8 +332,8 @@ class ExpenseView(APIView):
             queryset = queryset.filter(category_id=category)
             
         scope = request.query_params.get("scope")
-        if scope:
-            queryset = queryset.filter(scope=scope)
+        if scope and scope.upper() == "SHARED":
+            queryset = queryset.filter(scope=ExpenseScope.SHARED)
             
         family_id = request.query_params.get("family")
         if family_id:
@@ -585,8 +586,9 @@ class IncomeView(APIView):
         else:
             if scope == "PERSONAL":
                 queryset = Income.objects.filter(
-                    user=request.user,
-                    scope=ExpenseScope.PERSONAL
+                    models.Q(user=request.user, scope=ExpenseScope.PERSONAL) |
+                    models.Q(received_by=request.user, scope=ExpenseScope.SHARED, family_id__in=family_ids) |
+                    models.Q(user=request.user, scope=ExpenseScope.SHARED, family_id__in=family_ids)
                 )
             elif scope == "SHARED":
                 queryset = Income.objects.filter(
@@ -616,8 +618,8 @@ class IncomeView(APIView):
             queryset = queryset.filter(category_id=category)
             
         scope = request.query_params.get("scope")
-        if scope:
-            queryset = queryset.filter(scope=scope)
+        if scope and scope.upper() == "SHARED":
+            queryset = queryset.filter(scope=ExpenseScope.SHARED)
             
         family_id = request.query_params.get("family")
         if family_id:
