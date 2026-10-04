@@ -265,6 +265,11 @@ class FamilyInvestment(models.Model):
         ("BUSINESS", "Business"),
         ("OTHER", "Other"),
     ]
+    STATUS_CHOICES = [
+        ("ACTIVE", "Active"),
+        ("SOLD", "Sold / Redeemed"),
+        ("CLOSED", "Closed"),
+    ]
 
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
@@ -287,6 +292,13 @@ class FamilyInvestment(models.Model):
         max_digits=15, decimal_places=2, default=0, null=True, blank=True
     )
     deduct_from_salary = models.BooleanField(default=False)
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="ACTIVE"
+    )
+    sale_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, null=True, blank=True
+    )
+    sale_date = models.DateField(null=True, blank=True)
     start_date = models.DateField(null=True, blank=True)
     is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)

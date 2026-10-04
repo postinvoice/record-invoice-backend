@@ -7,6 +7,7 @@ from apps.family.models import (
     FamilyExpense,
     FamilyIncome,
     FamilyCategory,
+    FamilyInvestment,
 )
 
 User = get_user_model()
@@ -290,6 +291,34 @@ class FamilySharedExpensesTests(APITestCase):
         self.assertEqual(res_a.status_code, status.HTTP_200_OK)
         exp_ids_a = [e["id"] for e in res_a.data]
         self.assertNotIn(created_id, exp_ids_a)
+
+    def test_sell_investment_creates_income_entry(self):
+        inv = FamilyInvestment.objects.create(
+            user=self.user_a,
+            member=self.member_head,
+            name="Tech Stock",
+            investment_type="STOCKS",
+            invested_amount=50000.00,
+            current_value=65000.00,
+            start_date="2025-01-01",
+        )
+        self.client.force_authenticate(user=self.user_a)
+        sell_payload = {
+            "sale_amount": 70000.00,
+            "sale_date": "2026-10-04",
+            "record_as_income": True,
+            "notes": "Redeemed with profit",
+        }
+        res = self.client.post(f"/api/family/investments/{inv.id}/sell/", sell_payload)
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["status"], "SOLD")
+        self.assertEqual(float(res.data["sale_amount"]), 70000.00)
+
+        # Verify income entry was automatically created
+        income_res = self.client.get("/api/family/incomes/")
+        self.assertEqual(income_res.status_code, status.HTTP_200_OK)
+        inc_names = [i["name"] for i in income_res.data]
+        self.assertIn("Investment Sale: Tech Stock", inc_names)
 
 
 

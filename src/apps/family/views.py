@@ -2045,6 +2045,90 @@ class FamilyInvestmentView(APIView):
         return Response(status=status.HTTP_200_OK)
 
 
+class FamilyInvestmentSellView(APIView):
+    """
+    Sell/Redeem an existing investment.
+    Automatically records proceeds as FamilyIncome so it adds to salary/savings.
+    """
+    def post(self, request, id):
+        family_user_ids = get_family_user_ids(request.user)
+        try:
+            inv = FamilyInvestment.objects.get(
+                Q(id=id) & (Q(user=request.user) | Q(user_id__in=family_user_ids))
+            )
+        except FamilyInvestment.DoesNotExist:
+            return Response(
+                {"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND
+            )
+
+        data = request.data
+        sale_amount = data.get("sale_amount") or data.get("amount") or inv.current_value or inv.invested_amount
+        try:
+            sale_amount = float(sale_amount)
+        except (ValueError, TypeError):
+            sale_amount = float(inv.invested_amount)
+
+        sale_date = data.get("sale_date") or data.get("date") or timezone.now().date()
+        notes = data.get("notes") or data.get("remarks") or ""
+        record_as_income = data.get("record_as_income", True)
+
+        with transaction.atomic():
+            inv.status = "SOLD"
+            inv.sale_amount = sale_amount
+            inv.sale_date = sale_date
+            if notes:
+                inv.notes = f"{inv.notes}\n[Sale Notes]: {notes}".strip() if inv.notes else f"[Sale Notes]: {notes}"
+            inv.save()
+
+            created_income = None
+            if record_as_income:
+                target_family = None
+                if inv.member and getattr(inv.member, "family_id", None):
+                    target_family = inv.member.family
+                else:
+                    target_family = get_user_families(request.user).first()
+
+                if target_family:
+                    cat = FamilyCategory.objects.filter(
+                        user=request.user,
+                        name__iexact="Investments",
+                        type="INCOME",
+                    ).first()
+                    if not cat:
+                        cat = FamilyCategory.objects.filter(
+                            user=None, name__iexact="Investments", type="INCOME"
+                        ).first()
+                    if not cat:
+                        cat = FamilyCategory.objects.create(
+                            name="Investments",
+                            type="INCOME",
+                            user=request.user,
+                            description="Income from investment returns and sales",
+                        )
+
+                    income_scope = "PERSONAL" if inv.is_private else "SHARED"
+                    created_income = FamilyIncome.objects.create(
+                        family=target_family,
+                        user=request.user,
+                        email=request.user.email or "",
+                        category=cat,
+                        name=f"Investment Sale: {inv.name}",
+                        description=f"Proceeds from sale of investment '{inv.name}'",
+                        amount=sale_amount,
+                        income_date=sale_date,
+                        payment_method="INVESTMENT_RETURN",
+                        scope=income_scope,
+                        is_private=inv.is_private,
+                        notes=notes or f"Sold investment '{inv.name}' (Invested: Rs {inv.invested_amount}, Sold: Rs {sale_amount})",
+                    )
+
+        res_data = FamilyInvestmentSerializer(inv).data
+        if created_income:
+            res_data["created_income_id"] = created_income.id
+
+        return Response(res_data, status=status.HTTP_200_OK)
+
+
 # ---------------------------------------------------------------------------
 # Budget / Savings Goals
 # ---------------------------------------------------------------------------
