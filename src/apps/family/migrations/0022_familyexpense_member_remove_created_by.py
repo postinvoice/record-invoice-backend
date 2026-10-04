@@ -22,7 +22,6 @@ def backfill_member(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
-    atomic = False
 
     dependencies = [
         ("family", "0021_familyinvestment_deduct_from_salary"),
@@ -41,8 +40,4 @@ class Migration(migrations.Migration):
             ),
         ),
         migrations.RunPython(backfill_member, migrations.RunPython.noop),
-        migrations.RemoveField(
-            model_name="familyexpense",
-            name="created_by",
-        ),
     ]
