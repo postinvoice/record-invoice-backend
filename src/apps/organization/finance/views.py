@@ -350,6 +350,74 @@ class LiabilityInterestView(APIView):
 # Fixed Asset Category Views
 # ---------------------------------------------------------------------------
 
+
+def ensure_default_asset_categories(user, organization=None):
+    from decimal import Decimal
+    defaults = [
+        {
+            "name": "Computers & IT Equipment",
+            "code": "IT-COMP",
+            "description": "Computers, laptops, servers, networking, and IT infrastructure.",
+            "color": "#1E88E5",
+            "depreciation_method": "straight_line",
+            "default_useful_life_years": 3,
+            "default_depreciation_rate": Decimal("33.3333"),
+        },
+        {
+            "name": "Office Furniture & Fixtures",
+            "code": "FURN-FIX",
+            "description": "Desks, chairs, tables, cabinets, and office fixtures.",
+            "color": "#8E24AA",
+            "depreciation_method": "straight_line",
+            "default_useful_life_years": 5,
+            "default_depreciation_rate": Decimal("20.0000"),
+        },
+        {
+            "name": "Vehicles & Automobiles",
+            "code": "VEHICLES",
+            "description": "Motor vehicles, delivery vans, motorbikes, and trucks.",
+            "color": "#FB8C00",
+            "depreciation_method": "reducing_balance",
+            "default_useful_life_years": 5,
+            "default_depreciation_rate": Decimal("20.0000"),
+        },
+        {
+            "name": "Machinery & Heavy Equipment",
+            "code": "MACH-EQP",
+            "description": "Industrial machinery, plant equipment, generators, and tools.",
+            "color": "#43A047",
+            "depreciation_method": "straight_line",
+            "default_useful_life_years": 7,
+            "default_depreciation_rate": Decimal("14.2857"),
+        },
+        {
+            "name": "Buildings & Real Estate",
+            "code": "BUILDING",
+            "description": "Office buildings, warehouses, factories, and real estate properties.",
+            "color": "#6D4C41",
+            "depreciation_method": "straight_line",
+            "default_useful_life_years": 20,
+            "default_depreciation_rate": Decimal("5.0000"),
+        },
+        {
+            "name": "Other Fixed Assets",
+            "code": "OTHER",
+            "description": "General fixed assets and miscellaneous capital property.",
+            "color": "#757575",
+            "depreciation_method": "straight_line",
+            "default_useful_life_years": 5,
+            "default_depreciation_rate": Decimal("20.0000"),
+        },
+    ]
+    for cat in defaults:
+        AssetCategory.objects.get_or_create(
+            organization=organization,
+            user=user if not organization else None,
+            name=cat["name"],
+            defaults=cat,
+        )
+
+
 class AssetCategoryView(APIView):
     """CRUD for organization asset categories."""
 
@@ -367,8 +435,14 @@ class AssetCategoryView(APIView):
 
         if active_org:
             qs = AssetCategory.objects.filter(organization=active_org)
+            if not qs.exists():
+                ensure_default_asset_categories(request.user, active_org)
+                qs = AssetCategory.objects.filter(organization=active_org)
         else:
             qs = AssetCategory.objects.filter(user=request.user)
+            if not qs.exists():
+                ensure_default_asset_categories(request.user, None)
+                qs = AssetCategory.objects.filter(user=request.user)
         return Response(AssetCategorySerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
     def post(self, request):
