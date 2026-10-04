@@ -494,14 +494,14 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
         from apps.family.models import FamilyMember
         # Check actual membership via user, member_user, or created_by (not email matching)
         return FamilyMember.objects.filter(
-            Q(user=obj) | Q(member_user=obj) | Q(created_by=obj)
+            Q(user=obj) | Q(member_user=obj)
         ).exists()
 
     def get_family_count(self, obj):
         from apps.family.models import FamilyMember
         # Count distinct families where user is an actual member
         return FamilyMember.objects.filter(
-            Q(user=obj) | Q(member_user=obj) | Q(created_by=obj)
+            Q(user=obj) | Q(member_user=obj)
         ).values('family').distinct().count()
 
     def get_has_friends(self, obj):

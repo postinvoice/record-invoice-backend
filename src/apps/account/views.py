@@ -1488,6 +1488,7 @@ class NetSummaryAPIView(APIView):
         purchase_percentage = round((purchase_total / sales_total * 100), 1) if sales_total > 0 else 0.0
         expense_percentage = round((expense_total / sales_total * 100), 1) if sales_total > 0 else 0.0
         credit_note_percentage = round((credit_notes_total / sales_total * 100), 1) if sales_total > 0 else 0.0
+        liability_percentage = round((liability_payments_total / sales_total * 100), 1) if sales_total > 0 else 0.0
         from apps.organization.finance.models import FixedAsset
         if active_org:
             fixed_assets_qs = FixedAsset.objects.filter(organization=active_org)
