@@ -22,6 +22,7 @@ def backfill_member(apps, schema_editor):
 
 
 class Migration(migrations.Migration):
+    atomic = False
 
     dependencies = [
         ("family", "0021_familyinvestment_deduct_from_salary"),
