@@ -21,12 +21,11 @@ class FamilySerializer(serializers.ModelSerializer):
             "id",
             "name",
             "description",
-            "created_by",
             "created_at",
             "updated_at",
             "members_count",
         ]
-        read_only_fields = ["id", "created_at", "updated_at", "members_count", "created_by"]
+        read_only_fields = ["id", "created_at", "updated_at", "members_count"]
 
     def get_members_count(self, obj):
         return obj.members.count()
@@ -51,7 +50,6 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
             "family_name",
             "user",
             "member_user",
-            "created_by",
             "name",
             "relation",
             "date_of_birth",
@@ -69,13 +67,11 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
             "updated_at",
             "family_name",
             "user",
-            "created_by",
             "is_self",
         ]
         extra_kwargs = {
             "user": {"required": False, "allow_null": True},
             "member_user": {"required": False, "allow_null": True},
-            "created_by": {"required": False, "allow_null": True},
         }
 
     def get_is_self(self, obj):
@@ -93,7 +89,7 @@ class FamilyMemberSerializer(serializers.ModelSerializer):
         if user_email and obj.email and obj.email.strip().lower() == user_email:
             return True
         if (
-            (obj.user_id == user.id or obj.created_by_id == user.id)
+            obj.user_id == user.id
             and obj.relation == "HEAD"
             and not obj.email
         ):
@@ -233,7 +229,6 @@ class FamilyIncomeSerializer(serializers.ModelSerializer):
             "scope",
             "is_private",
             "notes",
-            "created_by",
             "created_at",
             "updated_at",
         ]
@@ -244,14 +239,11 @@ class FamilyIncomeSerializer(serializers.ModelSerializer):
             "category_name",
             "user_name",
             "income_bs_date",
-            "created_by",
         ]
 
     def get_user_name(self, obj):
         if obj.user:
             return obj.user.first_name or obj.user.username
-        if obj.created_by:
-            return obj.created_by.first_name or obj.created_by.username
         return None
 
 
@@ -261,7 +253,7 @@ class FamilyIncomeSerializer(serializers.ModelSerializer):
             category__name__iexact=obj.category,
             expense_date__startswith=obj.month,
         ).filter(
-            models.Q(scope="SHARED") | models.Q(paid_by__user=obj.user) | models.Q(paid_by__member_user=obj.user) | models.Q(created_by=obj.user)
+            models.Q(scope="SHARED") | models.Q(paid_by__user=obj.user) | models.Q(paid_by__member_user=obj.user)
         ).distinct().aggregate(total=models.Sum("amount"))["total"]
         return total or 0
 

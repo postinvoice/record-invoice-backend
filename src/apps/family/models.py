@@ -5,11 +5,6 @@ from django.conf import settings
 class Family(models.Model):
     name = models.CharField(max_length=255)
     description = models.TextField(null=True, blank=True)
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="families_created",
-    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -48,13 +43,6 @@ class FamilyMember(models.Model):
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
         related_name="family_members_as_member",
-        null=True,
-        blank=True,
-    )
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.CASCADE,
-        related_name="family_members_created",
         null=True,
         blank=True,
     )
@@ -116,13 +104,6 @@ class FamilyTransaction(models.Model):
     scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default="PERSONAL")
     is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        related_name="family_transactions_created",
-        null=True,
-        blank=True,
-    )
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -133,6 +114,7 @@ class FamilyTransaction(models.Model):
         if self.transaction_date:
             try:
                 import nepali_datetime
+
                 date_val = self.transaction_date
                 if hasattr(date_val, "date"):
                     date_val = date_val.date()
@@ -181,13 +163,6 @@ class FamilyExpense(models.Model):
     scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default="SHARED")
     is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        related_name="family_expenses_created",
-        null=True,
-        blank=True,
-    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -199,6 +174,7 @@ class FamilyExpense(models.Model):
         if self.expense_date:
             try:
                 import nepali_datetime
+
                 date_val = self.expense_date
                 if hasattr(date_val, "date"):
                     date_val = date_val.date()
@@ -248,13 +224,6 @@ class FamilyIncome(models.Model):
     scope = models.CharField(max_length=20, choices=SCOPE_CHOICES, default="SHARED")
     is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        related_name="family_incomes_created",
-        null=True,
-        blank=True,
-    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -265,14 +234,11 @@ class FamilyIncome(models.Model):
     def save(self, *args, **kwargs):
         if not self.email and self.user and self.user.email:
             self.email = self.user.email
-        elif not self.email and self.created_by and self.created_by.email:
-            self.email = self.created_by.email
 
-        if not self.user_id and self.created_by_id:
-            self.user_id = self.created_by_id
         if self.income_date:
             try:
                 import nepali_datetime
+
                 date_val = self.income_date
                 if hasattr(date_val, "date"):
                     date_val = date_val.date()
@@ -317,18 +283,13 @@ class FamilyInvestment(models.Model):
         max_length=30, choices=TYPE_CHOICES, default="OTHER"
     )
     invested_amount = models.DecimalField(max_digits=15, decimal_places=2, default=0)
-    current_value = models.DecimalField(max_digits=15, decimal_places=2, default=0, null=True, blank=True)
+    current_value = models.DecimalField(
+        max_digits=15, decimal_places=2, default=0, null=True, blank=True
+    )
     deduct_from_salary = models.BooleanField(default=False)
     start_date = models.DateField(null=True, blank=True)
     is_private = models.BooleanField(default=False)
     notes = models.TextField(null=True, blank=True)
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        related_name="family_investments_created",
-        null=True,
-        blank=True,
-    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -350,13 +311,6 @@ class FamilyBudget(models.Model):
     category = models.CharField(max_length=100)
     limit_amount = models.DecimalField(max_digits=15, decimal_places=2)
     notes = models.TextField(null=True, blank=True)
-    created_by = models.ForeignKey(
-        settings.AUTH_USER_MODEL,
-        on_delete=models.SET_NULL,
-        related_name="family_budgets_created",
-        null=True,
-        blank=True,
-    )
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

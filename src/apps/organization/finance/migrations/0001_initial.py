@@ -4,6 +4,12 @@ import django.db.models.deletion
 from django.db import migrations, models
 
 
+def create_schema(apps, schema_editor):
+    if schema_editor.connection.vendor != 'sqlite':
+        with schema_editor.connection.cursor() as cursor:
+            cursor.execute('CREATE SCHEMA IF NOT EXISTS finance_data;')
+
+
 class Migration(migrations.Migration):
 
     initial = True
@@ -12,10 +18,7 @@ class Migration(migrations.Migration):
     ]
 
     operations = [
-        migrations.RunSQL(
-            'CREATE SCHEMA IF NOT EXISTS finance_data;',
-            reverse_sql=migrations.RunSQL.noop
-        ),
+        migrations.RunPython(create_schema, reverse_code=migrations.RunPython.noop),
         migrations.CreateModel(
             name='Liability',
             fields=[

@@ -35,24 +35,23 @@ class FamilySharedExpensesTests(APITestCase):
         # Create Family
         self.family = Family.objects.create(
             name="A Family",
-            created_by=self.user_a,
         )
 
         # Head creates family member record for self
         self.member_head = FamilyMember.objects.create(
             family=self.family,
             user=self.user_a,
-            created_by=self.user_a,
+            member_user=self.user_a,
             name="User A",
             relation="HEAD",
             email=self.user_a.email,
         )
 
-        # Head creates family member record for User B (added to family)
+        # Family member record for User B
         self.member_b = FamilyMember.objects.create(
             family=self.family,
-            user=self.user_a,
-            created_by=self.user_a,
+            user=self.user_b,
+            member_user=self.user_b,
             name="User B",
             relation="SPOUSE",
             email=self.user_b.email,
@@ -74,7 +73,6 @@ class FamilySharedExpensesTests(APITestCase):
             amount=2000.00,
             expense_date="2026-09-20",
             paid_by=self.member_head,
-            created_by=self.user_a,
         )
 
         # FamilyIncome (shared)
@@ -86,7 +84,6 @@ class FamilySharedExpensesTests(APITestCase):
             income_date="2026-09-20",
             user=self.user_a,
             email=self.user_a.email,
-            created_by=self.user_a,
         )
 
         # User A creates a personal expense
@@ -98,7 +95,6 @@ class FamilySharedExpensesTests(APITestCase):
             expense_date="2026-09-21",
             scope="PERSONAL",
             paid_by=self.member_head,
-            created_by=self.user_a,
         )
 
         # User B creates a personal expense
@@ -110,7 +106,6 @@ class FamilySharedExpensesTests(APITestCase):
             expense_date="2026-09-21",
             scope="PERSONAL",
             paid_by=self.member_b,
-            created_by=self.user_b,
         )
 
     def test_added_family_member_can_see_family_expenses(self):

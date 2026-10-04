@@ -1488,7 +1488,15 @@ class NetSummaryAPIView(APIView):
         purchase_percentage = round((purchase_total / sales_total * 100), 1) if sales_total > 0 else 0.0
         expense_percentage = round((expense_total / sales_total * 100), 1) if sales_total > 0 else 0.0
         credit_note_percentage = round((credit_notes_total / sales_total * 100), 1) if sales_total > 0 else 0.0
-        liability_percentage = round((liability_payments_total / sales_total * 100), 1) if sales_total > 0 else 0.0
+        from apps.organization.finance.models import FixedAsset
+        if active_org:
+            fixed_assets_qs = FixedAsset.objects.filter(organization=active_org)
+        else:
+            fixed_assets_qs = FixedAsset.objects.filter(user=request.user)
+
+        fixed_assets_cost = float(fixed_assets_qs.aggregate(total=Sum("purchase_cost"))["total"] or 0)
+        fixed_assets_accumulated_depreciation = float(sum(a.accumulated_depreciation for a in fixed_assets_qs))
+        fixed_assets_net_book_value = float(sum(a.current_book_value for a in fixed_assets_qs))
 
         return Response(
             {
@@ -1511,6 +1519,9 @@ class NetSummaryAPIView(APIView):
                 "credit_notes_total": round(credit_notes_total, 2),
                 "credit_note_percentage": credit_note_percentage,
                 "liability_percentage": liability_percentage,
+                "fixed_assets_cost": round(fixed_assets_cost, 2),
+                "fixed_assets_accumulated_depreciation": round(fixed_assets_accumulated_depreciation, 2),
+                "fixed_assets_net_book_value": round(fixed_assets_net_book_value, 2),
             },
             status=status.HTTP_200_OK,
         )
