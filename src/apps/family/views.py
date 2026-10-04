@@ -255,6 +255,8 @@ def get_user_personal_expense_q(user, user_member_ids=None):
     return (
         Q(paid_by_id__in=user_member_ids)
         | Q(paid_by__member_user=user)
+        | Q(paid_by__user=user)
+        | Q(paid_by__isnull=True)
     )
 
 
