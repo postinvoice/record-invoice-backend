@@ -11,10 +11,6 @@ class Migration(migrations.Migration):
 
     operations = [
         migrations.RemoveField(
-            model_name='familyexpense',
-            name='created_by',
-        ),
-        migrations.RemoveField(
             model_name='family',
             name='created_by',
         ),
