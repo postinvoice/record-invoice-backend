@@ -117,13 +117,13 @@ class FamilySharedExpensesTests(APITestCase):
         exp_ids = [e["id"] for e in response.data]
         self.assertIn(self.family_expense.id, exp_ids)
 
-    def test_added_family_member_can_see_family_incomes(self):
+    def test_added_family_member_cannot_see_other_user_incomes(self):
         self.client.force_authenticate(user=self.user_b)
         response = self.client.get("/api/family/incomes/")
 
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         inc_ids = [i["id"] for i in response.data]
-        self.assertIn(self.family_income.id, inc_ids)
+        self.assertNotIn(self.family_income.id, inc_ids)
 
     def test_personal_scope_shows_only_loggedin_user_personal_data(self):
         # User B requesting personal transactions
@@ -319,6 +319,21 @@ class FamilySharedExpensesTests(APITestCase):
         self.assertEqual(income_res.status_code, status.HTTP_200_OK)
         inc_names = [i["name"] for i in income_res.data]
         self.assertIn("Investment Sale: Tech Stock", inc_names)
+
+    def test_user_b_cannot_see_user_a_investment(self):
+        inv = FamilyInvestment.objects.create(
+            user=self.user_a,
+            member=self.member_head,
+            name="User A Bond",
+            investment_type="BONDS",
+            invested_amount=10000.00,
+            is_private=False,
+        )
+        self.client.force_authenticate(user=self.user_b)
+        response = self.client.get("/api/family/investments/")
+        self.assertEqual(response.status_code, status.HTTP_200_OK)
+        inv_ids = [item["id"] for item in response.data]
+        self.assertNotIn(inv.id, inv_ids)
 
 
 

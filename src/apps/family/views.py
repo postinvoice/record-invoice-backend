@@ -1005,7 +1005,7 @@ class FamilyIncomeView(APIView):
         if id is not None:
             income = (
                 FamilyIncome.objects.filter(id=id, family_id__in=family_ids)
-                .filter(Q(scope="SHARED") | (Q(scope="PERSONAL") & user_income_receiver_q))
+                .filter(user_income_receiver_q)
                 .select_related("category", "family", "user")
                 .first()
             )
@@ -1018,8 +1018,10 @@ class FamilyIncomeView(APIView):
                 status=status.HTTP_200_OK
 )
 
-        qs = FamilyIncome.objects.filter(family_id__in=family_ids).select_related(
-            "category", "family", "user"
+        qs = (
+            FamilyIncome.objects.filter(family_id__in=family_ids)
+            .filter(user_income_receiver_q)
+            .select_related("category", "family", "user")
         )
 
         category = request.query_params.get("category")
@@ -1080,13 +1082,9 @@ class FamilyIncomeView(APIView):
 
         scope = request.query_params.get("scope")
         if scope and scope.upper() == "PERSONAL":
-            qs = qs.filter(user_income_receiver_q)
+            qs = qs.filter(scope="PERSONAL")
         elif scope and scope.upper() == "SHARED":
             qs = qs.filter(scope="SHARED")
-        else:
-            qs = qs.filter(
-                Q(scope="SHARED") | (Q(scope="PERSONAL") & user_income_receiver_q)
-            )
 
         ordering = request.query_params.get("ordering")
         allowed_ordering = {
@@ -1201,8 +1199,7 @@ class FamilyIncomeView(APIView):
                 )
                 serializer.is_valid(raise_exception=True)
                 income_obj = serializer.save(
-                    
-                    user=request.user if not item.get("user") else None,
+                    user=request.user,
                     email=item.get("email") or request.user.email or ""
 )
                 created_incomes.append(income_obj)
@@ -1230,7 +1227,7 @@ class FamilyIncomeView(APIView):
         try:
             income = (
                 FamilyIncome.objects.filter(id=id, family_id__in=family_ids)
-                .filter(Q(scope="SHARED") | (Q(scope="PERSONAL") & user_income_receiver_q))
+                .filter(user_income_receiver_q)
                 .select_related("category", "family", "user")
                 .get()
             )
@@ -1267,7 +1264,7 @@ class FamilyIncomeView(APIView):
             income = FamilyIncome.objects.get(
                 Q(id=id)
                 & Q(family_id__in=family_ids)
-                & (Q(scope="SHARED") | (Q(scope="PERSONAL") & user_income_receiver_q))
+                & user_income_receiver_q
             )
         except FamilyIncome.DoesNotExist:
             return Response(
@@ -1325,9 +1322,11 @@ class FamilyTransactionView(APIView):
             expenses = FamilyExpense.objects.filter(
                 family_id__in=user_family_ids, scope="SHARED"
             ).distinct()
-            incomes = FamilyIncome.objects.filter(
-                family_id__in=user_family_ids, scope="SHARED"
-            ).distinct()
+            incomes = (
+                FamilyIncome.objects.filter(family_id__in=user_family_ids, scope="SHARED")
+                .filter(user_tx_income_receiver_q)
+                .distinct()
+            )
         else:
             expenses = (
                 FamilyExpense.objects.filter(family_id__in=user_family_ids)
@@ -1338,10 +1337,7 @@ class FamilyTransactionView(APIView):
             )
             incomes = (
                 FamilyIncome.objects.filter(family_id__in=user_family_ids)
-                .filter(
-                    Q(scope="SHARED")
-                    | (Q(scope="PERSONAL") & user_tx_income_receiver_q)
-                )
+                .filter(user_tx_income_receiver_q)
                 .distinct()
             )
 
@@ -1866,24 +1862,13 @@ class FamilyInvestmentView(APIView):
         ).values_list("id", flat=True)
 
         if family_id:
-            all_family_member_ids = set(family_member_ids_in_families)
             qs = FamilyInvestment.objects.filter(
-                Q(member_id__in=all_family_member_ids)
-                | (Q(user=request.user) & Q(member__family_id__in=user_family_ids))
+                user=request.user
+            ).filter(
+                Q(member__family_id__in=user_family_ids) | Q(member__isnull=True)
             ).distinct()
         else:
-            # Get all FamilyMember IDs in this family network
-            family_member_ids = FamilyMember.objects.filter(
-                Q(user_id__in=family_user_ids) 
-).values_list("id", flat=True)
-            all_family_member_ids = set(family_member_ids) | set(
-                family_member_ids_in_families
-            )
-            qs = FamilyInvestment.objects.filter(
-                Q(user=request.user)
-                | (Q(user_id__in=family_user_ids) & Q(is_private=False))
-                | (Q(member_id__in=all_family_member_ids) & Q(is_private=False))
-            ).distinct()
+            qs = FamilyInvestment.objects.filter(user=request.user).distinct()
 
         return Response(
             FamilyInvestmentSerializer(qs, many=True).data, status=status.HTTP_200_OK
@@ -2053,11 +2038,8 @@ class FamilyInvestmentSellView(APIView):
     Automatically records proceeds as FamilyIncome so it adds to salary/savings.
     """
     def post(self, request, id):
-        family_user_ids = get_family_user_ids(request.user)
         try:
-            inv = FamilyInvestment.objects.get(
-                Q(id=id) & (Q(user=request.user) | Q(user_id__in=family_user_ids))
-            )
+            inv = FamilyInvestment.objects.get(id=id, user=request.user)
         except FamilyInvestment.DoesNotExist:
             return Response(
                 {"detail": "Investment not found."}, status=status.HTTP_404_NOT_FOUND
@@ -2251,19 +2233,18 @@ class FamilySummaryView(APIView):
             budgets = FamilyBudget.objects.filter(user=request.user)
         elif scope_filter == "shared":
             # Shared scope: all shared data for user's families
-            family_incomes = FamilyIncome.objects.filter(
-                family_id__in=user_family_ids, scope="SHARED"
-            ).distinct()
+            family_incomes = (
+                FamilyIncome.objects.filter(family_id__in=user_family_ids, scope="SHARED")
+                .filter(user_sum_income_receiver_q)
+                .distinct()
+            )
             family_expenses = FamilyExpense.objects.filter(
                 family_id__in=user_family_ids, scope="SHARED"
             ).distinct()
             all_members = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
             ).distinct()
-            investments = FamilyInvestment.objects.filter(
-                Q(user=request.user, is_private=False)
-                | Q(member__family_id__in=user_family_ids, is_private=False)
-            ).distinct()
+            investments = FamilyInvestment.objects.filter(user=request.user).distinct()
             family_member_user_ids = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
             ).values_list("user_id", flat=True)
@@ -2272,10 +2253,7 @@ class FamilySummaryView(APIView):
             # Combined scope: all data for user's families
             family_incomes = (
                 FamilyIncome.objects.filter(family_id__in=user_family_ids)
-                .filter(
-                    Q(scope="SHARED")
-                    | (Q(scope="PERSONAL") & user_sum_income_receiver_q)
-                )
+                .filter(user_sum_income_receiver_q)
                 .distinct()
             )
             family_expenses = (
@@ -2288,10 +2266,7 @@ class FamilySummaryView(APIView):
             all_members = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
             ).distinct()
-            investments = FamilyInvestment.objects.filter(
-                Q(user=request.user)
-                | (Q(member__family_id__in=user_family_ids) & Q(is_private=False))
-            ).distinct()
+            investments = FamilyInvestment.objects.filter(user=request.user).distinct()
             family_member_user_ids = FamilyMember.objects.filter(
                 family_id__in=user_family_ids
             ).values_list("user_id", flat=True)
@@ -2371,15 +2346,16 @@ class FamilySummaryView(APIView):
 
             if is_self:
                 inc = personal_income_total
+                inv_value = (
+                    investments.filter(Q(member=mem) | Q(member__isnull=True)).aggregate(
+                        total=Sum("invested_amount")
+                    )["total"]
+                    or 0
+                )
             else:
                 inc = 0
+                inv_value = 0
 
-            inv_value = (
-                investments.filter(member=mem).aggregate(total=Sum("invested_amount"))[
-                    "total"
-                ]
-                or 0
-            )
             tx_count = (
                 family_expenses.filter(paid_by=mem, scope="SHARED").count()
                 + (family_expenses.filter(paid_by=mem, scope="PERSONAL").count() if is_self else 0)
