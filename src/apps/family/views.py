@@ -15,7 +15,9 @@ from apps.family.models import (
     FamilyBudget,
     FamilyCategory,
     FamilyExpense,
-    FamilyIncome
+    FamilyIncome,
+    FamilyLiability,
+    FamilyLiabilityPayment
 )
 from apps.family.serializers import (
     FamilySerializer,
@@ -24,7 +26,9 @@ from apps.family.serializers import (
     FamilyBudgetSerializer,
     FamilyCategorySerializer,
     FamilyExpenseSerializer,
-    FamilyIncomeSerializer
+    FamilyIncomeSerializer,
+    FamilyLiabilitySerializer,
+    FamilyLiabilityPaymentSerializer
 )
 
 
@@ -3037,3 +3041,95 @@ class KalimatiScrapeLogView(APIView):
             for l in logs
         ]
         return Response({"success": True, "logs": data}, status=status.HTTP_200_OK)
+
+
+class FamilyLiabilityView(APIView):
+    def get(self, request):
+        user_families = get_user_families(request.user)
+        user_family_ids = list(user_families.values_list("id", flat=True))
+
+        family_id = request.query_params.get("family") or request.query_params.get("family_id")
+        if family_id:
+            try:
+                fid = int(family_id)
+                if fid in user_family_ids:
+                    user_family_ids = [fid]
+            except (ValueError, TypeError):
+                pass
+
+        if family_id:
+            qs = FamilyLiability.objects.filter(
+                user=request.user
+            ).filter(
+                Q(family_id__in=user_family_ids) | Q(family__isnull=True)
+            ).distinct()
+        else:
+            qs = FamilyLiability.objects.filter(user=request.user).distinct()
+            
+        return Response(
+            FamilyLiabilitySerializer(qs, many=True).data, status=status.HTTP_200_OK
+        )
+
+    def post(self, request):
+        is_many = isinstance(request.data, list)
+        items_data = request.data if is_many else [request.data]
+
+        created_liabilities = []
+        with transaction.atomic():
+            for item in items_data:
+                data = item.copy() if hasattr(item, "copy") else dict(item)
+                serializer = FamilyLiabilitySerializer(data=data)
+                serializer.is_valid(raise_exception=True)
+                liab = serializer.save(user=request.user)
+                created_liabilities.append(FamilyLiabilitySerializer(liab).data)
+
+        if is_many:
+            return Response(created_liabilities, status=status.HTTP_201_CREATED)
+        return Response(created_liabilities[0], status=status.HTTP_201_CREATED)
+
+    def put(self, request, id):
+        try:
+            liability = FamilyLiability.objects.get(id=id, user=request.user)
+        except FamilyLiability.DoesNotExist:
+            return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = FamilyLiabilitySerializer(liability, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, id):
+        try:
+            liability = FamilyLiability.objects.get(id=id, user=request.user)
+        except FamilyLiability.DoesNotExist:
+            return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+        liability.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+class FamilyLiabilityPaymentView(APIView):
+    def get(self, request, liability_id):
+        try:
+            liability = FamilyLiability.objects.get(id=liability_id, user=request.user)
+        except FamilyLiability.DoesNotExist:
+            return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+            
+        payments = FamilyLiabilityPayment.objects.filter(liability=liability)
+        return Response(FamilyLiabilityPaymentSerializer(payments, many=True).data)
+
+    def post(self, request, liability_id):
+        try:
+            liability = FamilyLiability.objects.get(id=liability_id, user=request.user)
+        except FamilyLiability.DoesNotExist:
+            return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+            
+        data = request.data.copy()
+        data["liability"] = liability.id
+        serializer = FamilyLiabilityPaymentSerializer(data=data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save(liability=liability)
+        
+        # Trigger update of liability status
+        liability.update_status()
+        liability.save(update_fields=["status"])
+        
+        return Response(serializer.data, status=status.HTTP_201_CREATED)

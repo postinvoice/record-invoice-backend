@@ -1,5 +1,7 @@
 from django.db import models
 from django.conf import settings
+from decimal import Decimal, ROUND_HALF_UP
+from datetime import date
 
 
 class Family(models.Model):
@@ -408,3 +410,195 @@ class KalimatiPriceHistory(models.Model):
 
     def __str__(self):
         return f"{self.commodity} ({self.date}): Rs {self.avg_price}"
+
+
+class FamilyLiability(models.Model):
+    INTEREST_TYPE_CHOICES = [
+        ("simple", "Simple Interest"),
+        ("compound", "Compound Interest"),
+    ]
+    INTEREST_PERIOD_CHOICES = [
+        ("daily", "Daily"),
+        ("monthly", "Monthly"),
+        ("yearly", "Yearly"),
+    ]
+    LIABILITY_TYPE_CHOICES = [
+        ("loan", "Loan"),
+        ("payable", "Accounts Payable"),
+        ("tax", "Tax Payable"),
+        ("other", "Other"),
+    ]
+    STATUS_CHOICES = [
+        ("active", "Active"),
+        ("closed", "Closed"),
+        ("overdue", "Overdue"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="family_liabilities",
+    )
+    family = models.ForeignKey(
+        Family,
+        on_delete=models.CASCADE,
+        related_name="liabilities",
+        null=True,
+        blank=True,
+    )
+    member = models.ForeignKey(
+        FamilyMember,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="liabilities",
+    )
+
+    name = models.CharField(max_length=255)
+    lender_name = models.CharField(max_length=255, blank=True)
+    liability_type = models.CharField(
+        max_length=50, choices=LIABILITY_TYPE_CHOICES, default="loan"
+    )
+
+    principal_amount = models.DecimalField(max_digits=14, decimal_places=2)
+    interest_rate = models.DecimalField(
+        max_digits=7, decimal_places=4, default=Decimal("0")
+    )
+    interest_type = models.CharField(
+        max_length=20, choices=INTEREST_TYPE_CHOICES, default="compound"
+    )
+    interest_period = models.CharField(
+        max_length=20, choices=INTEREST_PERIOD_CHOICES, default="monthly",
+    )
+
+    start_date = models.DateField(null=True, blank=True)
+    due_date = models.DateField(null=True, blank=True)
+
+    status = models.CharField(
+        max_length=20, choices=STATUS_CHOICES, default="active"
+    )
+    description = models.TextField(blank=True)
+    is_private = models.BooleanField(default=True)
+
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    def _periods_elapsed(self, from_date: date, to_date: date) -> Decimal:
+        if from_date >= to_date:
+            return Decimal("0")
+        delta_days = (to_date - from_date).days
+        if self.interest_period == "daily":
+            return Decimal(delta_days)
+        elif self.interest_period == "monthly":
+            return Decimal(delta_days) / Decimal("30.4375")
+        else:
+            return Decimal(delta_days) / Decimal("365")
+
+    def _rate_per_period(self) -> Decimal:
+        annual = self.interest_rate / Decimal("100")
+        if self.interest_period == "monthly":
+            return annual / Decimal("12")
+        elif self.interest_period == "daily":
+            return annual / Decimal("365")
+        return annual
+
+    @property
+    def total_paid(self) -> Decimal:
+        from django.db.models import Sum
+        result = self.payments.aggregate(total=Sum("amount"))["total"]
+        return result or Decimal("0")
+
+    @property
+    def accrued_interest(self) -> Decimal:
+        if not self.start_date:
+            return Decimal("0")
+
+        today = date.today()
+        if self.start_date >= today:
+            return Decimal("0")
+
+        rate_per_period = self._rate_per_period()
+        if rate_per_period == 0:
+            return Decimal("0")
+
+        payments = list(
+            self.payments.order_by("payment_date").values_list("payment_date", "amount")
+        )
+
+        balance = self.principal_amount
+        accrued = Decimal("0")
+        cursor = self.start_date
+
+        events = [(pdate, pamount) for pdate, pamount in payments if self.start_date <= pdate <= today]
+        events.append((today, Decimal("0")))
+
+        for event_date, payment_amount in events:
+            if event_date <= cursor:
+                balance = max(Decimal("0"), balance - payment_amount)
+                continue
+
+            periods = self._periods_elapsed(cursor, event_date)
+            base = balance + accrued
+
+            if self.interest_type == "compound":
+                factor = (Decimal("1") + rate_per_period) ** periods
+                interval_interest = (base * factor) - base
+            else:
+                interval_interest = base * rate_per_period * periods
+
+            accrued += interval_interest
+            cursor = event_date
+            balance = max(Decimal("0"), balance - payment_amount)
+
+        return accrued.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    @property
+    def outstanding_balance(self) -> Decimal:
+        total_owed = self.principal_amount + self.accrued_interest
+        outstanding = total_owed - self.total_paid
+        return max(Decimal("0"), outstanding).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    def update_status(self):
+        if self.outstanding_balance <= 0:
+            self.status = "closed"
+        elif self.due_date and date.today() > self.due_date:
+            self.status = "overdue"
+        else:
+            self.status = "active"
+
+    class Meta:
+        db_table = '"family_data"."family_liability"'
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.name} ({self.liability_type})"
+
+
+class FamilyLiabilityPayment(models.Model):
+    PAYMENT_METHOD_CHOICES = [
+        ("cash", "Cash"),
+        ("bank_transfer", "Bank Transfer"),
+        ("cheque", "Cheque"),
+        ("mobile_banking", "Mobile Banking"),
+        ("other", "Other"),
+    ]
+
+    liability = models.ForeignKey(
+        FamilyLiability,
+        on_delete=models.CASCADE,
+        related_name="payments",
+    )
+    amount = models.DecimalField(max_digits=14, decimal_places=2)
+    payment_date = models.DateField()
+    payment_method = models.CharField(
+        max_length=50, choices=PAYMENT_METHOD_CHOICES, default="cash"
+    )
+    note = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"family_data"."family_liability_payment"'
+        ordering = ["-payment_date"]
+
+    def __str__(self):
+        return f"Payment {self.amount} on {self.payment_date} -> {self.liability.name}"

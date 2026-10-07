@@ -13,6 +13,8 @@ from apps.family.views import (
     FamilyIncomeView,
     KalimatiPriceView,
     KalimatiScrapeLogView,
+    FamilyLiabilityView,
+    FamilyLiabilityPaymentView,
 )
 
 urlpatterns = [
@@ -37,4 +39,7 @@ urlpatterns = [
     path("incomes/<int:id>/", FamilyIncomeView.as_view()),
     path("kalimati-prices/", KalimatiPriceView.as_view()),
     path("kalimati-logs/", KalimatiScrapeLogView.as_view()),
+    path('liabilities/', FamilyLiabilityView.as_view()),
+    path('liabilities/<int:id>/', FamilyLiabilityView.as_view()),
+    path('liabilities/<int:liability_id>/payments/', FamilyLiabilityPaymentView.as_view()),
 ]

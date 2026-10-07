@@ -9,6 +9,8 @@ from apps.family.models import (
     FamilyCategory,
     FamilyExpense,
     FamilyIncome,
+    FamilyLiability,
+    FamilyLiabilityPayment,
 )
 
 
@@ -263,3 +265,25 @@ class FamilyIncomeSerializer(serializers.ModelSerializer):
 
     def get_remaining(self, obj):
         return obj.limit_amount - self.get_spent(obj)
+class FamilyLiabilitySerializer(serializers.ModelSerializer):
+    member_name = serializers.CharField(source="member.name", read_only=True)
+    total_paid = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    accrued_interest = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    outstanding_balance = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+
+    class Meta:
+        model = FamilyLiability
+        fields = [
+            "id", "user", "family", "member", "member_name", "name", "lender_name",
+            "liability_type", "principal_amount", "interest_rate", "interest_type",
+            "interest_period", "start_date", "due_date", "status", "description",
+            "is_private", "created_at", "updated_at",
+            "total_paid", "accrued_interest", "outstanding_balance"
+        ]
+        read_only_fields = ["id", "user", "created_at", "updated_at"]
+
+class FamilyLiabilityPaymentSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = FamilyLiabilityPayment
+        fields = "__all__"
+        read_only_fields = ["id", "created_at"]
