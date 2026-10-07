@@ -642,6 +642,17 @@ class FamilyLiability(models.Model):
         outstanding = total_owed - self.total_paid
         return max(Decimal(0), outstanding).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
+    @property
+    def projected_yearly_interest(self) -> Decimal:
+        annual_rate = self.interest_rate / Decimal(100)
+        yearly = self.principal_amount * annual_rate
+        return yearly.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
+    @property
+    def projected_monthly_interest(self) -> Decimal:
+        monthly = self.projected_yearly_interest / Decimal(12)
+        return monthly.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+
     def update_status(self):
         if self.outstanding_balance <= 0:
             self.status = "closed"

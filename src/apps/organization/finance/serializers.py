@@ -62,6 +62,9 @@ class LiabilitySerializer(serializers.ModelSerializer):
     # Nested recent payments (last 5 for list view)
     recent_payments = serializers.SerializerMethodField()
 
+    projected_yearly_interest = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    projected_monthly_interest = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+
     class Meta:
         model = Liability
         fields = [
@@ -71,6 +74,7 @@ class LiabilitySerializer(serializers.ModelSerializer):
             "principal_amount", "interest_rate", "interest_type", "interest_period",
             "start_date", "due_date", "status", "description",
             "accrued_interest", "outstanding_balance", "total_paid",
+            "projected_yearly_interest", "projected_monthly_interest",
             "recent_payments",
             "created_at", "updated_at",
         ]
