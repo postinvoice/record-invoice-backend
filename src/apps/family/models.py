@@ -557,8 +557,6 @@ class FamilyLiability(models.Model):
         return accrued.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @property
-    
-    @property
     def interest_breakdown(self):
         start = self.start_date
         if not start:

@@ -390,7 +390,8 @@ class TriggerInvoiceDueStatusView(APIView):
                     import threading
                     threading.Thread(target=invoice_due_status, args=(user.id,), daemon=True).start()
             except Exception as e:
-                logger.error(f"Error triggering invoice_due_status in API: {e}")
+                import logging
+                logging.getLogger(__name__).error(f"Error triggering invoice_due_status in API: {e}")
         return Response({"status": "triggered"}, status=status.HTTP_200_OK)
 
 
@@ -2585,7 +2586,6 @@ class UserDashboardView(APIView):
                 "name": f.name,
                 "description": f.description,
                 "member_count": members.count(),
-                "created_by": f.created_by_id,
                 "created_at": f.created_at,
             })
 
