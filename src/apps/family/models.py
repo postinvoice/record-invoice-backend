@@ -2,6 +2,7 @@ from django.db import models
 from django.conf import settings
 from decimal import Decimal, ROUND_HALF_UP
 from datetime import date
+from django.utils import timezone
 
 
 class Family(models.Model):
@@ -462,7 +463,7 @@ class FamilyLiability(models.Model):
 
     principal_amount = models.DecimalField(max_digits=14, decimal_places=2)
     interest_rate = models.DecimalField(
-        max_digits=7, decimal_places=4, default=Decimal("0")
+        max_digits=7, decimal_places=4, default=Decimal(0)
     )
     interest_type = models.CharField(
         max_length=20, choices=INTEREST_TYPE_CHOICES, default="compound"
@@ -485,57 +486,57 @@ class FamilyLiability(models.Model):
 
     def _periods_elapsed(self, from_date: date, to_date: date) -> Decimal:
         if from_date >= to_date:
-            return Decimal("0")
+            return Decimal(0)
         delta_days = (to_date - from_date).days
         if self.interest_period == "daily":
             return Decimal(delta_days)
         elif self.interest_period == "monthly":
             return Decimal(delta_days) / Decimal("30.4375")
         else:
-            return Decimal(delta_days) / Decimal("365")
+            return Decimal(delta_days) / Decimal(365)
 
     def _rate_per_period(self) -> Decimal:
-        annual = self.interest_rate / Decimal("100")
+        annual = self.interest_rate / Decimal(100)
         if self.interest_period == "monthly":
-            return annual / Decimal("12")
+            return annual / Decimal(12)
         elif self.interest_period == "daily":
-            return annual / Decimal("365")
+            return annual / Decimal(365)
         return annual
 
     @property
     def total_paid(self) -> Decimal:
         from django.db.models import Sum
         result = self.payments.aggregate(total=Sum("amount"))["total"]
-        return result or Decimal("0")
+        return result or Decimal(0)
 
     @property
     def accrued_interest(self) -> Decimal:
         start = self.start_date
         if not start:
-            start = self.created_at.date() if self.created_at else date.today()
+            start = self.created_at.date() if self.created_at else timezone.now().date()
 
-        today = date.today()
+        today = timezone.now().date()
         if start >= today:
-            return Decimal("0")
+            return Decimal(0)
 
         rate_per_period = self._rate_per_period()
         if rate_per_period == 0:
-            return Decimal("0")
+            return Decimal(0)
 
         payments = list(
             self.payments.order_by("payment_date").values_list("payment_date", "amount")
         )
 
         balance = self.principal_amount
-        accrued = Decimal("0")
+        accrued = Decimal(0)
         cursor = start
 
         events = [(pdate, pamount) for pdate, pamount in payments if start <= pdate <= today]
-        events.append((today, Decimal("0")))
+        events.append((today, Decimal(0)))
 
         for event_date, payment_amount in events:
             if event_date <= cursor:
-                balance = max(Decimal("0"), balance - payment_amount)
+                balance = max(Decimal(0), balance - payment_amount)
                 continue
 
             periods = self._periods_elapsed(cursor, event_date)
@@ -551,7 +552,7 @@ class FamilyLiability(models.Model):
 
             accrued += interval_interest
             cursor = event_date
-            balance = max(Decimal("0"), balance - payment_amount)
+            balance = max(Decimal(0), balance - payment_amount)
 
         return accrued.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
@@ -559,12 +560,12 @@ class FamilyLiability(models.Model):
     def outstanding_balance(self) -> Decimal:
         total_owed = self.principal_amount + self.accrued_interest
         outstanding = total_owed - self.total_paid
-        return max(Decimal("0"), outstanding).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+        return max(Decimal(0), outstanding).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     def update_status(self):
         if self.outstanding_balance <= 0:
             self.status = "closed"
-        elif self.due_date and date.today() > self.due_date:
+        elif self.due_date and timezone.now().date() > self.due_date:
             self.status = "overdue"
         else:
             self.status = "active"
@@ -578,13 +579,13 @@ class FamilyLiability(models.Model):
 
 
 class FamilyLiabilityPayment(models.Model):
-    PAYMENT_METHOD_CHOICES = [
+    PAYMENT_METHOD_CHOICES = (
         ("cash", "Cash"),
         ("bank_transfer", "Bank Transfer"),
         ("cheque", "Cheque"),
         ("mobile_banking", "Mobile Banking"),
         ("other", "Other"),
-    ]
+    )
 
     liability = models.ForeignKey(
         FamilyLiability,
