@@ -491,21 +491,7 @@ class FamilyLiability(models.Model):
         if self.interest_period == "daily":
             return Decimal(delta_days)
         elif self.interest_period == "monthly":
-            months = (to_date.year - from_date.year) * 12 + (to_date.month - from_date.month)
-            day_diff = to_date.day - from_date.day
-            if day_diff < 0:
-                months -= 1
-                from calendar import monthrange
-                prev_month = to_date.month - 1 if to_date.month > 1 else 12
-                prev_year = to_date.year if to_date.month > 1 else to_date.year - 1
-                days_in_prev_month = monthrange(prev_year, prev_month)[1]
-                return Decimal(months) + (Decimal(day_diff + days_in_prev_month) / Decimal(days_in_prev_month))
-            elif day_diff > 0:
-                from calendar import monthrange
-                days_in_month = monthrange(to_date.year, to_date.month)[1]
-                return Decimal(months) + (Decimal(day_diff) / Decimal(days_in_month))
-            else:
-                return Decimal(months)
+            return Decimal(delta_days) / Decimal(365) * Decimal(12)
         else:
             return Decimal(delta_days) / Decimal(365)
 
