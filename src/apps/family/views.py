@@ -3098,6 +3098,17 @@ class FamilyLiabilityView(APIView):
         serializer.save()
         return Response(serializer.data, status=status.HTTP_200_OK)
 
+    def patch(self, request, id):
+        try:
+            liability = FamilyLiability.objects.get(id=id, user=request.user)
+        except FamilyLiability.DoesNotExist:
+            return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        serializer = FamilyLiabilitySerializer(liability, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
     def delete(self, request, id):
         try:
             liability = FamilyLiability.objects.get(id=id, user=request.user)

@@ -510,11 +510,12 @@ class FamilyLiability(models.Model):
 
     @property
     def accrued_interest(self) -> Decimal:
-        if not self.start_date:
-            return Decimal("0")
+        start = self.start_date
+        if not start:
+            start = self.created_at.date() if self.created_at else date.today()
 
         today = date.today()
-        if self.start_date >= today:
+        if start >= today:
             return Decimal("0")
 
         rate_per_period = self._rate_per_period()
@@ -527,9 +528,9 @@ class FamilyLiability(models.Model):
 
         balance = self.principal_amount
         accrued = Decimal("0")
-        cursor = self.start_date
+        cursor = start
 
-        events = [(pdate, pamount) for pdate, pamount in payments if self.start_date <= pdate <= today]
+        events = [(pdate, pamount) for pdate, pamount in payments if start <= pdate <= today]
         events.append((today, Decimal("0")))
 
         for event_date, payment_amount in events:
@@ -541,7 +542,9 @@ class FamilyLiability(models.Model):
             base = balance + accrued
 
             if self.interest_type == "compound":
-                factor = (Decimal("1") + rate_per_period) ** periods
+                # Convert to float for fractional power since Decimal doesn't support it well
+                factor_float = (1.0 + float(rate_per_period)) ** float(periods)
+                factor = Decimal(str(factor_float))
                 interval_interest = (base * factor) - base
             else:
                 interval_interest = base * rate_per_period * periods
