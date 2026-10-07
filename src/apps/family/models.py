@@ -557,6 +557,88 @@ class FamilyLiability(models.Model):
         return accrued.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @property
+    
+    @property
+    def interest_breakdown(self):
+        start = self.start_date
+        if not start:
+            start = self.created_at.date() if self.created_at else timezone.now().date()
+
+        today = timezone.now().date()
+        if start >= today:
+            return []
+
+        rate_per_period = self._rate_per_period()
+        if rate_per_period == 0:
+            return []
+
+        payments = list(
+            self.payments.order_by("payment_date").values_list("payment_date", "amount")
+        )
+
+        balance = self.principal_amount
+        accrued = Decimal(0)
+        cursor = start
+
+        events = [(pdate, pamount) for pdate, pamount in payments if start <= pdate <= today]
+        events.append((today, Decimal(0)))
+
+        breakdown = []
+
+        for event_date, payment_amount in events:
+            if event_date <= cursor:
+                balance = max(Decimal(0), balance - payment_amount)
+                if payment_amount > 0:
+                    breakdown.append({
+                        "from_date": cursor.isoformat(),
+                        "to_date": event_date.isoformat(),
+                        "event": "payment",
+                        "payment_amount": str(payment_amount),
+                        "principal_balance": str(balance),
+                        "accrued_interest": str(accrued.quantize(Decimal("0.01"))),
+                        "interest_added": "0.00"
+                    })
+                continue
+
+            periods = self._periods_elapsed(cursor, event_date)
+            base = balance + accrued
+
+            if self.interest_type == "compound":
+                factor_float = (1.0 + float(rate_per_period)) ** float(periods)
+                factor = Decimal(str(factor_float))
+                interval_interest = (base * factor) - base
+            else:
+                interval_interest = base * rate_per_period * periods
+
+            breakdown.append({
+                "from_date": cursor.isoformat(),
+                "to_date": event_date.isoformat(),
+                "event": "interest_accrual",
+                "days": (event_date - cursor).days,
+                "base_amount": str(base.quantize(Decimal("0.01"))),
+                "interest_added": str(interval_interest.quantize(Decimal("0.01"))),
+                "accrued_interest_before": str(accrued.quantize(Decimal("0.01"))),
+                "accrued_interest_after": str((accrued + interval_interest).quantize(Decimal("0.01"))),
+                "principal_balance": str(balance.quantize(Decimal("0.01")))
+            })
+
+            accrued += interval_interest
+            cursor = event_date
+            balance = max(Decimal(0), balance - payment_amount)
+            if payment_amount > 0:
+                breakdown.append({
+                    "from_date": event_date.isoformat(),
+                    "to_date": event_date.isoformat(),
+                    "event": "payment",
+                    "payment_amount": str(payment_amount),
+                    "principal_balance": str(balance.quantize(Decimal("0.01"))),
+                    "accrued_interest": str(accrued.quantize(Decimal("0.01"))),
+                    "interest_added": "0.00"
+                })
+
+        return breakdown
+
+    @property
     def outstanding_balance(self) -> Decimal:
         total_owed = self.principal_amount + self.accrued_interest
         outstanding = total_owed - self.total_paid

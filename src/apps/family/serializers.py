@@ -270,6 +270,7 @@ class FamilyLiabilitySerializer(serializers.ModelSerializer):
     total_paid = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     accrued_interest = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
     outstanding_balance = serializers.DecimalField(max_digits=14, decimal_places=2, read_only=True)
+    interest_breakdown = serializers.JSONField(read_only=True)
 
     class Meta:
         model = FamilyLiability
@@ -278,7 +279,7 @@ class FamilyLiabilitySerializer(serializers.ModelSerializer):
             "liability_type", "principal_amount", "interest_rate", "interest_type",
             "interest_period", "start_date", "due_date", "status", "description",
             "is_private", "created_at", "updated_at",
-            "total_paid", "accrued_interest", "outstanding_balance"
+            "total_paid", "accrued_interest", "outstanding_balance", "interest_breakdown"
         ]
         read_only_fields = ["id", "user", "created_at", "updated_at"]
 
