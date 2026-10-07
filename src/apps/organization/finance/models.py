@@ -282,7 +282,69 @@ class Liability(models.Model):
         return max(Decimal("0"), outstanding).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @property
+    def projected_schedule(self):
+        """Returns a 12-month projection using Nepali calendar months."""
+        start = self.start_date
+        if not start:
+            start = self.created_at.date() if self.created_at else timezone.now().date()
+            
+        try:
+            import nepali_datetime
+        except ImportError:
+            return []
+            
+        try:
+            current_bs = nepali_datetime.date.from_datetime_date(start)
+        except Exception:
+            return []
+            
+        schedule = []
+        annual_rate = self.interest_rate / Decimal(100)
+        
+        for i in range(1, 13):
+            next_month = current_bs.month + 1
+            next_year = current_bs.year
+            if next_month > 12:
+                next_month = 1
+                next_year += 1
+                
+            next_bs = None
+            for d in range(current_bs.day, 0, -1):
+                try:
+                    next_bs = nepali_datetime.date(next_year, next_month, d)
+                    break
+                except ValueError:
+                    pass
+                    
+            if not next_bs:
+                break
+                
+            next_ad = next_bs.to_datetime_date()
+            days = (next_ad - current_bs.to_datetime_date()).days
+            interest = (self.principal_amount * annual_rate * Decimal(days) / Decimal(365)).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+            
+            schedule.append({
+                "sn": i,
+                "date_bs": str(next_bs),
+                "date_ad": str(next_ad),
+                "days": days,
+                "opening_balance": str(self.principal_amount),
+                "principal": "0.00",
+                "interest": str(interest),
+                "installment": str(interest),
+                "closing_balance": str(self.principal_amount)
+            })
+            
+            current_bs = next_bs
+            
+        return schedule
+
+    @property
     def projected_yearly_interest(self) -> Decimal:
+        schedule = self.projected_schedule
+        if schedule:
+            total = sum(Decimal(row["interest"]) for row in schedule)
+            return total.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
         annual_rate = self.interest_rate / Decimal(100)
         yearly = self.principal_amount * annual_rate
         return yearly.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
