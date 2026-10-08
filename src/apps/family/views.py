@@ -3118,16 +3118,23 @@ class FamilyLiabilityView(APIView):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
 class FamilyLiabilityPaymentView(APIView):
-    def get(self, request, liability_id):
+    def get(self, request, liability_id, payment_id=None):
         try:
             liability = FamilyLiability.objects.get(id=liability_id, user=request.user)
         except FamilyLiability.DoesNotExist:
             return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
             
+        if payment_id:
+            try:
+                payment = FamilyLiabilityPayment.objects.get(id=payment_id, liability=liability)
+                return Response(FamilyLiabilityPaymentSerializer(payment).data)
+            except FamilyLiabilityPayment.DoesNotExist:
+                return Response({"error": "Payment not found"}, status=status.HTTP_404_NOT_FOUND)
+
         payments = FamilyLiabilityPayment.objects.filter(liability=liability)
         return Response(FamilyLiabilityPaymentSerializer(payments, many=True).data)
 
-    def post(self, request, liability_id):
+    def post(self, request, liability_id, payment_id=None):
         try:
             liability = FamilyLiability.objects.get(id=liability_id, user=request.user)
         except FamilyLiability.DoesNotExist:
@@ -3144,3 +3151,42 @@ class FamilyLiabilityPaymentView(APIView):
         liability.save(update_fields=["status"])
         
         return Response(serializer.data, status=status.HTTP_201_CREATED)
+
+    def patch(self, request, liability_id, payment_id):
+        try:
+            liability = FamilyLiability.objects.get(id=liability_id, user=request.user)
+        except FamilyLiability.DoesNotExist:
+            return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+            
+        try:
+            payment = FamilyLiabilityPayment.objects.get(id=payment_id, liability=liability)
+        except FamilyLiabilityPayment.DoesNotExist:
+            return Response({"error": "Payment not found"}, status=status.HTTP_404_NOT_FOUND)
+            
+        data = request.data.copy()
+        serializer = FamilyLiabilityPaymentSerializer(payment, data=data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        
+        liability.update_status()
+        liability.save(update_fields=["status"])
+        
+        return Response(serializer.data, status=status.HTTP_200_OK)
+
+    def delete(self, request, liability_id, payment_id):
+        try:
+            liability = FamilyLiability.objects.get(id=liability_id, user=request.user)
+        except FamilyLiability.DoesNotExist:
+            return Response({"error": "Not found"}, status=status.HTTP_404_NOT_FOUND)
+            
+        try:
+            payment = FamilyLiabilityPayment.objects.get(id=payment_id, liability=liability)
+        except FamilyLiabilityPayment.DoesNotExist:
+            return Response({"error": "Payment not found"}, status=status.HTTP_404_NOT_FOUND)
+            
+        payment.delete()
+        
+        liability.update_status()
+        liability.save(update_fields=["status"])
+        
+        return Response(status=status.HTTP_200_OK)
