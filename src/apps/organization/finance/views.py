@@ -295,6 +295,56 @@ class LiabilityPaymentView(APIView):
             status=status.HTTP_201_CREATED,
         )
 
+    def put(self, request, liability_id, payment_id):
+        liability = self._get_liability(request, liability_id)
+        if not liability:
+            return Response({"detail": "Liability not found."}, status=status.HTTP_404_NOT_FOUND)
+        
+        try:
+            payment = LiabilityPayment.objects.get(id=payment_id, liability=liability)
+        except LiabilityPayment.DoesNotExist:
+            return Response({"detail": "Payment not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        data = {**request.data, "liability": liability.id}
+        serializer = LiabilityPaymentSerializer(payment, data=data, partial=True)
+        serializer.is_valid(raise_exception=True)
+
+        # Recalculate if amount changes, but be careful with outstanding
+        from decimal import Decimal
+        new_amount_str = request.data.get("amount")
+        if new_amount_str is not None:
+            new_amount = Decimal(str(new_amount_str))
+            if new_amount <= 0:
+                return Response(
+                    {"detail": "Payment amount must be greater than zero."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            
+            # The outstanding balance would be: current_outstanding + old_payment_amount - new_payment_amount
+            # But the liability outstanding_balance might not be fully accurate until we save and update.
+            # We can rely on `liability.outstanding_balance` and diff:
+            diff = new_amount - payment.amount
+            if diff > liability.outstanding_balance:
+                return Response(
+                    {
+                        "detail": "Updated payment exceeds outstanding balance.",
+                        "outstanding_balance": str(liability.outstanding_balance),
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        updated_payment = serializer.save()
+        liability.update_status()
+        liability.save(update_fields=["status"])
+
+        return Response(
+            {
+                "payment": LiabilityPaymentSerializer(updated_payment).data,
+                "liability": LiabilitySerializer(liability).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
     def delete(self, request, liability_id, payment_id):
         liability = self._get_liability(request, liability_id)
         if not liability:

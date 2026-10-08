@@ -42,4 +42,5 @@ urlpatterns = [
     path('liabilities/', FamilyLiabilityView.as_view()),
     path('liabilities/<int:id>/', FamilyLiabilityView.as_view()),
     path('liabilities/<int:liability_id>/payments/', FamilyLiabilityPaymentView.as_view()),
+    path('liabilities/<int:liability_id>/payments/<int:payment_id>/', FamilyLiabilityPaymentView.as_view()),
 ]
