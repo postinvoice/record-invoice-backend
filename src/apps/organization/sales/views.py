@@ -2457,6 +2457,20 @@ class CreditNoteAPIView(APIView):
                     now = datetime.now().time().strftime("%H:%M:%S")
                     request_data["date_issued"] = f"{today_str}T{now}"
 
+                active_org = get_active_organization(request.user, request=request)
+                if not request_data.get("credit_note_no"):
+                    last_credit_note = CreditNote.objects.filter(organization=active_org).order_by('id').last()
+                    if last_credit_note and last_credit_note.credit_note_no:
+                        import re
+                        match = re.search(r'\d+$', last_credit_note.credit_note_no)
+                        if match:
+                            new_num = int(match.group()) + 1
+                        else:
+                            new_num = CreditNote.objects.filter(organization=active_org).count() + 1
+                    else:
+                        new_num = 1
+                    request_data["credit_note_no"] = f"CN-{new_num}"
+
                 serializer = CreditNoteSerializer(
                     data=request_data, context={"request": request}
                 )
