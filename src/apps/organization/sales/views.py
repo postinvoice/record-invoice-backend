@@ -2481,6 +2481,8 @@ class CreditNoteAPIView(APIView):
 
                 for product_data in request.data["products"]:
                     product_data["credit_note"] = credit_note.id
+                    if "row_total" not in product_data:
+                        product_data["row_total"] = float(product_data.get("quantity", 0)) * float(product_data.get("price", 0))
                     product_serializer = CreditNoteProductSerializer(
                         data=product_data, context={"request": request}
                     )
@@ -2523,8 +2525,19 @@ class CreditNoteAPIView(APIView):
                 raise ValidationError(
                     "Credit note with thie Credit Note Number already exists."
                 )
+            
+            error_msg = e.detail
+            if isinstance(error_msg, dict):
+                if "non_field_errors" in error_msg:
+                    error_msg = error_msg["non_field_errors"][0]
+                else:
+                    key, val = next(iter(error_msg.items()))
+                    error_msg = f"{key}: {val[0]}" if isinstance(val, list) else f"{key}: {val}"
+            elif isinstance(error_msg, list):
+                error_msg = error_msg[0]
+                
             return Response(
-                {"error": "ValidationError", "detail": e.detail},
+                {"error": error_msg, "detail": e.detail},
                 status=status.HTTP_400_BAD_REQUEST,
             )
         except Exception as e:

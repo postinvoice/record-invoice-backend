@@ -173,6 +173,9 @@ class CreditNoteSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         user = request.user if request else None
 
+        from apps.utils import get_active_organization
+        active_org = get_active_organization(user, request=request) if user and request else None
+
         if not invoice and not client:
             raise serializers.ValidationError(
                 "Either 'invoice' or 'client' must be provided."
@@ -180,7 +183,9 @@ class CreditNoteSerializer(serializers.ModelSerializer):
 
         if invoice:
             # Check owner of invoice
-            if user and invoice.user != user:
+            if active_org and invoice.organization == active_org:
+                pass
+            elif user and invoice.user != user:
                 raise serializers.ValidationError(
                     "You do not have permission to access the selected invoice."
                 )
@@ -196,7 +201,9 @@ class CreditNoteSerializer(serializers.ModelSerializer):
 
         if client:
             # Check owner of client
-            if user and client.user != user:
+            if active_org and client.organization == active_org:
+                pass
+            elif user and client.user != user:
                 raise serializers.ValidationError(
                     "You do not have permission to access the selected client."
                 )
