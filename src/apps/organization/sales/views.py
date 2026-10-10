@@ -2550,6 +2550,101 @@ class CreditNoteAPIView(APIView):
             )
 
 
+
+
+class CreditNoteDetailAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get_object(self, pk, request):
+        active_org = get_active_organization(request.user, request=request)
+        if active_org:
+            return CreditNote.objects.get(pk=pk, organization=active_org)
+        return CreditNote.objects.get(pk=pk, user=request.user)
+
+    def get(self, request, pk):
+        try:
+            credit_note = self.get_object(pk, request)
+            serializer = CreditNoteSerializer(credit_note, context={"request": request})
+            return Response(serializer.data, status=status.HTTP_200_OK)
+        except CreditNote.DoesNotExist:
+            return Response({"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    def put(self, request, pk):
+        try:
+            credit_note = self.get_object(pk, request)
+        except CreditNote.DoesNotExist:
+            return Response({"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        products = request.data.get("products", [])
+        if products and isinstance(products, list):
+            for product_data in products:
+                if float(product_data.get("price", 0)) <= 0 or int(product_data.get("quantity", 0)) <= 0:
+                    return Response(
+                        {"message": "Quantity and price must be greater than zero."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+            calc_total = sum(
+                float(p.get("quantity", 0)) * float(p.get("price", 0)) for p in products
+            )
+            request_data = request.data.copy()
+            if "total_amount" not in request_data or not request_data["total_amount"]:
+                request_data["total_amount"] = calc_total
+        else:
+            request_data = request.data.copy()
+
+        if "date" in request_data:
+            today_str = request_data.get("date")
+            now = datetime.now().time().strftime("%H:%M:%S")
+            request_data["date_issued"] = f"{today_str}T{now}"
+
+        try:
+            with transaction.atomic():
+                serializer = CreditNoteSerializer(
+                    credit_note, data=request_data, partial=True, context={"request": request}
+                )
+                serializer.is_valid(raise_exception=True)
+                updated_credit_note = serializer.save()
+
+                if "products" in request.data and isinstance(products, list):
+                    CreditNoteProduct.objects.filter(credit_note=updated_credit_note).delete()
+                    for product_data in products:
+                        p_data = product_data.copy()
+                        p_data["credit_note"] = updated_credit_note.id
+                        if "row_total" not in p_data:
+                            p_data["row_total"] = float(p_data.get("quantity", 0)) * float(p_data.get("price", 0))
+                        product_serializer = CreditNoteProductSerializer(
+                            data=p_data, context={"request": request}
+                        )
+                        product_serializer.is_valid(raise_exception=True)
+                        product_serializer.save(user=request.user)
+
+                return Response(
+                    {"message": "Credit note has been updated", "credit_note_id": updated_credit_note.pk},
+                    status=status.HTTP_200_OK,
+                )
+        except ValidationError as e:
+            return Response({"error": getattr(e, 'detail', str(e))}, status=status.HTTP_400_BAD_REQUEST)
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+    def delete(self, request, pk):
+        try:
+            credit_note = self.get_object(pk, request)
+        except CreditNote.DoesNotExist:
+            return Response({"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND)
+
+        try:
+            with transaction.atomic():
+                CreditNoteProduct.objects.filter(credit_note=credit_note).delete()
+                credit_note.delete()
+                return Response(
+                    {"message": "Credit note deleted successfully"},
+                    status=status.HTTP_200_OK,
+                )
+        except Exception as e:
+            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
 class YtoClaimAPIView(APIView):
     def get(self, request):
         active_org = get_active_organization(request.user, request=request)

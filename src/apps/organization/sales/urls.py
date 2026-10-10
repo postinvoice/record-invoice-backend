@@ -12,6 +12,7 @@ from apps.organization.sales.views import (
     LedgerViewSet,
     salesCount,
     CreditNoteAPIView,
+    CreditNoteDetailAPIView,
     YtoClaimAPIView,
     ClientSupprtAPIView,
     TopClientsApiView,
@@ -57,6 +58,7 @@ urlpatterns = [
     path("client-report/", ClientReportAPIView.as_view(), name="client-report"),
     # path("clients/", InvoicePaymentAPIView.as_view()),
     path("credit-note/", CreditNoteAPIView.as_view()),
+    path("credit-note/<int:pk>/", CreditNoteDetailAPIView.as_view()),
     path("yto-claim/", YtoClaimAPIView.as_view()),
     path("client-support/", ClientSupprtAPIView.as_view()),
 
