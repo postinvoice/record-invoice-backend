@@ -173,7 +173,7 @@ class CreditNoteSerializer(serializers.ModelSerializer):
         request = self.context.get("request")
         user = request.user if request else None
 
-        from apps.utils import get_active_organization
+        from apps.account.models import get_active_organization
         active_org = get_active_organization(user, request=request) if user and request else None
 
         if not invoice and not client:
