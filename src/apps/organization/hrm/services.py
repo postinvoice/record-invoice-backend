@@ -309,3 +309,124 @@ def cancel_service_payment(payment: ServicePayment) -> ServicePayment:
     payment.expense = None
     payment.save(update_fields=["status", "expense", "updated_at"])
     return payment
+
+
+# ---------------------------------------------------------------------------
+# Default Departments & Roles Setup
+# ---------------------------------------------------------------------------
+
+DEFAULT_DEPARTMENTS = [
+    {
+        "name": "Administration & Operations",
+        "description": "General office management, administration, and organizational operations.",
+    },
+    {
+        "name": "Finance & Accounts",
+        "description": "Bookkeeping, billing, payroll processing, tax compliance, and financial reporting.",
+    },
+    {
+        "name": "Sales & Marketing",
+        "description": "Business development, client management, promotions, and sales pipeline.",
+    },
+    {
+        "name": "Logistics & Transport",
+        "description": "Fleet management, hired vehicles, driver coordination, and order delivery.",
+    },
+    {
+        "name": "Human Resources",
+        "description": "Recruitment, employee onboarding, policies, benefits, and staff welfare.",
+    },
+    {
+        "name": "Information Technology",
+        "description": "IT infrastructure, computer networks, digital security, and technical support.",
+    },
+    {
+        "name": "Maintenance & Facilities",
+        "description": "Equipment servicing, machine maintenance, water supply, electricity, and facility upkeep.",
+    },
+    {
+        "name": "Customer Support",
+        "description": "Customer inquiry handling, client service, and dispute resolution.",
+    },
+]
+
+DEFAULT_ROLES = [
+    {
+        "name": "General Manager",
+        "description": "Overall operational management and team leadership.",
+    },
+    {
+        "name": "Operations Manager",
+        "description": "Directing day-to-day operations and field logistics.",
+    },
+    {
+        "name": "Accountant",
+        "description": "Handling financial transactions, VAT ledgers, invoices, and payroll.",
+    },
+    {
+        "name": "Sales Executive",
+        "description": "Managing client relations, quotations, and revenue generation.",
+    },
+    {
+        "name": "Driver",
+        "description": "Operating vehicles for passenger transport, field duties, and deliveries.",
+    },
+    {
+        "name": "Maintenance & Machine Technician",
+        "description": "Servicing machines, factory equipment, generators, and preventive maintenance.",
+    },
+    {
+        "name": "Facility & Utility Supervisor",
+        "description": "Managing water supply, building maintenance, plumbing, and utilities.",
+    },
+    {
+        "name": "Logistics & Delivery Assistant",
+        "description": "Handling goods transit, warehouse inventory, and courier operations.",
+    },
+    {
+        "name": "Office Assistant",
+        "description": "Managing front desk, office supplies, and administrative support.",
+    },
+    {
+        "name": "HR Officer",
+        "description": "Managing employee profiles, leave tracking, and compliance documentation.",
+    },
+    {
+        "name": "IT Support Technician",
+        "description": "Maintaining office computers, printers, and network systems.",
+    },
+]
+
+
+def seed_default_departments_and_roles(organization, created_by=None):
+    """Seed standard departments and roles for an organization if not already present."""
+    from apps.organization.hrm.models import Department, EmployeeRole
+
+    created_depts = []
+    for dept_data in DEFAULT_DEPARTMENTS:
+        dept, _ = Department.objects.get_or_create(
+            organization=organization,
+            name=dept_data["name"],
+            defaults={
+                "description": dept_data["description"],
+                "created_by": created_by,
+                "is_active": True,
+            },
+        )
+        created_depts.append(dept)
+
+    created_roles = []
+    for role_data in DEFAULT_ROLES:
+        role, _ = EmployeeRole.objects.get_or_create(
+            organization=organization,
+            name=role_data["name"],
+            defaults={
+                "description": role_data["description"],
+                "created_by": created_by,
+                "is_active": True,
+            },
+        )
+        created_roles.append(role)
+
+    return created_depts, created_roles
+

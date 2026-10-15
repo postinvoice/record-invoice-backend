@@ -441,7 +441,13 @@ class ServiceType(models.TextChoices):
     VEHICLE_WITH_DRIVER = "VEHICLE_WITH_DRIVER", "Vehicle with Driver"
     VEHICLE_ONLY = "VEHICLE_ONLY", "Vehicle Only"
     DRIVER_ONLY = "DRIVER_ONLY", "Driver Only"
-    OTHER = "OTHER", "Other Service"
+    WATER_SUPPLY = "WATER_SUPPLY", "Water Supply (Tanker / Jar / Bulk)"
+    MACHINE_MAINTENANCE = "MACHINE_MAINTENANCE", "Machine & Equipment Maintenance"
+    SECURITY_SERVICE = "SECURITY_SERVICE", "Security Guard / Surveillance"
+    CLEANING_SANITATION = "CLEANING_SANITATION", "Cleaning & Housekeeping"
+    IT_NETWORK_SUPPORT = "IT_NETWORK_SUPPORT", "IT & Network Maintenance"
+    ELECTRIC_PLUMBING = "ELECTRIC_PLUMBING", "Electrical & Plumbing"
+    OTHER = "OTHER", "Other Hired Service"
 
 
 class RateType(models.TextChoices):
@@ -450,15 +456,16 @@ class RateType(models.TextChoices):
     PER_MONTH = "PER_MONTH", "Per Month"
     PER_KM = "PER_KM", "Per KM"
     PER_HOUR = "PER_HOUR", "Per Hour"
-    FIXED = "FIXED", "Fixed"
+    PER_UNIT = "PER_UNIT", "Per Unit / Jar / Tanker / Job"
+    FIXED = "FIXED", "Fixed / Lump Sum"
 
 
 class ServiceProvider(TimeStampedOrgModel):
-    """An external person/company the organization hires as a service."""
+    """An external person/company the organization hires as a service (vehicle, driver, water supply, machine maintenance, etc.)."""
 
     name = models.CharField(max_length=200)
     service_type = models.CharField(
-        max_length=30,
+        max_length=40,
         choices=ServiceType.choices,
         default=ServiceType.VEHICLE_WITH_DRIVER,
     )
@@ -469,7 +476,7 @@ class ServiceProvider(TimeStampedOrgModel):
     pan_number = models.CharField(max_length=30, blank=True, default="")
 
     rate_type = models.CharField(
-        max_length=12, choices=RateType.choices, default=RateType.PER_MONTH
+        max_length=20, choices=RateType.choices, default=RateType.PER_MONTH
     )
     rate = _money(validators=NON_NEGATIVE)
     tds_rate = models.DecimalField(
@@ -548,14 +555,14 @@ class ServicePayment(TimeStampedOrgModel):
     period_start = models.DateField()
     period_end = models.DateField()
     rate_type = models.CharField(
-        max_length=12, choices=RateType.choices, default=RateType.PER_MONTH
+        max_length=20, choices=RateType.choices, default=RateType.PER_MONTH
     )
     quantity = models.DecimalField(
         max_digits=10,
         decimal_places=2,
         default=Decimal("1.00"),
         validators=NON_NEGATIVE,
-        help_text="Trips / days / months / km / hours",
+        help_text="Trips / days / months / km / hours / units / jars / jobs",
     )
     rate = _money(validators=NON_NEGATIVE)
     base_amount = _money()

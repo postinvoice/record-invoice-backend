@@ -69,6 +69,26 @@ class DepartmentViewSet(BaseHRMViewSet):
             employee_count=Count("employees", filter=Q(employees__status=EmployeeStatus.ACTIVE))
         )
 
+    @action(detail=False, methods=["post"], url_path="seed-defaults")
+    def seed_defaults(self, request):
+        from apps.organization.hrm.services import seed_default_departments_and_roles
+
+        org = self.get_organization()
+        if not org:
+            return Response(
+                {"detail": "Organization context required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        depts, roles = seed_default_departments_and_roles(org, created_by=request.user)
+        return Response(
+            {
+                "detail": "Standard departments and roles seeded successfully.",
+                "departments_count": len(depts),
+                "roles_count": len(roles),
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 # ---------------------------------------------------------------------------
 # Role ViewSet
@@ -85,6 +105,27 @@ class EmployeeRoleViewSet(BaseHRMViewSet):
         return EmployeeRole.objects.filter(organization=org).annotate(
             employee_count=Count("employees", filter=Q(employees__status=EmployeeStatus.ACTIVE))
         )
+
+    @action(detail=False, methods=["post"], url_path="seed-defaults")
+    def seed_defaults(self, request):
+        from apps.organization.hrm.services import seed_default_departments_and_roles
+
+        org = self.get_organization()
+        if not org:
+            return Response(
+                {"detail": "Organization context required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        depts, roles = seed_default_departments_and_roles(org, created_by=request.user)
+        return Response(
+            {
+                "detail": "Standard departments and roles seeded successfully.",
+                "departments_count": len(depts),
+                "roles_count": len(roles),
+            },
+            status=status.HTTP_200_OK,
+        )
+
 
 
 # ---------------------------------------------------------------------------

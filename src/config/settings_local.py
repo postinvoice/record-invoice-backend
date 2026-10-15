@@ -43,7 +43,10 @@ def _safe_create_cursor(self, name=None):
     _orig_exec = cursor.execute
     def _safe_exec(query, params=None):
         if isinstance(query, str):
-            if "CREATE SCHEMA" in query.upper():
+            upper_q = query.upper()
+            if "CREATE SCHEMA" in upper_q:
+                return cursor
+            if "FUNCTION" in upper_q or "TRIGGER" in upper_q or "PROCEDURE" in upper_q or "PLPGSQL" in upper_q:
                 return cursor
             query = re.sub(r'"([a-zA-Z0-9_]+_data|public)"\."([a-zA-Z0-9_]+)"', r'"\1_\2"', query)
         try:
