@@ -2031,6 +2031,7 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 data = serializer.data
                 data["transaction_type"] = "credit"
                 data["transaction_date"] = obj.date_issued
+                data["amount_paid"] = float(obj.total_amount) if obj.total_amount else 0.0
                 data["bill_number"] = (
                     obj.invoice.bill_number if obj.invoice else obj.credit_note_no
                 )
@@ -2046,6 +2047,7 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 else:
                     data["client_name"] = obj.client.client_name if obj.client else "UNKNOWN"
                 data["payment_status"] = "CREDIT_NOTE"
+                data["description"] = f"Credit Note: {obj.reason}" if obj.reason else "Credit Note / Sales Return"
                 ledger.append(data)
 
             elif isinstance(obj, Liability):

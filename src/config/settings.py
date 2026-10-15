@@ -130,6 +130,7 @@ PROJECT_APPS = [
     "apps.organization.purchase",
     "apps.organization.finance",
     "apps.organization.order_management",
+    "apps.organization.hrm",
     "apps.family",
     "apps.friends",
     "apps.tourism",

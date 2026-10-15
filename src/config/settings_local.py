@@ -32,6 +32,37 @@ DATABASES = {
 # Disable database router for tests
 DATABASE_ROUTERS = []
 
+import re
+
+# SQLite compatibility for test runners: convert PostgreSQL schema.table to schema_table
+from django.db.backends.sqlite3.base import DatabaseWrapper as SQLiteDatabaseWrapper
+_orig_create_cursor = SQLiteDatabaseWrapper.create_cursor
+
+def _safe_create_cursor(self, name=None):
+    cursor = _orig_create_cursor(self, name)
+    _orig_exec = cursor.execute
+    def _safe_exec(query, params=None):
+        if isinstance(query, str):
+            if "CREATE SCHEMA" in query.upper():
+                return cursor
+            query = re.sub(r'"([a-zA-Z0-9_]+_data|public)"\."([a-zA-Z0-9_]+)"', r'"\1_\2"', query)
+        try:
+            if params is None:
+                return _orig_exec(query)
+            return _orig_exec(query, params)
+        except Exception as e:
+            if "already exists" in str(e).lower() and "index" in str(e).lower():
+                return cursor
+            raise
+    cursor.execute = _safe_exec
+    return cursor
+
+SQLiteDatabaseWrapper.create_cursor = _safe_create_cursor
+
+
+
+
+
 
 CELERY_BEAT_SCHEDULE = {
     # # Execute daily at midnight.
