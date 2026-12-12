@@ -1,4 +1,21 @@
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
+
 from rest_framework import serializers
+
+
+class RoundingDecimalField(serializers.DecimalField):
+    """DecimalField that accepts arbitrary floats/strings and rounds to decimal_places."""
+
+    def to_internal_value(self, data):
+        if data is not None and not isinstance(data, bool):
+            try:
+                dec = Decimal(str(data).strip())
+                if dec.is_finite() and self.decimal_places is not None:
+                    quant = Decimal("1").scaleb(-self.decimal_places)
+                    data = str(dec.quantize(quant, rounding=ROUND_HALF_UP))
+            except (InvalidOperation, ValueError, TypeError):
+                pass
+        return super().to_internal_value(data)
 
 from .models import (
     Product,
@@ -143,6 +160,7 @@ class CreditNoteSerializer(serializers.ModelSerializer):
     bs_date = serializers.SerializerMethodField()
     client_name = serializers.SerializerMethodField()
     credit_note_products = CreditNoteProductSerializer(many=True, read_only=True)
+    total_amount = RoundingDecimalField(max_digits=12, decimal_places=2)
 
     class Meta:
         model = CreditNote
@@ -168,8 +186,8 @@ class CreditNoteSerializer(serializers.ModelSerializer):
         return obj.client.client_name if obj.client else None
 
     def validate(self, attrs):
-        invoice = attrs.get("invoice")
-        client = attrs.get("client")
+        invoice = attrs.get("invoice", self.instance.invoice if self.instance else None)
+        client = attrs.get("client", self.instance.client if self.instance else None)
         request = self.context.get("request")
         user = request.user if request else None
 

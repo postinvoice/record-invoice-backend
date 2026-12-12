@@ -729,10 +729,11 @@ class FriendZoneSummaryView(FriendsAPIView):
             "recent_settlements": FriendSettlementSerializer(settlement_qs[:5], many=True).data,
             "monthly_expense": [
                 {
-                    "month": item["month"].strftime("%Y-%m") if item["month"] else None,
+                    "month": item["month"].strftime("%Y-%m"),
                     "total": item["total"],
                 }
                 for item in monthly_expense
+                if item["month"] and item["total"]
             ],
         }
         return Response(data, status=status.HTTP_200_OK)

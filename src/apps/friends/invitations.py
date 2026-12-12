@@ -23,7 +23,11 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.html import escape
 
-from apps.friends.models import FriendInvitation, FriendMember, generate_invitation_token
+from apps.friends.models import (
+    FriendInvitation,
+    FriendMember,
+    generate_invitation_token,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -85,18 +89,29 @@ def _display_name(user):
     )
 
 
-def send_friend_invitation_email(email, group_name, inviter_name, group_id, token,
-                                 has_account=True, personal_message=None):
+def send_friend_invitation_email(
+    email,
+    group_name,
+    inviter_name,
+    group_id,
+    token,
+    has_account=True,
+    personal_message=None,
+):
     """Send the invitation email. Returns ``(success, error_message)``."""
-    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:9200").rstrip("/")
+    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:9200").rstrip(
+        "/"
+    )
 
-    params = urllib.parse.urlencode({
-        "token": token,
-        "group_id": group_id,
-        "group_name": group_name,
-        "email": email,
-        "has_account": "1" if has_account else "0",
-    })
+    params = urllib.parse.urlencode(
+        {
+            "token": token,
+            "group_id": group_id,
+            "group_name": group_name,
+            "email": email,
+            "has_account": "1" if has_account else "0",
+        }
+    )
     accept_link = f"{frontend_url}/#/friends/accept-invite?{params}"
 
     if has_account:
@@ -111,10 +126,14 @@ def send_friend_invitation_email(email, group_name, inviter_name, group_id, toke
 
     subject = f"{inviter_name} invited you to join {group_name} on Record Invoice"
 
-    personal_block_text = f"Message from {inviter_name}:\n\"{personal_message}\"\n\n" if personal_message else ""
+    personal_block_text = (
+        f'Message from {inviter_name}:\n"{personal_message}"\n\n'
+        if personal_message
+        else ""
+    )
     message = (
         f"Hello,\n\n"
-        f"{inviter_name} has invited you to join the friend group \"{group_name}\" on Record Invoice "
+        f'{inviter_name} has invited you to join the friend group "{group_name}" on Record Invoice '
         f"to share and split expenses.\n\n"
         f"{personal_block_text}"
         f"{action_text}\n\n"
@@ -160,11 +179,15 @@ def send_friend_invitation_email(email, group_name, inviter_name, group_id, toke
     try:
         sender = getattr(settings, "DEFAULT_FROM_EMAIL", None)
         if not sender or sender == "webmaster@localhost":
-            sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
+            sender = (
+                getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
+            )
         send_mail(subject, message, sender, [email], html_message=html_message)
         return True, None
     except Exception:  # noqa: BLE001 - surface a generic error, log the details
-        logger.exception("Failed to send friend invitation email for group %s", group_id)
+        logger.exception(
+            "Failed to send friend invitation email for group %s", group_id
+        )
         return False, "Could not send the invitation email. Please try again later."
 
 
@@ -176,10 +199,18 @@ def invite_email_to_group(group, email, inviter, message=None, resend=False):
     raw_email = email
     email = normalize_email(email)
     if not email:
-        return {"email": str(raw_email or "")[:254], "status": "invalid", "detail": "Invalid email address."}
+        return {
+            "email": str(raw_email or "")[:254],
+            "status": "invalid",
+            "detail": "Invalid email address.",
+        }
 
     if inviter.email and inviter.email.strip().lower() == email:
-        return {"email": email, "status": "invalid", "detail": "You cannot invite yourself."}
+        return {
+            "email": email,
+            "status": "invalid",
+            "detail": "You cannot invite yourself.",
+        }
 
     invited_user = find_user_by_email(email)
     has_account = invited_user is not None
@@ -187,8 +218,12 @@ def invite_email_to_group(group, email, inviter, message=None, resend=False):
     # Already an active (linked) member of this group?
     member_q = FriendMember.objects.filter(group=group, is_active=True)
     if has_account and member_q.filter(member_user=invited_user).exists():
-        return {"email": email, "status": "already_member", "has_account": True,
-                "detail": "User is already a member of this group."}
+        return {
+            "email": email,
+            "status": "already_member",
+            "has_account": True,
+            "detail": "User is already a member of this group.",
+        }
 
     message = (message or "").strip()[:MAX_MESSAGE_LENGTH] or None
     now = timezone.now()
@@ -201,8 +236,13 @@ def invite_email_to_group(group, email, inviter, message=None, resend=False):
             .first()
         )
         if invitation and not invitation.is_expired() and not resend:
-            return {"email": email, "status": "pending", "has_account": has_account,
-                    "invitation_id": invitation.id, "detail": "Invitation already sent."}
+            return {
+                "email": email,
+                "status": "pending",
+                "has_account": has_account,
+                "invitation_id": invitation.id,
+                "detail": "Invitation already sent.",
+            }
 
         if invitation:
             # Refresh an expired (or explicitly re-sent) pending invitation.
@@ -212,7 +252,15 @@ def invite_email_to_group(group, email, inviter, message=None, resend=False):
             invitation.invited_user = invited_user
             if message:
                 invitation.message = message
-            invitation.save(update_fields=["token", "expires_at", "invited_by", "invited_user", "message"])
+            invitation.save(
+                update_fields=[
+                    "token",
+                    "expires_at",
+                    "invited_by",
+                    "invited_user",
+                    "message",
+                ]
+            )
         else:
             try:
                 with transaction.atomic():
@@ -226,8 +274,12 @@ def invite_email_to_group(group, email, inviter, message=None, resend=False):
                     )
             except IntegrityError:
                 # A concurrent request created the pending invitation first.
-                return {"email": email, "status": "pending", "has_account": has_account,
-                        "detail": "Invitation already sent."}
+                return {
+                    "email": email,
+                    "status": "pending",
+                    "has_account": has_account,
+                    "detail": "Invitation already sent.",
+                }
 
     def _enqueue():
         from apps.friends.tasks import send_friend_invitation_email_task

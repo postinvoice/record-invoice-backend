@@ -233,3 +233,72 @@ class OrganizationSwitchOTPTests(TestCase):
         self.assertEqual(response.status_code, status.HTTP_200_OK)
         self.assertEqual(response.data["message"], "Already active on this organization")
         self.assertFalse(response.data.get("otp_required", False))
+
+
+class CreditNoteFloatTotalTests(TestCase):
+    def setUp(self):
+        from apps.organization.sales.models import Client, Product
+
+        self.user = User.objects.create_user(
+            username="cn_user",
+            email="cn@example.com",
+            password="StrongPassword123!",
+            name="CN User",
+            is_varified=True,
+        )
+        self.org = Organization.objects.create(
+            user=self.user,
+            created_by=self.user,
+            name="CN Org",
+            email="cnorg@example.com",
+            is_default=True,
+            is_varified=True,
+        )
+        OrganizationMember.objects.create(organization=self.org, user=self.user, role="OWNER")
+        self.user.active_organization = self.org
+        self.user.save(update_fields=["active_organization"])
+
+        self.sales_client = Client.objects.create(
+            user=self.user,
+            organization=self.org,
+            client_name="Acme Client",
+        )
+        self.product = Product.objects.create(
+            user=self.user,
+            organization=self.org,
+            name="Widget",
+            rate=33.333,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_create_and_update_credit_note_with_float_total(self):
+        from decimal import Decimal
+        from apps.organization.sales.models import CreditNote
+
+        # 0.1 + 0.2 = 0.30000000000000004 (classic IEEE 754 float artifact)
+        payload = {
+            "client": self.sales_client.id,
+            "reason": "Price adjustment",
+            "total_amount": 0.1 + 0.2,
+            "products": [
+                {"product": self.product.id, "quantity": 1, "price": 0.3},
+            ],
+        }
+        res = self.client.post("/api/sales/credit-note/", payload, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+        cn = CreditNote.objects.get(pk=res.data["credit_note_id"])
+        self.assertEqual(cn.total_amount, Decimal("0.30"))
+
+        # Update with float > 2 decimal places
+        update_payload = {
+            "total_amount": 123.4567,
+            "products": [
+                {"product": self.product.id, "quantity": 3, "price": 41.152},
+            ],
+        }
+        res_put = self.client.put(f"/api/sales/credit-note/{cn.pk}/", update_payload, format="json")
+        self.assertEqual(res_put.status_code, status.HTTP_200_OK, res_put.data)
+        cn.refresh_from_db()
+        self.assertEqual(cn.total_amount, Decimal("123.46"))
+

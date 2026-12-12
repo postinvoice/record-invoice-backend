@@ -2442,15 +2442,18 @@ class CreditNoteAPIView(APIView):
             with transaction.atomic():
                 # VERIFY TOTAL COST AND RAISE IF ANY ERROR
                 products = request.data.get("products", [])
-                calc_total = sum(
-                    float(p.get("quantity", 0)) * float(p.get("price", 0))
-                    for p in products
+                calc_total = round(
+                    sum(
+                        float(p.get("quantity", 0)) * float(p.get("price", 0))
+                        for p in products
+                    ),
+                    2,
                 )
 
                 request_data = request.data.copy()
                 if (
                     "total_amount" not in request_data
-                    or not request_data["total_amount"]
+                    or request_data["total_amount"] in (None, "")
                 ):
                     request_data["total_amount"] = calc_total
 
@@ -2484,7 +2487,10 @@ class CreditNoteAPIView(APIView):
                 for product_data in request.data["products"]:
                     product_data["credit_note"] = credit_note.id
                     if "row_total" not in product_data:
-                        product_data["row_total"] = float(product_data.get("quantity", 0)) * float(product_data.get("price", 0))
+                        product_data["row_total"] = round(
+                            float(product_data.get("quantity", 0)) * float(product_data.get("price", 0)),
+                            2,
+                        )
                     product_serializer = CreditNoteProductSerializer(
                         data=product_data, context={"request": request}
                     )
@@ -2585,11 +2591,14 @@ class CreditNoteDetailAPIView(APIView):
                         {"message": "Quantity and price must be greater than zero."},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
-            calc_total = sum(
-                float(p.get("quantity", 0)) * float(p.get("price", 0)) for p in products
+            calc_total = round(
+                sum(
+                    float(p.get("quantity", 0)) * float(p.get("price", 0)) for p in products
+                ),
+                2,
             )
             request_data = request.data.copy()
-            if "total_amount" not in request_data or not request_data["total_amount"]:
+            if "total_amount" not in request_data or request_data["total_amount"] in (None, ""):
                 request_data["total_amount"] = calc_total
         else:
             request_data = request.data.copy()
@@ -2613,7 +2622,10 @@ class CreditNoteDetailAPIView(APIView):
                         p_data = product_data.copy()
                         p_data["credit_note"] = updated_credit_note.id
                         if "row_total" not in p_data:
-                            p_data["row_total"] = float(p_data.get("quantity", 0)) * float(p_data.get("price", 0))
+                            p_data["row_total"] = round(
+                                float(p_data.get("quantity", 0)) * float(p_data.get("price", 0)),
+                                2,
+                            )
                         product_serializer = CreditNoteProductSerializer(
                             data=p_data, context={"request": request}
                         )
