@@ -229,31 +229,41 @@ def invite_email_to_group(group, email, inviter, message=None, resend=False):
                 return {"email": email, "status": "pending", "has_account": has_account,
                         "detail": "Invitation already sent."}
 
-    success, error = send_friend_invitation_email(
-        email,
-        group.name,
-        _display_name(inviter),
-        group.id,
-        invitation.token,
-        has_account=has_account,
-        personal_message=message,
-    )
-    result = {
+    def _enqueue():
+        from apps.friends.tasks import send_friend_invitation_email_task
+
+        try:
+            send_friend_invitation_email_task.delay(invitation.id)
+        except Exception:  # noqa: BLE001 - fallback to direct send if broker is down
+            logger.warning(
+                "Celery broker unavailable for invitation %s; falling back to direct send",
+                invitation.id,
+            )
+            send_friend_invitation_email(
+                email,
+                group.name,
+                _display_name(inviter),
+                group.id,
+                invitation.token,
+                has_account=has_account,
+                personal_message=message,
+            )
+
+    transaction.on_commit(_enqueue)
+
+    return {
         "email": email,
         "has_account": has_account,
         "invitation_id": invitation.id,
         "expires_at": invitation.expires_at,
+        "status": "sent",
+        "queued": True,
+        "detail": (
+            "Invitation queued for email delivery."
+            if has_account
+            else "No account found for this email. An invitation to sign up and join has been queued."
+        ),
     }
-    if success:
-        result["status"] = "sent"
-        result["detail"] = (
-            "Invitation sent." if has_account
-            else "No account found for this email. An invitation to sign up and join has been sent."
-        )
-    else:
-        result["status"] = "failed"
-        result["error"] = error
-    return result
 
 
 def link_pending_invitations_to_user(user):

@@ -1,3 +1,5 @@
+from unittest.mock import patch
+
 from django.core import mail
 from django.core.cache import cache
 from django.test import TestCase, override_settings
@@ -104,6 +106,8 @@ class FriendExpenseTests(TestCase):
 @override_settings(
     EMAIL_BACKEND="django.core.mail.backends.locmem.EmailBackend",
     CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+    CELERY_TASK_ALWAYS_EAGER=True,
+    CELERY_TASK_EAGER_PROPAGATES=True,
 )
 class FriendInvitationNoAccountTests(TestCase):
     def setUp(self):
@@ -124,26 +128,28 @@ class FriendInvitationNoAccountTests(TestCase):
         mail.outbox.clear()
 
     def test_add_multiple_members_without_account_sends_unique_email_invitations(self):
-        res1 = self.client.post(
-            "/api/friends/members/",
-            {"group": self.group.id, "name": "NoAccount One", "email": "noacc1@example.com"},
-            format="json",
-        )
-        self.assertEqual(res1.status_code, status.HTTP_201_CREATED, res1.data)
-        self.assertFalse(res1.data["has_account"])
-        self.assertEqual(res1.data["invitation_status"], "PENDING")
-        self.assertEqual(res1.data["invitation"]["status"], "sent")
-        self.assertFalse(res1.data["invitation"]["has_account"])
+        with self.captureOnCommitCallbacks(execute=True):
+            res1 = self.client.post(
+                "/api/friends/members/",
+                {"group": self.group.id, "name": "NoAccount One", "email": "noacc1@example.com"},
+                format="json",
+            )
+            self.assertEqual(res1.status_code, status.HTTP_201_CREATED, res1.data)
+            self.assertFalse(res1.data["has_account"])
+            self.assertEqual(res1.data["invitation_status"], "PENDING")
+            self.assertEqual(res1.data["invitation"]["status"], "sent")
+            self.assertTrue(res1.data["invitation"]["queued"])
+            self.assertFalse(res1.data["invitation"]["has_account"])
 
-        res2 = self.client.post(
-            "/api/friends/members/",
-            {"group": self.group.id, "email": "noacc2@example.com"},
-            format="json",
-        )
-        self.assertEqual(res2.status_code, status.HTTP_201_CREATED, res2.data)
-        self.assertEqual(res2.data["name"], "noacc2")
-        self.assertFalse(res2.data["has_account"])
-        self.assertEqual(res2.data["invitation"]["status"], "sent")
+            res2 = self.client.post(
+                "/api/friends/members/",
+                {"group": self.group.id, "email": "noacc2@example.com"},
+                format="json",
+            )
+            self.assertEqual(res2.status_code, status.HTTP_201_CREATED, res2.data)
+            self.assertEqual(res2.data["name"], "noacc2")
+            self.assertFalse(res2.data["has_account"])
+            self.assertEqual(res2.data["invitation"]["status"], "sent")
 
         self.assertEqual(len(mail.outbox), 2)
         self.assertEqual(mail.outbox[0].to, ["noacc1@example.com"])
@@ -156,16 +162,29 @@ class FriendInvitationNoAccountTests(TestCase):
         self.assertNotEqual(inv1.token, inv2.token)
         self.assertIsNone(inv1.invited_user)
 
+    def test_invitation_email_is_queued_via_celery_task(self):
+        with patch("apps.friends.tasks.send_friend_invitation_email_task.delay") as mock_delay:
+            with self.captureOnCommitCallbacks(execute=True):
+                res = self.client.post(
+                    "/api/friends/invitations/",
+                    {"group": self.group.id, "email": "queued@example.com"},
+                    format="json",
+                )
+            self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+            inv = FriendInvitation.objects.get(email="queued@example.com")
+            mock_delay.assert_called_once_with(inv.id)
+
     def test_invite_endpoint_without_account_resend_and_validation(self):
-        res = self.client.post(
-            "/api/friends/invitations/",
-            {
-                "group": self.group.id,
-                "emails": ["guest@example.com", "bad-email", "owner@example.com"],
-                "message": "Join our Pokhara trip!",
-            },
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            res = self.client.post(
+                "/api/friends/invitations/",
+                {
+                    "group": self.group.id,
+                    "emails": ["guest@example.com", "bad-email", "owner@example.com"],
+                    "message": "Join our Pokhara trip!",
+                },
+                format="json",
+            )
         self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
         self.assertEqual(res.data["sent_count"], 1)
         by_email = {item["email"]: item for item in res.data["invitations"]}
@@ -177,11 +196,12 @@ class FriendInvitationNoAccountTests(TestCase):
         self.assertIn("Join our Pokhara trip!", mail.outbox[0].body)
 
         # Duplicate invite without resend returns pending and sends no new email
-        dup = self.client.post(
-            "/api/friends/invitations/",
-            {"group": self.group.id, "email": "guest@example.com"},
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            dup = self.client.post(
+                "/api/friends/invitations/",
+                {"group": self.group.id, "email": "guest@example.com"},
+                format="json",
+            )
         self.assertEqual(dup.status_code, status.HTTP_200_OK)
         self.assertEqual(dup.data["invitations"][0]["status"], "pending")
         self.assertEqual(len(mail.outbox), 1)
@@ -189,11 +209,12 @@ class FriendInvitationNoAccountTests(TestCase):
         old_token = FriendInvitation.objects.get(email="guest@example.com").token
 
         # Resend rotates token and sends another email
-        resend = self.client.post(
-            "/api/friends/invitations/",
-            {"group": self.group.id, "email": "guest@example.com", "resend": True},
-            format="json",
-        )
+        with self.captureOnCommitCallbacks(execute=True):
+            resend = self.client.post(
+                "/api/friends/invitations/",
+                {"group": self.group.id, "email": "guest@example.com", "resend": True},
+                format="json",
+            )
         self.assertEqual(resend.status_code, status.HTTP_201_CREATED)
         self.assertEqual(len(mail.outbox), 2)
         new_token = FriendInvitation.objects.get(email="guest@example.com").token
