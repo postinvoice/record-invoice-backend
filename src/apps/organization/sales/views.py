@@ -784,6 +784,33 @@ class ProductView(APIView):
         )
 
 
+def normalize_invoice_total_excluding_shipping(total_amount, shipping_charge, products_total):
+    """Ensure invoice total excludes delivery/shipping charge (informational only).
+
+    If ``total_amount`` includes ``shipping_charge`` on top of ``products_total``,
+    strip ``shipping_charge`` and return ``products_total``.
+    """
+    shipping = float(shipping_charge or 0)
+    if total_amount in (None, ""):
+        return round(float(products_total or 0), 2)
+    total = float(total_amount)
+    if shipping > 0 and products_total is not None:
+        if abs(total - (float(products_total) + shipping)) <= 0.01:
+            return round(float(products_total), 2)
+    return round(total, 2)
+
+
+def get_invoice_payable_total(invoice, products_total=None):
+    """Return an invoice's payable total excluding shipping/delivery charge."""
+    shipping = float(getattr(invoice, "shipping_charge", 0) or 0)
+    total = float(getattr(invoice, "total_amount", 0) or 0)
+    if shipping <= 0:
+        return round(total, 2)
+    if products_total is None:
+        products_total = invoice.products.aggregate(total=Sum("row_total"))["total"]
+    return normalize_invoice_total_excluding_shipping(total, shipping, products_total)
+
+
 class InvoiceAPIView(APIView):
     # def get_session_encryption_key(self, request):
     #     """Get encryption key from session"""
@@ -815,6 +842,20 @@ class InvoiceAPIView(APIView):
                     raise ValidationError("Date is required")
 
                 request_data["date"] = self.change_date_to_date_time(__date)
+                products = request.data.get("products", None)
+                if products is None:
+                    raise ValidationError("Products items are missing")
+
+                products_total = sum(
+                    float(p.get("row_total") if p.get("row_total") is not None else float(p.get("quantity", 0)) * float(p.get("rate", 0)))
+                    for p in products
+                ) if isinstance(products, list) else None
+                request_data["total_amount"] = normalize_invoice_total_excluding_shipping(
+                    request_data.get("total_amount"),
+                    request_data.get("shipping_charge"),
+                    products_total,
+                )
+
                 serializer = InvoiceSerializer(data=request_data)
 
                 try:
@@ -824,10 +865,6 @@ class InvoiceAPIView(APIView):
 
                 active_org = get_active_organization(request.user, request=request)
                 invoice = serializer.save(user=request.user, organization=active_org)
-                products = request.data.get("products", None)
-
-                if products is None:
-                    raise ValidationError("Products items are missing")
 
                 for product_data in products:
                     product_data["invoice"] = invoice.id
@@ -835,31 +872,33 @@ class InvoiceAPIView(APIView):
                     product_serializer.is_valid(raise_exception=True)
                     product_serializer.save(user=request.user, organization=active_org)
 
+                payable_total = float(invoice.total_amount)
+
                 if request.data["payment_status"] == "PAID":
                     payment = Payment(
                         invoice=invoice,
-                        amount_paid=float(request.data["total_amount"]),
+                        amount_paid=payable_total,
                         payment_date=request.data["date"],
                         payment_status="PAID",
                         payment_method=request.data["payment_method"],
                         remarks=request.data.get("remarks", None),
                         payment_type="invoice",
                     )
+                    invoice.due_amount = 0.0
                     invoice.invoice_status = "PAID"
                     payment.save()
 
                 if request.data["payment_status"] == "PARTIALLY_PAID":
                     amount_paid = float(request.data["partial_amount"])
-                    total_amount = float(request.data["total_amount"])
-                    due_amount = float(total_amount) - float(amount_paid)
+                    due_amount = max(round(payable_total - amount_paid, 2), 0.0)
                     invoice.due_amount = due_amount
-                    if due_amount == 0:
+                    if due_amount <= 0.01:
                         payment_status = "PAID"
                         invoice.invoice_status = "PAID"
+                        invoice.due_amount = 0.0
                     else:
                         payment_status = "PARTIALLY_PAID"
                         invoice.invoice_status = "DUE"
-                        invoice.due_amount = total_amount - amount_paid
 
                     payment = Payment(
                         invoice=invoice,
@@ -872,10 +911,8 @@ class InvoiceAPIView(APIView):
                     )
                     payment.save()
 
-                    total_amount = request.data["total_amount"]
-
                 elif request.data["payment_status"] == "DUE":
-                    invoice.due_amount = request.data["total_amount"]
+                    invoice.due_amount = payable_total
                     invoice.invoice_status = "DUE"
 
                 invoice.save()
@@ -1115,13 +1152,30 @@ class InvoiceAPIView(APIView):
                         _pm = _latest_payment.payment_method
                         _payment_method = _pm.value if hasattr(_pm, "value") else str(_pm) if _pm else None
 
+                    _inv_products_total = (
+                        sum(float(p.row_total or 0) for p in invoice_products)
+                        if invoice_products
+                        else None
+                    )
+                    _payable_total = get_invoice_payable_total(
+                        invoice, products_total=_inv_products_total
+                    )
+                    _amount_paid = round(
+                        sum(float(pay.amount_paid) for pay in invoice_payments), 2
+                    )
+                    _effective_due = (
+                        0.0
+                        if invoice.invoice_status == "PAID"
+                        else max(round(_payable_total - _amount_paid, 2), 0.0)
+                    )
+
                     data.append(
                         {
                             "id": invoice.id,
                             "date": invoice.date,
                             "fiscal_year": invoice.fiscal_year,
                             "due_date": invoice.due_date,
-                            "due_amount": invoice.due_amount,
+                            "due_amount": _effective_due,
                             "remarks": invoice.remarks,
                             "payment_terms": invoice.payment_terms,
                             "invoice_status": invoice.invoice_status,
@@ -1129,7 +1183,7 @@ class InvoiceAPIView(APIView):
                                 invoice_payments, many=True
                             ).data,
                             "payment_date": payment_date,
-                            "amount_paid": sum(float(pay.amount_paid) for pay in invoice_payments),
+                            "amount_paid": _amount_paid,
                             "bill_number": invoice.bill_number,
                             "client_type": invoice.client_type,
                             "client": client_serializer.data
@@ -1144,7 +1198,7 @@ class InvoiceAPIView(APIView):
                             "payment_method": _payment_method,
                             "bs_date": invoice.bs_date,
                             "total_quantity": totals_inv_qty.get(invoice.id, 0),
-                            "total_amount": invoice.total_amount,
+                            "total_amount": _payable_total,
                             "shipping_charge": getattr(invoice, "shipping_charge", 0.0) or 0.0,
                             "delivered_by": getattr(invoice, "delivered_by", "SELF") or "SELF",
                             "products": invoice_product_serializer.data,
@@ -1235,6 +1289,17 @@ class InvoiceAPIView(APIView):
                     invoice = Invoice.objects.get(id=pk, organization=active_org)
                 else:
                     invoice = Invoice.objects.get(id=pk, user=request.user)
+                products_total = sum(
+                    float(p.get("row_total") if p.get("row_total") is not None else float(p.get("quantity", 0)) * float(p.get("rate", 0)))
+                    for p in request.data["products"]
+                )
+                shipping_val = request_data.get("shipping_charge", invoice.shipping_charge)
+                if "total_amount" in request_data:
+                    request_data["total_amount"] = normalize_invoice_total_excluding_shipping(
+                        request_data.get("total_amount"),
+                        shipping_val,
+                        products_total,
+                    )
                 serializer = InvoiceSerializer(invoice, data=request_data, partial=True)
                 try:
                     serializer.is_valid(raise_exception=True)
@@ -1283,16 +1348,13 @@ class InvoiceAPIView(APIView):
                     new_payments_total = sum(
                         [float(item["amount_paid"]) for item in request_data["payment"]]
                     )
-                    invoice_total = invoice.total_amount
-                    # existing_total = Payment.objects.filter(invoice_id=pk).aggregate(
-                    #     total=Sum("amount_paid")
-                    # )["total"]
+                    invoice_total = get_invoice_payable_total(invoice)
                     final_total = new_payments_total
-                    if final_total > invoice_total:
+                    if final_total > invoice_total + 0.01:
                         raise ValidationError(
                             "Payment exceeds total amount of this invoice"
                         )
-                    if final_total == invoice_total:
+                    if final_total >= invoice_total - 0.01:
                         invoice.payment_status = "PAID"
                     invoice.save()
 
@@ -1352,8 +1414,11 @@ class InvoiceAPIView(APIView):
                     .aggregate(total_paid_amount=Sum("amount_paid"))
                     .get("total_paid_amount")
                 ) or 0
-                invoice.due_amount = invoice.total_amount - total_amount_paid
-                if invoice.total_amount == total_amount_paid:
+                payable_total = get_invoice_payable_total(invoice)
+                invoice.total_amount = payable_total
+                invoice.due_amount = max(round(payable_total - float(total_amount_paid), 2), 0.0)
+                if invoice.due_amount <= 0.01:
+                    invoice.due_amount = 0.0
                     invoice.invoice_status = "PAID"
                 else:
                     invoice.invoice_status = "DUE"
@@ -1614,16 +1679,19 @@ class InvoicePaymentAPIView(APIView):
         except Invoice.DoesNotExist:
             raise ValidationError({"message": "Invoice not found"})
 
-        complete_payment = (
-            invoice.total_amount == amount_paid or invoice.due_amount == amount_paid
-        )
+        payable_total = get_invoice_payable_total(invoice)
+        already_paid = float(invoice.total_paid_amount or 0)
+        current_due = max(round(payable_total - already_paid, 2), 0.0)
+
+        if invoice.invoice_status in ["DUE", "OVERDUE"] and amount_paid > current_due + 0.01:
+            raise ValidationError("Amount Paid is more than Due Amount")
+
+        complete_payment = abs(current_due - amount_paid) <= 0.01
         partially_or_fully = None
-        due_amount = invoice.due_amount
+        due_amount = current_due
 
         if not complete_payment:
             if invoice.invoice_status in ["DUE", "OVERDUE"]:
-                if amount_paid > invoice.due_amount:
-                    raise ValidationError("Amount Paid is more than Due Amount")
                 date_string = request.data.get("payment_date")
                 string_format = "%Y-%m-%d"
 
@@ -1698,11 +1766,7 @@ class InvoicePaymentAPIView(APIView):
                             status=status.HTTP_500_INTERNAL_SERVER_ERROR,
                         )
 
-            if invoice.total_amount == amount_paid:
-                due_amount = invoice.total_amount - amount_paid
-            elif invoice.due_amount == amount_paid:
-                due_amount = invoice.due_amount - amount_paid
-
+            due_amount = 0.0
             partially_or_fully = "PAID"
             invoice.invoice_status = "PAID"
 
@@ -1719,7 +1783,8 @@ class InvoicePaymentAPIView(APIView):
         except Exception as e:
             return Response({"detail": str(e)}, status=status.HTTP_400_BAD_REQUEST)
 
-        invoice.due_amount = due_amount
+        invoice.total_amount = payable_total
+        invoice.due_amount = max(round(due_amount, 2), 0.0)
         invoice.save()
 
         # Response
@@ -1759,11 +1824,14 @@ class InvoicePaymentAPIView(APIView):
             payment.remarks = request.data.get("remarks")
         payment.save()
 
-        # Re-sync invoice status
+        # Re-sync invoice status (excluding delivery/shipping charge)
         from django.db.models import Sum
         total_paid = invoice.payment.aggregate(total=Sum("amount_paid"))["total"] or 0
-        invoice.due_amount = max(float(invoice.total_amount or 0) - float(total_paid), 0)
-        if invoice.due_amount == 0:
+        payable_total = get_invoice_payable_total(invoice)
+        invoice.total_amount = payable_total
+        invoice.due_amount = max(round(payable_total - float(total_paid), 2), 0.0)
+        if invoice.due_amount <= 0.01 and float(total_paid) > 0:
+            invoice.due_amount = 0.0
             invoice.invoice_status = "PAID"
             payment.payment_status = "PAID"
             payment.save()
@@ -1793,8 +1861,14 @@ class InvoicePaymentAPIView(APIView):
 
         from django.db.models import Sum
         total_paid = invoice.payment.aggregate(total=Sum("amount_paid"))["total"] or 0
-        invoice.due_amount = max(float(invoice.total_amount or 0) - float(total_paid), 0)
-        invoice.invoice_status = "PAID" if invoice.due_amount == 0 and total_paid > 0 else "DUE"
+        payable_total = get_invoice_payable_total(invoice)
+        invoice.total_amount = payable_total
+        invoice.due_amount = max(round(payable_total - float(total_paid), 2), 0.0)
+        if invoice.due_amount <= 0.01 and float(total_paid) > 0:
+            invoice.due_amount = 0.0
+            invoice.invoice_status = "PAID"
+        else:
+            invoice.invoice_status = "DUE"
         invoice.save()
 
         return Response(

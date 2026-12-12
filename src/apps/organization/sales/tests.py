@@ -302,3 +302,140 @@ class CreditNoteFloatTotalTests(TestCase):
         cn.refresh_from_db()
         self.assertEqual(cn.total_amount, Decimal("123.46"))
 
+
+class InvoiceDeliveryChargeTests(TestCase):
+    def setUp(self):
+        from apps.organization.sales.models import Client, Product
+
+        self.user = User.objects.create_user(
+            username="inv_user",
+            email="inv@example.com",
+            password="StrongPassword123!",
+            name="Inv User",
+            is_varified=True,
+        )
+        self.org = Organization.objects.create(
+            user=self.user,
+            created_by=self.user,
+            name="Inv Org",
+            email="invorg@example.com",
+            is_default=True,
+            is_varified=True,
+        )
+        OrganizationMember.objects.create(organization=self.org, user=self.user, role="OWNER")
+        self.user.active_organization = self.org
+        self.user.save(update_fields=["active_organization"])
+
+        self.sales_client = Client.objects.create(
+            user=self.user,
+            organization=self.org,
+            client_name="Delivery Client",
+            email_address="client@example.com",
+            address_line_1="Kathmandu",
+        )
+        self.product = Product.objects.create(
+            user=self.user,
+            organization=self.org,
+            name="Item A",
+            rate=500.0,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_create_invoice_strips_delivery_charge_from_total(self):
+        from apps.organization.sales.models import Invoice
+
+        payload = {
+            "bill_number": 101,
+            "date": "2026-12-12",
+            "client_type": "corporate",
+            "client": self.sales_client.id,
+            "payment_status": "DUE",
+            "shipping_charge": 150.0,
+            "total_amount": 1150.0,  # 1000 products + 150 delivery
+            "products": [
+                {"product": self.product.id, "quantity": 2, "rate": 500.0, "row_total": 1000.0}
+            ],
+        }
+        res = self.client.post("/api/sales/invoice/", payload, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+
+        inv = Invoice.objects.get(pk=res.data["invoice_id"])
+        self.assertEqual(inv.total_amount, 1000.0)
+        self.assertEqual(inv.due_amount, 1000.0)
+        self.assertEqual(inv.shipping_charge, 150.0)
+        self.assertEqual(inv.invoice_status, "DUE")
+
+    def test_legacy_invoice_with_delivery_in_total_displays_and_pays_excluding_delivery(self):
+        from apps.organization.sales.models import Invoice, InvoiceProduct, Payment
+
+        # Simulate an older invoice saved with total_amount = products (1000) + shipping (150)
+        inv = Invoice.objects.create(
+            user=self.user,
+            organization=self.org,
+            client=self.sales_client,
+            client_type="corporate",
+            bill_number=102,
+            date=timezone.now(),
+            total_amount=1150.0,
+            due_amount=1150.0,
+            shipping_charge=150.0,
+            invoice_status="DUE",
+        )
+        InvoiceProduct.objects.create(
+            user=self.user,
+            organization=self.org,
+            invoice=inv,
+            product=self.product,
+            quantity=2,
+            rate=500.0,
+            row_total=1000.0,
+        )
+
+        # GET must show total_amount excluding delivery (1000), keeping shipping_charge informational
+        list_res = self.client.get("/api/sales/invoice/")
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        inv_data = next(item for item in list_res.data["data"] if item["id"] == inv.id)
+        self.assertEqual(inv_data["total_amount"], 1000.0)
+        self.assertEqual(inv_data["due_amount"], 1000.0)
+        self.assertEqual(inv_data["shipping_charge"], 150.0)
+
+        # Paying 1000 (total excluding delivery) marks the invoice PAID
+        pay_res = self.client.post(
+            "/api/sales/payment/",
+            {
+                "id": inv.id,
+                "payment_method": "CASH",
+                "amount_paid": 1000.0,
+                "payment_date": "2026-12-12",
+            },
+            format="json",
+        )
+        self.assertEqual(pay_res.status_code, status.HTTP_200_OK, pay_res.data)
+        self.assertEqual(pay_res.data["invoice_status"], "PAID")
+        self.assertEqual(pay_res.data["due_amount"], 0.0)
+        self.assertEqual(pay_res.data["payment_status"], "PAID")
+
+        # Editing payment down to 600 -> DUE (400), then back to 1000 -> PAID (0)
+        payment = Payment.objects.get(invoice=inv)
+        patch_partial = self.client.patch(
+            f"/api/sales/payment/{payment.id}/",
+            {"amount_paid": 600.0},
+            format="json",
+        )
+        self.assertEqual(patch_partial.status_code, status.HTTP_200_OK)
+        inv.refresh_from_db()
+        self.assertEqual(inv.invoice_status, "DUE")
+        self.assertEqual(inv.due_amount, 400.0)
+
+        patch_paid = self.client.patch(
+            f"/api/sales/payment/{payment.id}/",
+            {"amount_paid": 1000.0},
+            format="json",
+        )
+        self.assertEqual(patch_paid.status_code, status.HTTP_200_OK)
+        inv.refresh_from_db()
+        self.assertEqual(inv.invoice_status, "PAID")
+        self.assertEqual(inv.due_amount, 0.0)
+
+
