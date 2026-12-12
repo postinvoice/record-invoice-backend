@@ -74,6 +74,8 @@ class FriendMemberSerializer(serializers.ModelSerializer):
     group_name = serializers.CharField(source="group.name", read_only=True)
     member_user_name = serializers.CharField(source="member_user.name", read_only=True)
     member_user_email = serializers.CharField(source="member_user.email", read_only=True)
+    has_account = serializers.SerializerMethodField()
+    invitation_status = serializers.SerializerMethodField()
     paid_total = serializers.SerializerMethodField()
     owed_total = serializers.SerializerMethodField()
 
@@ -87,6 +89,8 @@ class FriendMemberSerializer(serializers.ModelSerializer):
             "member_user",
             "member_user_name",
             "member_user_email",
+            "has_account",
+            "invitation_status",
             "created_by",
             "name",
             "phone",
@@ -101,20 +105,45 @@ class FriendMemberSerializer(serializers.ModelSerializer):
         read_only_fields = [
             "id",
             "user",
+            "member_user",
             "created_by",
             "created_at",
             "updated_at",
             "group_name",
             "member_user_name",
             "member_user_email",
+            "has_account",
+            "invitation_status",
             "paid_total",
             "owed_total",
         ]
+        # Disable DRF's auto-generated UniqueTogetherValidator on (group, member_user),
+        # which otherwise forces member_user to be required even for non-account friends.
+        validators = []
         extra_kwargs = {
             "user": {"required": False, "allow_null": True},
             "member_user": {"required": False, "allow_null": True},
             "created_by": {"required": False, "allow_null": True},
         }
+
+    def get_has_account(self, obj):
+        return obj.member_user_id is not None
+
+    def get_invitation_status(self, obj):
+        if obj.member_user_id is not None:
+            return "ACCEPTED"
+        if not obj.email:
+            return None
+        inv = (
+            FriendInvitation.objects.filter(group_id=obj.group_id, email__iexact=obj.email.strip())
+            .order_by("-created_at")
+            .first()
+        )
+        if not inv:
+            return None
+        if inv.status == "PENDING" and inv.is_expired():
+            return "EXPIRED"
+        return inv.status
 
     def get_paid_total(self, obj):
         total = 0

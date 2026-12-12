@@ -1,6 +1,16 @@
 from django.db import models
 from django.conf import settings
-import uuid
+import secrets
+
+
+def generate_invitation_token():
+    """Return a fresh, cryptographically secure invitation token.
+
+    Must be a callable default: a literal default (e.g. ``uuid.uuid4().hex``
+    evaluated at import time) gives every invitation the same token and the
+    unique constraint then rejects every invitation after the first one.
+    """
+    return secrets.token_hex(16)
 
 
 class FriendGroup(models.Model):
@@ -59,7 +69,7 @@ class FriendInvitation(models.Model):
         null=True,
         blank=True,
     )
-    token = models.CharField(max_length=64, unique=True, default=uuid.uuid4().hex[:32])
+    token = models.CharField(max_length=64, unique=True, default=generate_invitation_token)
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default="PENDING")
     message = models.TextField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -69,7 +79,15 @@ class FriendInvitation(models.Model):
     class Meta:
         db_table = '"friends_data"."friend_invitation"'
         ordering = ["-created_at"]
-        unique_together = [("group", "email", "status")]
+        constraints = [
+            # Only one *pending* invitation per group/email. Accepted, expired
+            # and rejected invitations may accumulate so users can be re-invited.
+            models.UniqueConstraint(
+                fields=["group", "email"],
+                condition=models.Q(status="PENDING"),
+                name="uniq_pending_friend_invitation",
+            ),
+        ]
     
     def __str__(self):
         return f"Invitation to {self.group.name} for {self.email}"

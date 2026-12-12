@@ -1,15 +1,20 @@
-from django.conf import settings
-from django.core.mail import send_mail
+from django.db import transaction
 from django.db.models import Sum, Q
 from django.db.models.functions import TruncMonth
 from django.utils import timezone
-from django.utils.html import escape
-from datetime import timedelta
-import urllib.parse
-import uuid
 from rest_framework.views import APIView
 from rest_framework.response import Response
 from rest_framework import status
+from rest_framework.permissions import IsAuthenticated
+from rest_framework.throttling import UserRateThrottle
+
+from apps.friends.invitations import (
+    MAX_INVITES_PER_REQUEST,
+    invite_email_to_group,
+    normalize_email,
+    parse_email_list,
+    send_friend_invitation_email,  # noqa: F401  (re-exported for backwards compatibility)
+)
 
 from apps.friends.models import (
     FriendGroup,
@@ -26,61 +31,29 @@ from apps.friends.serializers import (
 )
 
 
-def send_friend_invitation_email(email, group_name, inviter_name, group_id, token):
-    """Send a simple invitation email for friend groups (no organization required)."""
-    frontend_url = getattr(settings, "FRONTEND_URL", "http://localhost:9200").rstrip("/")
+class FriendInviteRateThrottle(UserRateThrottle):
+    """Limit how many invitation emails a single user can trigger."""
 
-    params = urllib.parse.urlencode({
-        "token": token,
-        "group_id": group_id,
-        "group_name": group_name,
-        "email": email,
-    })
-    accept_link = f"{frontend_url}/#/friends/accept-invite?{params}"
+    scope = "friend_invite"
+    rate = "60/hour"
 
-    subject = f"Invitation to join {group_name} on Record Invoice"
-    message = (
-        f"Hello,\n\n"
-        f"{inviter_name} has invited you to join the friend group \"{group_name}\" on Record Invoice.\n\n"
-        f"Click the link below to accept the invitation and access the group:\n"
-        f"{accept_link}\n\n"
-        f"Your invitation token: {token}\n"
-        f"This invitation will expire in 7 days.\n\n"
-        f"If you did not expect this invitation, you can safely ignore this email.\n\n"
-        f"Kind regards,\n"
-        f"Record Invoice\n"
+
+class FriendsAPIView(APIView):
+    """Base view: every friends endpoint requires an authenticated user."""
+
+    permission_classes = [IsAuthenticated]
+
+
+def get_or_create_default_group(user):
+    group = get_user_groups(user).first()
+    if group:
+        return group
+    return FriendGroup.objects.create(
+        user=user,
+        created_by=user,
+        name=f"{user.name or user.username or 'My'}'s Circle",
+        description="Default friend circle",
     )
-
-    html_message = f"""
-    <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; border: 1px solid #e5e7eb; border-radius: 8px; background-color: #ffffff;">
-        <h2 style="color: #111827; margin-top: 0;">Record Invoice</h2>
-        <p style="color: #4b5563; font-size: 15px;">Hello,</p>
-        <p style="color: #4b5563; font-size: 15px;">
-            <strong>{escape(inviter_name)}</strong> has invited you to join <strong>{escape(group_name)}</strong> on Record Invoice.
-        </p>
-        <div style="background-color: #f3f4f6; padding: 16px 20px; border-radius: 6px; margin: 20px 0;">
-            <p style="margin: 0 0 8px 0; font-size: 14px; color: #374151;"><strong>Group:</strong> {escape(group_name)}</p>
-            <p style="margin: 0; font-size: 13px; color: #6b7280;">Expires in 7 days</p>
-        </div>
-        <p style="margin: 24px 0;">
-            <a href="{accept_link}" style="display: inline-block; padding: 12px 24px; background-color: #2563eb; color: #ffffff; text-decoration: none; border-radius: 6px; font-weight: 600; font-size: 15px;">Accept Invitation</a>
-        </p>
-        <p style="color: #6b7280; font-size: 13px;">Or copy and paste this token into your dashboard: <code style="background: #e5e7eb; padding: 2px 6px; border-radius: 4px; font-weight: bold;">{escape(token)}</code></p>
-        <p style="color: #6b7280; font-size: 13px; margin-top: 24px;">If you did not expect this invitation, you can safely ignore this email.</p>
-        <hr style="border: none; border-top: 1px solid #e5e7eb; margin: 20px 0;" />
-        <p style="color: #9ca3af; font-size: 12px; margin-bottom: 0;">Kind regards,<br>Record Invoice Team</p>
-    </div>
-    """
-
-    try:
-        sender = getattr(settings, "EMAIL_HOST_USER", None) or "onboarding@resend.dev"
-        send_mail(subject, message, sender, [email], html_message=html_message)
-        return True, None
-    except Exception as e:
-        error_msg = str(e)
-        if "API key is invalid" in error_msg or "401" in error_msg:
-            error_msg = "Email service configuration error (Invalid API Key). Please contact the administrator."
-        return False, error_msg
 
 
 def ensure_group_owner_is_member(group):
@@ -136,16 +109,55 @@ def get_user_group_ids(request_user):
 # ---------------------------------------------------------------------------
 
 
-class FriendInvitationView(APIView):
+class FriendInvitationView(FriendsAPIView):
     """Handle friend group invitations."""
-    
+
+    def get_throttles(self):
+        if self.request.method == "POST":
+            return [FriendInviteRateThrottle()]
+        return super().get_throttles()
+
     def get(self, request):
-        """List pending invitations for the current user (by email or linked account)."""
-        user_email = request.user.email.lower() if request.user.email else ""
+        """List pending invitations.
+
+        * With ``?group=<id>``: list pending invitations sent for that group
+          (only if the caller belongs to the group; tokens are omitted).
+        * Without ``?group``: list pending invitations received by the current
+          user (matched by email or linked account).
+        """
+        group_id = request.query_params.get("group")
+        if group_id:
+            group = get_user_groups(request.user).filter(id=group_id).first()
+            if not group:
+                return Response({"error": "Group not found."}, status=status.HTTP_404_NOT_FOUND)
+            invitations = FriendInvitation.objects.filter(
+                group=group,
+                status="PENDING",
+                expires_at__gt=timezone.now(),
+            ).select_related("group", "invited_by")
+            data = [{
+                "id": inv.id,
+                "group_id": inv.group.id,
+                "group_name": inv.group.name,
+                "invited_by": inv.invited_by.name or inv.invited_by.username,
+                "invited_by_id": inv.invited_by.id,
+                "email": inv.email,
+                "has_account": inv.invited_user_id is not None,
+                "status": inv.status,
+                "message": inv.message,
+                "created_at": inv.created_at,
+                "expires_at": inv.expires_at,
+            } for inv in invitations]
+            return Response(data, status=status.HTTP_200_OK)
+
+        user_email = request.user.email.strip().lower() if request.user.email else ""
+        lookup = Q(invited_user=request.user)
+        if user_email:
+            lookup |= Q(email__iexact=user_email)
         invitations = FriendInvitation.objects.filter(
-            Q(email__iexact=user_email) | Q(invited_user=request.user),
+            lookup,
             status="PENDING",
-            expires_at__gt=timezone.now()
+            expires_at__gt=timezone.now(),
         ).select_related("group", "invited_by")
         data = [{
             "id": inv.id,
@@ -162,142 +174,142 @@ class FriendInvitationView(APIView):
         return Response(data, status=status.HTTP_200_OK)
 
     def post(self, request):
-        """Send invitation(s) to join a friend group."""
+        """Invite people to a friend group by email.
+
+        Works for people with or without an account. People without an account
+        receive an email asking them to sign up with that address; the pending
+        invitation is attached to their account once they register.
+
+        Body: ``{"group": <id>, "emails": ["a@x.com", ...] | "a@x.com,b@y.com",
+        "message": "optional note", "resend": false}``
+        """
         group_id = request.data.get("group_id") or request.data.get("group")
-        emails = request.data.get("emails") or request.data.get("email") or []
-        message = request.data.get("message", "")
-        
-        group = None
+        raw_emails = request.data.get("emails") or request.data.get("email") or []
+        message = request.data.get("message") or ""
+        if not isinstance(message, str):
+            message = ""
+        resend = str(request.data.get("resend", "")).lower() in ("1", "true", "yes")
+
+        emails, invalid = parse_email_list(raw_emails)
+        if not emails and not invalid:
+            return Response({"error": "At least one email is required."}, status=status.HTTP_400_BAD_REQUEST)
+        if len(emails) > MAX_INVITES_PER_REQUEST:
+            return Response(
+                {"error": f"You can invite at most {MAX_INVITES_PER_REQUEST} people at a time."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
         if group_id:
             group = get_user_groups(request.user).filter(id=group_id).first()
-        if not group:
-            group = get_user_groups(request.user).first()
             if not group:
-                group_name = f"{request.user.name or request.user.username or 'My'}'s Circle"
-                group = FriendGroup.objects.create(
-                    user=request.user,
-                    created_by=request.user,
-                    name=group_name,
-                    description="Default friend circle",
-                )
-        if group:
-            ensure_group_owner_is_member(group)
-        
-        if isinstance(emails, str):
-            emails = [e.strip() for e in emails.split(",") if e.strip()]
-        
-        if not isinstance(emails, list) or not emails:
-            return Response({"error": "emails list is required"}, status=status.HTTP_400_BAD_REQUEST)
-        
-        inviter_name = request.user.name or request.user.username or "A friend"
-        results = []
-        
+                return Response({"error": "Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        else:
+            group = get_or_create_default_group(request.user)
+        ensure_group_owner_is_member(group)
+
+        results = [
+            {"email": value, "status": "invalid", "detail": "Invalid email address."}
+            for value in invalid
+        ]
         for email in emails:
-            # Check if already a member
-            existing_member = FriendMember.objects.filter(
-                group=group, member_user__email=email, is_active=True
-            ).first()
-            if existing_member:
-                results.append({"email": email, "status": "already_member", "detail": "User is already a member"})
-                continue
-            
-            # Check for existing pending invitation
-            existing_inv = FriendInvitation.objects.filter(
-                group=group, email=email, status="PENDING"
-            ).filter(expires_at__gt=timezone.now()).first()
-            if existing_inv:
-                results.append({"email": email, "status": "pending", "detail": "Invitation already sent"})
-                continue
-            
-            # Create invitation
-            expires_at = timezone.now() + timedelta(days=7)
-            invitation = FriendInvitation.objects.create(
-                group=group,
-                email=email,
-                invited_by=request.user,
-                message=message,
-                expires_at=expires_at,
+            results.append(
+                invite_email_to_group(group, email, request.user, message=message, resend=resend)
             )
-            
-            # Send email
-            success, error = send_friend_invitation_email(
-                email, group.name, inviter_name, group.id, invitation.token
-            )
-            
-            if success:
-                results.append({"email": email, "status": "sent", "invitation_id": invitation.id})
-            else:
-                results.append({"email": email, "status": "failed", "error": error})
-        
-        return Response({"invitations": results}, status=status.HTTP_201_CREATED)
+
+        sent = [r for r in results if r["status"] == "sent"]
+        return Response(
+            {
+                "group": FriendGroupSerializer(group).data,
+                "invitations": results,
+                "sent_count": len(sent),
+            },
+            status=status.HTTP_201_CREATED if sent else status.HTTP_200_OK,
+        )
 
 
-class FriendInvitationAcceptView(APIView):
+class FriendInvitationAcceptView(FriendsAPIView):
     """Accept a friend group invitation."""
     
     def post(self, request):
-        token = request.data.get("token")
-        email = request.data.get("email") or (request.user.email if request.user.is_authenticated else None)
-        
+        token = (request.data.get("token") or "").strip()
         if not token:
             return Response({"error": "token is required"}, status=status.HTTP_400_BAD_REQUEST)
-        
-        try:
-            if email:
-                invitation = FriendInvitation.objects.get(
-                    token=token, email__iexact=email.strip(), status="PENDING"
-                )
-            else:
-                invitation = FriendInvitation.objects.get(
-                    token=token, status="PENDING"
-                )
-        except FriendInvitation.DoesNotExist:
-            return Response({"error": "Invalid or expired invitation"}, status=status.HTTP_404_NOT_FOUND)
-        
-        if invitation.is_expired():
-            invitation.status = "EXPIRED"
-            invitation.save()
-            return Response({"error": "Invitation has expired"}, status=status.HTTP_400_BAD_REQUEST)
-        
-        # Accept invitation
-        invitation.status = "ACCEPTED"
-        invitation.invited_user = request.user
-        invitation.accepted_at = timezone.now()
-        invitation.save()
-        
-        # Ensure group creator/owner has an active member record
-        ensure_group_owner_is_member(invitation.group)
 
-        # Create or update FriendMember for the accepting user
-        member = FriendMember.objects.filter(
-            group=invitation.group, member_user=request.user
-        ).first()
-        if not member and email:
-            member = FriendMember.objects.filter(
-                group=invitation.group, email__iexact=email.strip()
-            ).first()
-
-        user_display_name = request.user.name or getattr(request.user, "first_name", "") or request.user.username or (email.split("@")[0] if email else "Member")
-
-        if member:
-            member.is_active = True
-            member.member_user = request.user
-            if email:
-                member.email = email
-            if not member.name or member.name == "Member" or member.name == "You":
-                member.name = user_display_name
-            member.save()
-        else:
-            member = FriendMember.objects.create(
-                group=invitation.group,
-                user=invitation.group.user,
-                member_user=request.user,
-                created_by=invitation.invited_by,
-                name=user_display_name,
-                email=email or request.user.email,
-                is_active=True,
+        with transaction.atomic():
+            invitation = (
+                FriendInvitation.objects.select_for_update()
+                .select_related("group", "group__user", "invited_by")
+                .filter(token=token, status="PENDING")
+                .first()
             )
-        
+            if not invitation:
+                return Response({"error": "Invalid or expired invitation"}, status=status.HTTP_404_NOT_FOUND)
+
+            if invitation.is_expired():
+                invitation.status = "EXPIRED"
+                invitation.save(update_fields=["status"])
+                return Response({"error": "Invitation has expired"}, status=status.HTTP_400_BAD_REQUEST)
+
+            # Verify the invitation belongs to the authenticated user.
+            user_email = (request.user.email or "").strip().lower()
+            if invitation.invited_user_id and invitation.invited_user_id != request.user.id:
+                return Response(
+                    {"error": "This invitation was sent to another account."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+            if user_email and invitation.email.strip().lower() != user_email:
+                return Response(
+                    {"error": "Please log in with the invited email address to accept this invitation."},
+                    status=status.HTTP_403_FORBIDDEN,
+                )
+
+            if invitation.group.user_id == request.user.id:
+                return Response({"error": "You already own this group."}, status=status.HTTP_400_BAD_REQUEST)
+
+            # Accept invitation
+            invitation.status = "ACCEPTED"
+            invitation.invited_user = request.user
+            invitation.accepted_at = timezone.now()
+            invitation.save(update_fields=["status", "invited_user", "accepted_at"])
+
+            # Ensure group creator/owner has an active member record
+            ensure_group_owner_is_member(invitation.group)
+
+            # Create or update FriendMember for the accepting user
+            canonical_email = invitation.email.strip().lower()
+            member = FriendMember.objects.filter(
+                group=invitation.group, member_user=request.user
+            ).first()
+            if not member:
+                member = FriendMember.objects.filter(
+                    group=invitation.group, email__iexact=canonical_email
+                ).first()
+
+            user_display_name = (
+                request.user.name
+                or getattr(request.user, "first_name", "")
+                or request.user.username
+                or canonical_email.split("@")[0]
+            )
+
+            if member:
+                member.is_active = True
+                member.member_user = request.user
+                member.email = canonical_email
+                if not member.name or member.name in ("Member", "You", canonical_email.split("@")[0]):
+                    member.name = user_display_name
+                member.save()
+            else:
+                member = FriendMember.objects.create(
+                    group=invitation.group,
+                    user=invitation.group.user,
+                    member_user=request.user,
+                    created_by=invitation.invited_by,
+                    name=user_display_name,
+                    email=canonical_email,
+                    is_active=True,
+                )
+
         return Response({
             "success": True,
             "group": FriendGroupSerializer(invitation.group).data,
@@ -310,7 +322,7 @@ class FriendInvitationAcceptView(APIView):
 # ---------------------------------------------------------------------------
 
 
-class FriendGroupView(APIView):
+class FriendGroupView(FriendsAPIView):
     def get(self, request):
         """Get all groups where user is owner or member."""
         groups = get_user_groups(request.user)
@@ -331,44 +343,18 @@ class FriendGroupView(APIView):
         if isinstance(raw_invites, str):
             raw_invites = [e.strip() for e in raw_invites.split(",") if e.strip()]
 
-        if isinstance(raw_invites, list) and raw_invites:
-            emails = []
-            for item in raw_invites:
-                email = (item.get("email") if isinstance(item, dict) else item) or ""
-                if isinstance(email, str) and email.strip():
-                    emails.append(email.strip())
-            
-            if emails:
-                # Use the invitation endpoint logic
-                inviter_name = request.user.name or request.user.username or "A friend"
-                for email in emails:
-                    existing_member = FriendMember.objects.filter(
-                        group=group, member_user__email=email, is_active=True
-                    ).first()
-                    if existing_member:
-                        continue
-                    
-                    existing_inv = FriendInvitation.objects.filter(
-                        group=group, email=email, status="PENDING"
-                    ).filter(expires_at__gt=timezone.now()).first()
-                    if existing_inv:
-                        continue
-                    
-                    expires_at = timezone.now() + timedelta(days=7)
-                    invitation = FriendInvitation.objects.create(
-                        group=group,
-                        email=email,
-                        invited_by=request.user,
-                        expires_at=expires_at,
-                    )
-                    try:
-                        send_friend_invitation_email(
-                            email, group.name, inviter_name, group.id, invitation.token
-                        )
-                    except Exception as e:
-                        print(f"Error sending friend group invitation to {email}: {e}")
+        emails, invalid = parse_email_list(raw_invites)
+        results = [
+            {"email": value, "status": "invalid", "detail": "Invalid email address."}
+            for value in invalid
+        ]
+        for email in emails[:MAX_INVITES_PER_REQUEST]:
+            results.append(invite_email_to_group(group, email, request.user))
 
-        return Response(FriendGroupSerializer(group).data, status=status.HTTP_201_CREATED)
+        data = dict(FriendGroupSerializer(group).data)
+        if results:
+            data["invitations"] = results
+        return Response(data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
         try:
@@ -394,7 +380,7 @@ class FriendGroupView(APIView):
 # ---------------------------------------------------------------------------
 
 
-class FriendMemberView(APIView):
+class FriendMemberView(FriendsAPIView):
     def get(self, request):
         """Get members of groups where user is owner or member."""
         group_ids = get_user_group_ids(request.user)
@@ -406,66 +392,66 @@ class FriendMemberView(APIView):
             qs = qs.filter(group_id=group_id)
         return Response(FriendMemberSerializer(qs, many=True).data, status=status.HTTP_200_OK)
 
+    def get_throttles(self):
+        if self.request.method == "POST":
+            return [FriendInviteRateThrottle()]
+        return super().get_throttles()
+
     def post(self, request):
-        """Add a friend member and send invitation."""
+        """Add a friend to a group and, if an email is given, invite them.
+
+        The friend does not need an account: a placeholder member is created
+        (so expenses can be split with them immediately) and an invitation
+        email is sent. When they sign up / log in and accept, the placeholder
+        is linked to their account.
+        """
         group_id = request.data.get("group")
-        group = None
         if group_id:
             group = get_user_groups(request.user).filter(id=group_id).first()
-        if not group:
-            # Auto-resolve or create default friend circle for the user
-            group = get_user_groups(request.user).first()
             if not group:
-                group_name = f"{request.user.name or request.user.username or 'My'}'s Circle"
-                group = FriendGroup.objects.create(
-                    user=request.user,
-                    created_by=request.user,
-                    name=group_name,
-                    description="Default friend circle",
-                )
-        if group:
-            ensure_group_owner_is_member(group)
-        
-        data = request.data.copy() if hasattr(request.data, 'copy') else dict(request.data)
+                return Response({"detail": "Group not found."}, status=status.HTTP_404_NOT_FOUND)
+        else:
+            group = get_or_create_default_group(request.user)
+        ensure_group_owner_is_member(group)
+
+        data = request.data.copy() if hasattr(request.data, "copy") else dict(request.data)
         data["group"] = group.id
-        if "member_user" in data and not data["member_user"]:
-            data.pop("member_user", None)
-        if "user" in data and not data["user"]:
-            data.pop("user", None)
+        # Linking to an account only happens through invitation acceptance.
+        data.pop("member_user", None)
+        data.pop("user", None)
+
+        raw_email = data.get("email")
+        email = None
+        if isinstance(raw_email, str) and raw_email.strip():
+            email = normalize_email(raw_email)
+            if not email:
+                return Response({"email": ["Enter a valid email address."]}, status=status.HTTP_400_BAD_REQUEST)
+            data["email"] = email
+            if request.user.email and request.user.email.strip().lower() == email:
+                return Response({"email": ["You cannot invite yourself."]}, status=status.HTTP_400_BAD_REQUEST)
+            if FriendMember.objects.filter(group=group, is_active=True).filter(
+                Q(email__iexact=email) | Q(member_user__email__iexact=email)
+            ).exists():
+                return Response(
+                    {"email": ["This person is already a member of this group."]},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+        if not (data.get("name") or "").strip() and email:
+            data["name"] = email.split("@")[0]
+
         serializer = FriendMemberSerializer(data=data)
         serializer.is_valid(raise_exception=True)
-        member = serializer.save(user=request.user, created_by=request.user)
+        with transaction.atomic():
+            member = serializer.save(user=request.user, created_by=request.user)
 
-        # Send invitation if email provided
-        if member.email and member.email.strip():
-            email = member.email.strip()
-            
-            # Check if user already exists
-            invited_user = None
-            try:
-                from django.contrib.auth import get_user_model
-                User = get_user_model()
-                invited_user = User.objects.get(email=email)
-            except User.DoesNotExist:
-                pass
-            
-            # Create invitation
-            expires_at = timezone.now() + timedelta(days=7)
-            invitation = FriendInvitation.objects.create(
-                group=group,
-                email=email,
-                invited_by=request.user,
-                invited_user=invited_user,
-                expires_at=expires_at,
-            )
-            
-            try:
-                inviter_name = request.user.name or request.user.username or "A friend"
-                send_friend_invitation_email(email, group.name, inviter_name, group.id, invitation.token)
-            except Exception as e:
-                print(f"Error sending friend invitation email to {email}: {e}")
+        invitation_result = None
+        if email:
+            invitation_result = invite_email_to_group(group, email, request.user)
 
-        return Response(FriendMemberSerializer(member).data, status=status.HTTP_201_CREATED)
+        response_data = dict(FriendMemberSerializer(member).data)
+        if invitation_result is not None:
+            response_data["invitation"] = invitation_result
+        return Response(response_data, status=status.HTTP_201_CREATED)
 
     def patch(self, request, id):
         """Update member (only owner can update)."""
@@ -512,7 +498,7 @@ class FriendMemberView(APIView):
 # ---------------------------------------------------------------------------
 
 
-class FriendExpenseView(APIView):
+class FriendExpenseView(FriendsAPIView):
     def get(self, request):
         """Get expenses for groups where user is owner or member."""
         group_ids = get_user_group_ids(request.user)
@@ -536,7 +522,6 @@ class FriendExpenseView(APIView):
         items_data = request.data if is_many else [request.data]
 
         created_expenses = []
-        from django.db import transaction
         with transaction.atomic():
             for item in items_data:
                 serializer = FriendExpenseSerializer(data=item)
@@ -574,7 +559,7 @@ class FriendExpenseView(APIView):
 # ---------------------------------------------------------------------------
 
 
-class FriendSettlementView(APIView):
+class FriendSettlementView(FriendsAPIView):
     def get(self, request):
         group_ids = get_user_group_ids(request.user)
         qs = FriendSettlement.objects.filter(group_id__in=group_ids)
@@ -609,7 +594,7 @@ class FriendSettlementView(APIView):
 # ---------------------------------------------------------------------------
 
 
-class FriendZoneSummaryView(APIView):
+class FriendZoneSummaryView(FriendsAPIView):
     def get(self, request):
         group_id = request.query_params.get("group")
         groups = get_user_groups(request.user)
