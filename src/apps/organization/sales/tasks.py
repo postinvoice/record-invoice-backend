@@ -12,39 +12,60 @@ logger = logging.getLogger("apps.organization.sales.over_due_invoices")
 
 @shared_task(name="invoice-due-status")
 def invoice_due_status(user_id=None):
+    from apps.organization.sales.views import get_invoice_payable_total
+
     logger.info(f"Cron task for overdue tasks started (user_id={user_id})")
     qs = Invoice.objects.filter(
         invoice_status="DUE", due_date__lt=date.today()
     )
     if user_id:
         qs = qs.filter(user_id=user_id)
-        
+
+    overdue_ids = []
     for invoice in qs:
+        payable_total = get_invoice_payable_total(invoice)
+        paid = float(invoice.total_paid_amount or 0)
+        effective_due = max(round(payable_total - paid, 2), 0.0)
+
+        # If total excluding delivery charge is already paid, mark PAID instead of OVERDUE
+        if paid > 0 and effective_due <= 0.01:
+            Invoice.objects.filter(pk=invoice.pk).update(
+                total_amount=payable_total,
+                due_amount=0.0,
+                invoice_status="PAID",
+            )
+            continue
+
+        overdue_ids.append(invoice.pk)
+        if invoice.due_amount != effective_due or invoice.total_amount != payable_total:
+            Invoice.objects.filter(pk=invoice.pk).update(
+                total_amount=payable_total,
+                due_amount=effective_due,
+            )
+
         organization = invoice.organization
-        if organization:
+        if organization and effective_due > 0:
             from apps.account.notifications import send_push_notification
-            
+
             title = f"Action Required - {organization.name}: Invoice #{invoice.bill_number} is Overdue"
             client_name = invoice.client.client_name if invoice.client else invoice.retailer_name
-            amount = invoice.due_amount if invoice.due_amount is not None else invoice.total_amount
-            
-            if amount > 0:
-                body = (
-                    f"[{organization.name}] Invoice #{invoice.bill_number} for {client_name} is OVERDUE. "
-                    f"Amount Due: {amount}"
-                )
-                
-                members = organization.members.select_related('user').all()
-                for member in members:
-                    user = member.user
-                    if user.fcm_tokens.exists():
-                        try:
-                            send_push_notification(user, title, body)
-                            logger.info(f"Overdue push notification sent for Invoice #{invoice.bill_number} to {user.username}")
-                        except Exception as e:
-                            logger.error(f"Failed to send push notification to {user.username} for overdue invoice {invoice.id}: {e}")
+            body = (
+                f"[{organization.name}] Invoice #{invoice.bill_number} for {client_name} is OVERDUE. "
+                f"Amount Due: {effective_due}"
+            )
 
-    qs.update(invoice_status="OVERDUE")
+            members = organization.members.select_related('user').all()
+            for member in members:
+                user = member.user
+                if user.fcm_tokens.exists():
+                    try:
+                        send_push_notification(user, title, body)
+                        logger.info(f"Overdue push notification sent for Invoice #{invoice.bill_number} to {user.username}")
+                    except Exception as e:
+                        logger.error(f"Failed to send push notification to {user.username} for overdue invoice {invoice.id}: {e}")
+
+    if overdue_ids:
+        Invoice.objects.filter(pk__in=overdue_ids).update(invoice_status="OVERDUE")
 
     # all = Invoice.objects.all()
     # self.bs_date = nepali_datetime.date.from_datetime_date(self.date)

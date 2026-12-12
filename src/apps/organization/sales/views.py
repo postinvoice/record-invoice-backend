@@ -1168,6 +1168,15 @@ class InvoiceAPIView(APIView):
                         if invoice.invoice_status == "PAID"
                         else max(round(_payable_total - _amount_paid, 2), 0.0)
                     )
+                    _effective_status = invoice.invoice_status
+                    if _effective_status != "PAID" and _amount_paid > 0 and _effective_due <= 0.01:
+                        _effective_due = 0.0
+                        _effective_status = "PAID"
+                        Invoice.objects.filter(pk=invoice.pk).update(
+                            total_amount=_payable_total,
+                            due_amount=0.0,
+                            invoice_status="PAID",
+                        )
 
                     data.append(
                         {
@@ -1178,7 +1187,7 @@ class InvoiceAPIView(APIView):
                             "due_amount": _effective_due,
                             "remarks": invoice.remarks,
                             "payment_terms": invoice.payment_terms,
-                            "invoice_status": invoice.invoice_status,
+                            "invoice_status": _effective_status,
                             "payment": PaymentSerializer(
                                 invoice_payments, many=True
                             ).data,

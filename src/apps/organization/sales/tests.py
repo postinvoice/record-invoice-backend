@@ -438,4 +438,59 @@ class InvoiceDeliveryChargeTests(TestCase):
         self.assertEqual(inv.invoice_status, "PAID")
         self.assertEqual(inv.due_amount, 0.0)
 
+    def test_paid_excluding_delivery_is_not_marked_overdue_by_cron_or_get(self):
+        from datetime import date
+        from apps.organization.sales.models import Invoice, InvoiceProduct, Payment
+        from apps.organization.sales.tasks import invoice_due_status
+
+        inv = Invoice.objects.create(
+            user=self.user,
+            organization=self.org,
+            client=self.sales_client,
+            client_type="corporate",
+            bill_number=103,
+            date=timezone.now() - timedelta(days=10),
+            due_date=date.today() - timedelta(days=2),
+            total_amount=1150.0,
+            due_amount=150.0,
+            shipping_charge=150.0,
+            invoice_status="DUE",
+        )
+        InvoiceProduct.objects.create(
+            user=self.user,
+            organization=self.org,
+            invoice=inv,
+            product=self.product,
+            quantity=2,
+            rate=500.0,
+            row_total=1000.0,
+        )
+        Payment.objects.create(
+            invoice=inv,
+            amount_paid=1000.0,
+            payment_status="PARTIALLY_PAID",
+            payment_date=date.today() - timedelta(days=5),
+            payment_method="CASH",
+        )
+
+        # Cron task must mark it PAID (not OVERDUE)
+        invoice_due_status(user_id=self.user.id)
+        inv.refresh_from_db()
+        self.assertEqual(inv.invoice_status, "PAID")
+        self.assertEqual(inv.due_amount, 0.0)
+        self.assertEqual(inv.total_amount, 1000.0)
+
+        # Even if an invoice was already stuck in OVERDUE with only delivery unpaid,
+        # GET /api/sales/invoice/ reconciles and returns PAID with due_amount 0
+        Invoice.objects.filter(pk=inv.pk).update(
+            total_amount=1150.0, due_amount=150.0, invoice_status="OVERDUE"
+        )
+        list_res = self.client.get("/api/sales/invoice/")
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        inv_data = next(item for item in list_res.data["data"] if item["id"] == inv.id)
+        self.assertEqual(inv_data["invoice_status"], "PAID")
+        self.assertEqual(inv_data["due_amount"], 0.0)
+        self.assertEqual(inv_data["total_amount"], 1000.0)
+
+
 
