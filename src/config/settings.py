@@ -93,10 +93,20 @@ CELERY_RESULT_BACKEND = os.environ.get("CELERY_RESULT_BACKEND") or CELERY_BROKER
 
 REDIS_URL = os.environ.get("REDIS_URL", CELERY_BROKER_URL)
 
+_REDIS_CACHE_OPTIONS = {
+    "socket_connect_timeout": 2,
+    "socket_timeout": 2,
+}
+if REDIS_URL and REDIS_URL.startswith("rediss://"):
+    _REDIS_CACHE_OPTIONS["ssl_cert_reqs"] = None
+
 CACHES = {
     "default": {
         "BACKEND": "django.core.cache.backends.redis.RedisCache",
         "LOCATION": REDIS_URL,
+        "KEY_PREFIX": "recinv",
+        "TIMEOUT": 300,
+        "OPTIONS": _REDIS_CACHE_OPTIONS,
     }
 }
 
@@ -145,6 +155,22 @@ REST_FRAMEWORK = {
         "rest_framework.authentication.TokenAuthentication",
         "rest_framework.authentication.SessionAuthentication",  # Add this
     ],
+    "DEFAULT_THROTTLE_CLASSES": [
+        "apps.core.throttling.DefaultAnonThrottle",
+        "apps.core.throttling.DefaultUserTokenThrottle",
+    ],
+    "DEFAULT_THROTTLE_RATES": {
+        "anon": "60/min",
+        "user": "300/min",
+        "login": "10/min",
+        "verify_otp": "5/min",
+        "send_otp": "3/min",
+        "password_reset": "5/min",
+        "register": "5/min",
+        "token_refresh": "30/min",
+        "invite": "30/hour",
+        "friend_invite": "60/hour",
+    },
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.CustomCursorPagination",
     "PAGE_SIZE": 50,
     #     'DEFAULT_PERMISSION_CLASSES': [

@@ -26,6 +26,16 @@ from rest_framework_simplejwt.views import TokenRefreshView
 import uuid
 
 from apps.account.email import send_otp, forgot_password_send_otp, send_forgot_username_email, send_organization_invitation_email
+from apps.core.cache import bump_cache_version, make_versioned_key, safe_cache_get, safe_cache_set
+from apps.core.throttling import (
+    InviteRateThrottle,
+    LoginRateThrottle,
+    PasswordResetRateThrottle,
+    RegisterRateThrottle,
+    SendOtpRateThrottle,
+    TokenRefreshRateThrottle,
+    VerifyOtpRateThrottle,
+)
 from apps.account.models import (
     User,
     OTP,
@@ -56,6 +66,11 @@ from apps.account.serializers import (
 from .exceptions import MultileDeviceLoggedIn
 
 
+def _invalidate_user_caches(user_id):
+    bump_cache_version("user_orgs", user_id)
+    bump_cache_version("user_dashboard", user_id)
+
+
 def get_tokens_for_user(refresh):
     return {
         "refresh": str(refresh),
@@ -65,6 +80,7 @@ def get_tokens_for_user(refresh):
 
 class UserRegistrationView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [RegisterRateThrottle]
 
     def post(self, request, format=None):
         serializer = UserRegistationSerializer(data=request.data)
@@ -167,6 +183,8 @@ class UserRegistrationView(APIView):
 
 
 class UserLoginView(APIView):
+    throttle_classes = [LoginRateThrottle]
+
     def post(self, request, format=None):
         try:
             serializer = UserLoginSerializer(data=request.data)
@@ -337,6 +355,8 @@ class UserLoginView(APIView):
 
 
 class CheckPasswordView(APIView):
+    throttle_classes = [PasswordResetRateThrottle]
+
     def post(self, request):
         user = request.user
         password = request.query_params.get("password")
@@ -440,6 +460,8 @@ class NoOldRefreshToken(APIException):
 
 
 class CustomRefreshTokenView(TokenRefreshView):
+    throttle_classes = [TokenRefreshRateThrottle]
+
     def post(self, request, *args, **kwargs):
         User = get_user_model()
 
@@ -689,6 +711,8 @@ reset_profile = DeleteOrganizationView.as_view()
 
 
 class UserChangePasswordView(APIView):
+    throttle_classes = [PasswordResetRateThrottle]
+
     def post(self, request):
         """
         Change password (requires old password).
@@ -711,6 +735,7 @@ class UserSetPasswordView(APIView):
     Set password for the first time (no old password required).
     Useful for users who registered via invitation or Google auth.
     """
+    throttle_classes = [PasswordResetRateThrottle]
     def post(self, request):
         new_password = request.data.get("new_password")
         if not new_password:
@@ -727,6 +752,7 @@ class UserSetPasswordView(APIView):
 
 class SendResetPasswordEmailView(APIView):
     renderer_classes = [UserRenderer]
+    throttle_classes = [PasswordResetRateThrottle]
 
     def post(self, request, format=None):
         serializer = SendResetPasswordEmailViewSerializer(data=request.data)
@@ -741,6 +767,7 @@ class SendResetPasswordEmailView(APIView):
 
 class UserPasswordResetView(APIView):
     renderer_classes = [UserRenderer]
+    throttle_classes = [PasswordResetRateThrottle]
 
     def post(self, request, uid, token, format=None):
         serializer = SendResetPasswordEmailViewSerializer(
@@ -754,6 +781,7 @@ class UserPasswordResetView(APIView):
 
 class SendOtpView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [SendOtpRateThrottle]
 
     def post(self, request):
         from apps.account.models import get_active_organization
@@ -814,6 +842,7 @@ class SendOtpView(APIView):
 
 class SendResetPasswordOtpView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [SendOtpRateThrottle]
 
     def post(self, request):
         email = request.data.get("email", None)
@@ -839,6 +868,7 @@ class SendResetPasswordOtpView(APIView):
 
 class ForgotUsernameView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetRateThrottle]
 
     def post(self, request):
         serializer = ForgotUsernameSerializer(data=request.data)
@@ -872,6 +902,7 @@ class ForgotUsernameView(APIView):
 
 class VerifyOtpView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [VerifyOtpRateThrottle]
 
     def post(self, request):
         otp = request.data.get("otp")
@@ -896,6 +927,8 @@ class VerifyOtpView(APIView):
             return Response({"error": "Multiple users found. Please provide both username and email."}, status=400)
         user_otp = OTP.objects.filter(user=user).order_by("created_at")
         last_otp = user_otp.last()
+        if not last_otp:
+            return Response({"error": "Invalid or expired OTP"}, status=status.HTTP_400_BAD_REQUEST)
         otp_created_at = last_otp.created_at
         time_difference = current_time - otp_created_at
         device_info = request.META.get("HTTP_USER_AGENT", "") + str(
@@ -981,6 +1014,7 @@ class VerifyOtpView(APIView):
 
 class NewPasswordView(APIView):
     permission_classes = [AllowAny]
+    throttle_classes = [PasswordResetRateThrottle]
 
     def post(self, request):
         email = request.data.get("email", None)
@@ -1049,6 +1083,8 @@ class NoOldRefreshToken(APIException):
 
 
 class CustomRefreshTokenView(TokenRefreshView):
+    throttle_classes = [TokenRefreshRateThrottle]
+
     def post(self, request, *args, **kwargs):
         User = get_user_model()
 
@@ -1552,6 +1588,11 @@ class MyOrganizationsView(APIView):
 
     def get(self, request):
         user = request.user
+        cache_key = make_versioned_key("user_orgs", user.id)
+        cached = safe_cache_get(cache_key)
+        if cached is not None:
+            return Response(cached, status=status.HTTP_200_OK)
+
         # Auto-bind legacy owned organizations — but ONLY if no OWNER membership exists at all.
         # This prevents re-adding a user who was explicitly removed from their own org
         # (e.g. they transferred ownership and were removed as a member).
@@ -1596,6 +1637,7 @@ class MyOrganizationsView(APIView):
                 "is_active": org.id == active_org_id,
                 "is_default": bool(org.id == active_org_id),
             })
+        safe_cache_set(cache_key, data, timeout=120)
         return Response(data, status=status.HTTP_200_OK)
 
 
@@ -1654,6 +1696,7 @@ class CreateOrganizationView(APIView):
 
         request.user.active_organization = org
         request.user.save(update_fields=["active_organization"])
+        _invalidate_user_caches(request.user.id)
 
         data = {
             "id": org.id,
@@ -1774,6 +1817,7 @@ class SwitchOrganizationView(APIView):
                 target_org.save(update_fields=["is_default"])
             request.user.active_organization = target_org
             request.user.save(update_fields=["active_organization"])
+            _invalidate_user_caches(request.user.id)
 
             fcm_token = request.data.get("fcm_token") or request.data.get("fcmToken") or request.data.get("token") or request.data.get("device_token")
             if fcm_token:
@@ -1940,6 +1984,7 @@ class OrganizationMemberDetailView(APIView):
 
 class CreateInviteView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [InviteRateThrottle]
 
     def post(self, request, org_id):
         requester_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
@@ -2018,6 +2063,7 @@ class CreateInviteView(APIView):
 
 class ResendInviteView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [InviteRateThrottle]
 
     def post(self, request, org_id, invite_id):
         requester_member = OrganizationMember.objects.filter(organization_id=org_id, user=request.user).first()
@@ -2154,6 +2200,7 @@ class AcceptInviteView(APIView):
 
             request.user.active_organization = invite.organization
             request.user.save(update_fields=["active_organization"])
+            _invalidate_user_caches(request.user.id)
 
         members_qs = OrganizationMember.objects.filter(organization=invite.organization).select_related("user")
         members_data = []
@@ -2448,6 +2495,7 @@ class GoogleLoginView(GoogleCallbackView):
 
 class SetCredentialsWithOtpView(APIView):
     permission_classes = [IsAuthenticated]
+    throttle_classes = [VerifyOtpRateThrottle]
 
     def post(self, request):
         user = request.user
@@ -2562,6 +2610,11 @@ class UserDashboardView(APIView):
 
     def get(self, request):
         user = request.user
+        org_header = request.headers.get("X-Organization-Id") or request.headers.get("X-Orginazation-Id") or "default"
+        cache_key = make_versioned_key("user_dashboard", user.id, suffix=f"org:{org_header}")
+        cached = safe_cache_get(cache_key)
+        if cached is not None:
+            return Response(cached, status=status.HTTP_200_OK)
 
         from apps.family.views import get_user_families
         from apps.friends.views import get_user_groups
@@ -2652,6 +2705,7 @@ class UserDashboardView(APIView):
                 "organizations": org_data,
             },
         }
+        safe_cache_set(cache_key, data, timeout=60)
         return Response(data, status=status.HTTP_200_OK)
 
 

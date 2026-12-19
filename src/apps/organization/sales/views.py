@@ -31,6 +31,13 @@ from apps.organization.expense.models import Expense
 
 # from apps.account.utils import get_session_encryption_key
 from apps.account.models import get_active_organization, Organization
+from apps.core.cache import (
+    bump_cache_version,
+    get_org_or_user_scope,
+    make_versioned_key,
+    safe_cache_get,
+    safe_cache_set,
+)
 from apps.organization.sales.models import (
     Client,
     Product,
@@ -702,12 +709,18 @@ class ProductView(APIView):
     def get(self, request, pk=None):
         active_org = get_active_organization(request.user, request=request)
         if pk is None:
+            scope = get_org_or_user_scope(request.user, active_org)
+            cache_key = make_versioned_key("sales_products", scope)
+            cached = safe_cache_get(cache_key)
+            if cached is not None:
+                return Response(cached, status=status.HTTP_200_OK)
             if active_org:
                 units = Product.objects.filter(organization=active_org)
             else:
                 units = Product.objects.filter(user=request.user)
             if units:
                 serializer = ProductSerializer(units, many=True)
+                safe_cache_set(cache_key, serializer.data, timeout=300)
                 return Response(
                     serializer.data,
                     status=status.HTTP_200_OK,
@@ -739,6 +752,7 @@ class ProductView(APIView):
                 active_org = get_active_organization(request.user, request=request)
                 with transaction.atomic():
                     serializer.save(user=request.user, organization=active_org)
+                bump_cache_version("sales_products", get_org_or_user_scope(request.user, active_org))
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response(
@@ -762,6 +776,7 @@ class ProductView(APIView):
         serializer = ProductSerializer(product, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save(user=request.user)
+        bump_cache_version("sales_products", get_org_or_user_scope(request.user, active_org))
 
         return Response(
             serializer.data,
@@ -778,6 +793,7 @@ class ProductView(APIView):
         else:
             product = Product.objects.get(id=pk, user=request.user)
         product.delete()
+        bump_cache_version("sales_products", get_org_or_user_scope(request.user, active_org))
         return Response(
             "Deleted",
             status=status.HTTP_200_OK,
@@ -1055,6 +1071,8 @@ class InvoiceAPIView(APIView):
 
                 if request_data.get("send_email"):
                     send_email(**context)
+
+                bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, active_org))
 
                 return Response(
                     {
@@ -1916,6 +1934,7 @@ class InvoicePaymentAPIView(APIView):
         invoice.total_amount = payable_total
         invoice.due_amount = max(round(due_amount, 2), 0.0)
         invoice.save()
+        bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, invoice.organization))
 
         # Response
         data = {
@@ -1968,6 +1987,7 @@ class InvoicePaymentAPIView(APIView):
         else:
             invoice.invoice_status = "DUE"
         invoice.save()
+        bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, invoice.organization))
 
         return Response(PaymentSerializer(payment).data, status=status.HTTP_200_OK)
 
@@ -2000,6 +2020,7 @@ class InvoicePaymentAPIView(APIView):
         else:
             invoice.invoice_status = "DUE"
         invoice.save()
+        bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, invoice.organization))
 
         return Response(
             {
@@ -2435,11 +2456,20 @@ class InvoiceStatusSummaryView(APIView):
             from apps.utils import parse_date_range_bs_to_ad
 
             active_org = get_active_organization(request.user, request=request)
-            org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
-
+            scope = get_org_or_user_scope(request.user, active_org)
             client = request.query_params.get("client")
             from_date_str = request.query_params.get("from_date")
             to_date_str = request.query_params.get("to_date")
+            cache_key = make_versioned_key(
+                "sales_invoice_summary",
+                scope,
+                suffix=f"c={client or ''}&f={from_date_str or ''}&t={to_date_str or ''}",
+            )
+            cached = safe_cache_get(cache_key)
+            if cached is not None:
+                return Response(cached, status=status.HTTP_200_OK)
+
+            org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
 
             from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
 
@@ -2506,21 +2536,20 @@ class InvoiceStatusSummaryView(APIView):
                     "amount": round(bucket["amount"], 2),
                 }
 
-            return Response(
-                {
-                    "total": rounded(result["total"]),
-                    "paid": rounded(result["paid"]),
-                    "partial": rounded(result["partial"]),
-                    "due": rounded(result["due"]),
-                    "overdue": rounded(result["overdue"]),
-                    "outstanding": round(outstanding, 2),
-                    "unpaid": {
-                        "count": unpaid_count,
-                        "amount": round(outstanding, 2),
-                    },
+            payload = {
+                "total": rounded(result["total"]),
+                "paid": rounded(result["paid"]),
+                "partial": rounded(result["partial"]),
+                "due": rounded(result["due"]),
+                "overdue": rounded(result["overdue"]),
+                "outstanding": round(outstanding, 2),
+                "unpaid": {
+                    "count": unpaid_count,
+                    "amount": round(outstanding, 2),
                 },
-                status=status.HTTP_200_OK,
-            )
+            }
+            safe_cache_set(cache_key, payload, timeout=60)
+            return Response(payload, status=status.HTTP_200_OK)
         except Exception:
             import traceback
             traceback.print_exc()
