@@ -1150,7 +1150,9 @@ def generate_quotation_pdf(quotation_data):
 
     # Financial Totals Summary Table (shipping charge is informational only)
     shipping = float(quotation_data.get("shipping_charge") or 0.0)
-    grand_total = float(quotation_data.get("total_amount") or subtotal)
+    vat_amount = float(quotation_data.get("vat_amount") or 0.0)
+    taxable_amount = float(quotation_data.get("taxable_amount") or 0.0)
+    grand_total = float(quotation_data.get("total_amount") or round(subtotal + vat_amount, 2))
 
     totals_data = [
         [
@@ -1158,6 +1160,20 @@ def generate_quotation_pdf(quotation_data):
             Paragraph(f"NPR {subtotal:,.2f}", style_cell_right),
         ],
     ]
+    if vat_amount > 0:
+        if taxable_amount > 0:
+            totals_data.append(
+                [
+                    Paragraph("<b>Taxable Amount:</b>", style_cell_right),
+                    Paragraph(f"NPR {taxable_amount:,.2f}", style_cell_right),
+                ]
+            )
+        totals_data.append(
+            [
+                Paragraph("<b>VAT (13%):</b>", style_cell_right),
+                Paragraph(f"NPR {vat_amount:,.2f}", style_cell_right),
+            ]
+        )
     if shipping > 0:
         totals_data.append(
             [

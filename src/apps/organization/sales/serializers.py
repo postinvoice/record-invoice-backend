@@ -37,6 +37,11 @@ class ProductSerializer(serializers.ModelSerializer):
         model = Product
         fields = "__all__"
 
+    def validate_vat_rate(self, value):
+        if value is not None and (value < 0 or value > 100):
+            raise serializers.ValidationError("VAT rate must be between 0 and 100.")
+        return value
+
 
 class ClientSerializer(serializers.ModelSerializer):
     class Meta:
@@ -84,8 +89,8 @@ class InvoiceProductSerializer(serializers.ModelSerializer):
         rate = attrs.get("rate")
         row_total = attrs.get("row_total")
 
-        expected = quantity * rate
-        if expected - row_total != 0:
+        expected = round(float(quantity) * float(rate), 2)
+        if abs(expected - float(row_total)) > 0.01:
             raise serializers.ValidationError(
                 {
                     "row_total": f"Row total must equal quantity × rate {row_total}-({expected})."

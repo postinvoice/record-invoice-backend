@@ -784,31 +784,120 @@ class ProductView(APIView):
         )
 
 
-def normalize_invoice_total_excluding_shipping(total_amount, shipping_charge, products_total):
-    """Ensure invoice total excludes delivery/shipping charge (informational only).
+DEFAULT_NEPAL_VAT_RATE = 13.0
 
-    If ``total_amount`` includes ``shipping_charge`` on top of ``products_total``,
-    strip ``shipping_charge`` and return ``products_total``.
+
+def compute_invoice_vat_breakdown(products_data, product_map=None):
+    """Compute per-line and invoice-level VAT breakdown for Nepal (13% default).
+
+    VAT is applied ONLY to vatable products; PAN-only (non-vatable) products
+    get ``vat_rate = 0.0`` and ``vat_amount = 0.0``.
+    """
+    if product_map is None:
+        product_ids = [
+            p.get("product") for p in products_data
+            if isinstance(p, dict) and p.get("product") is not None
+        ]
+        product_map = Product.objects.in_bulk(product_ids)
+
+    enriched_items = []
+    sub_total = 0.0
+    taxable_amount = 0.0
+    non_taxable_amount = 0.0
+    vat_amount = 0.0
+
+    for item in products_data:
+        item_copy = dict(item)
+        prod = product_map.get(item_copy.get("product"))
+        qty = float(item_copy.get("quantity", 0) or 0)
+        rate = float(item_copy.get("rate", 0) or 0)
+        row_total = round(
+            float(item_copy["row_total"]) if item_copy.get("row_total") is not None else qty * rate,
+            2,
+        )
+        item_copy["row_total"] = row_total
+
+        if "is_vatable" in item_copy and item_copy["is_vatable"] is not None:
+            raw_vatable = item_copy["is_vatable"]
+            is_vatable = (
+                raw_vatable.lower() in ("1", "true", "yes")
+                if isinstance(raw_vatable, str)
+                else bool(raw_vatable)
+            )
+        else:
+            is_vatable = bool(getattr(prod, "is_vatable", False))
+
+        if is_vatable:
+            raw_rate = item_copy.get("vat_rate")
+            if raw_rate not in (None, "", 0, 0.0):
+                vat_rate = float(raw_rate)
+            else:
+                vat_rate = float(getattr(prod, "vat_rate", DEFAULT_NEPAL_VAT_RATE) or DEFAULT_NEPAL_VAT_RATE)
+            line_vat = round(row_total * vat_rate / 100.0, 2)
+            taxable_amount += row_total
+        else:
+            vat_rate = 0.0
+            line_vat = 0.0
+            non_taxable_amount += row_total
+
+        sub_total += row_total
+        vat_amount += line_vat
+
+        item_copy["is_vatable"] = is_vatable
+        item_copy["vat_rate"] = vat_rate
+        item_copy["vat_amount"] = line_vat
+        enriched_items.append(item_copy)
+
+    sub_total = round(sub_total, 2)
+    taxable_amount = round(taxable_amount, 2)
+    non_taxable_amount = round(non_taxable_amount, 2)
+    vat_amount = round(vat_amount, 2)
+
+    return enriched_items, {
+        "sub_total": sub_total,
+        "taxable_amount": taxable_amount,
+        "non_taxable_amount": non_taxable_amount,
+        "vat_amount": vat_amount,
+        "is_vat_invoice": vat_amount > 0,
+        "total_amount": round(sub_total + vat_amount, 2),
+    }
+
+
+def normalize_invoice_total_excluding_shipping(total_amount, shipping_charge, products_total, vat_amount=0.0):
+    """Ensure invoice total includes VAT on vatable items and excludes delivery/shipping charge.
+
+    If ``total_amount`` includes ``shipping_charge`` on top of ``products_total + vat_amount``,
+    strip ``shipping_charge`` and return ``products_total + vat_amount``.
     """
     shipping = float(shipping_charge or 0)
+    vat = float(vat_amount or 0)
+    expected_base = round(float(products_total) + vat, 2) if products_total is not None else None
     if total_amount in (None, ""):
-        return round(float(products_total or 0), 2)
+        return expected_base if expected_base is not None else 0.0
     total = float(total_amount)
-    if shipping > 0 and products_total is not None:
-        if abs(total - (float(products_total) + shipping)) <= 0.01:
-            return round(float(products_total), 2)
+    if expected_base is not None:
+        if shipping > 0 and abs(total - (expected_base + shipping)) <= 0.01:
+            return expected_base
+        # If client sent pre-VAT subtotal (or subtotal + shipping) on a VAT invoice,
+        # upgrade total_amount to include the computed VAT.
+        if vat > 0 and (
+            abs(total - float(products_total)) <= 0.01
+            or (shipping > 0 and abs(total - (float(products_total) + shipping)) <= 0.01)
+        ):
+            return expected_base
     return round(total, 2)
 
 
 def get_invoice_payable_total(invoice, products_total=None):
-    """Return an invoice's payable total excluding shipping/delivery charge."""
+    """Return an invoice's payable total (including VAT, excluding shipping/delivery charge)."""
     shipping = float(getattr(invoice, "shipping_charge", 0) or 0)
     total = float(getattr(invoice, "total_amount", 0) or 0)
+    vat = float(getattr(invoice, "vat_amount", 0) or 0)
     if shipping <= 0:
         return round(total, 2)
     if products_total is None:
         products_total = invoice.products.aggregate(total=Sum("row_total"))["total"]
-    return normalize_invoice_total_excluding_shipping(total, shipping, products_total)
+    return normalize_invoice_total_excluding_shipping(total, shipping, products_total, vat_amount=vat)
 
 
 class InvoiceAPIView(APIView):
@@ -846,14 +935,19 @@ class InvoiceAPIView(APIView):
                 if products is None:
                     raise ValidationError("Products items are missing")
 
-                products_total = sum(
-                    float(p.get("row_total") if p.get("row_total") is not None else float(p.get("quantity", 0)) * float(p.get("rate", 0)))
-                    for p in products
-                ) if isinstance(products, list) else None
+                enriched_products, vat_summary = compute_invoice_vat_breakdown(
+                    products if isinstance(products, list) else []
+                )
+                request_data["sub_total"] = vat_summary["sub_total"]
+                request_data["taxable_amount"] = vat_summary["taxable_amount"]
+                request_data["non_taxable_amount"] = vat_summary["non_taxable_amount"]
+                request_data["vat_amount"] = vat_summary["vat_amount"]
+                request_data["is_vat_invoice"] = vat_summary["is_vat_invoice"]
                 request_data["total_amount"] = normalize_invoice_total_excluding_shipping(
                     request_data.get("total_amount"),
                     request_data.get("shipping_charge"),
-                    products_total,
+                    vat_summary["sub_total"],
+                    vat_amount=vat_summary["vat_amount"],
                 )
 
                 serializer = InvoiceSerializer(data=request_data)
@@ -866,7 +960,7 @@ class InvoiceAPIView(APIView):
                 active_org = get_active_organization(request.user, request=request)
                 invoice = serializer.save(user=request.user, organization=active_org)
 
-                for product_data in products:
+                for product_data in enriched_products:
                     product_data["invoice"] = invoice.id
                     product_serializer = InvoiceProductSerializer(data=product_data)
                     product_serializer.is_valid(raise_exception=True)
@@ -1178,6 +1272,21 @@ class InvoiceAPIView(APIView):
                             invoice_status="PAID",
                         )
 
+                    _vat_amount = round(float(getattr(invoice, "vat_amount", 0.0) or 0.0), 2)
+                    _sub_total = round(
+                        float(getattr(invoice, "sub_total", 0.0) or 0.0)
+                        or round(_payable_total - _vat_amount, 2),
+                        2,
+                    )
+                    _taxable_amount = round(float(getattr(invoice, "taxable_amount", 0.0) or 0.0), 2)
+                    _non_taxable_amount = round(
+                        float(getattr(invoice, "non_taxable_amount", 0.0) or 0.0)
+                        if (_taxable_amount > 0 or _vat_amount > 0)
+                        else _sub_total,
+                        2,
+                    )
+                    _is_vat_invoice = bool(getattr(invoice, "is_vat_invoice", False) or _vat_amount > 0)
+
                     data.append(
                         {
                             "id": invoice.id,
@@ -1207,6 +1316,11 @@ class InvoiceAPIView(APIView):
                             "payment_method": _payment_method,
                             "bs_date": invoice.bs_date,
                             "total_quantity": totals_inv_qty.get(invoice.id, 0),
+                            "sub_total": _sub_total,
+                            "taxable_amount": _taxable_amount,
+                            "non_taxable_amount": _non_taxable_amount,
+                            "vat_amount": _vat_amount,
+                            "is_vat_invoice": _is_vat_invoice,
                             "total_amount": _payable_total,
                             "shipping_charge": getattr(invoice, "shipping_charge", 0.0) or 0.0,
                             "delivered_by": getattr(invoice, "delivered_by", "SELF") or "SELF",
@@ -1221,6 +1335,7 @@ class InvoiceAPIView(APIView):
 
         if isinstance(data, list):
             total_sales = sum(float(item.get("total_amount") or 0) for item in data)
+            total_vat = round(sum(float(item.get("vat_amount") or 0) for item in data), 2)
             total_due = sum(float(item.get("due_amount") or 0) for item in data)
             total_received = sum(float(item.get("amount_paid") or 0) for item in data)
             total_paid = total_received
@@ -1238,6 +1353,7 @@ class InvoiceAPIView(APIView):
             summary = {
                 "total_invoices": len(data),
                 "total_sales": total_sales,
+                "total_vat": total_vat,
                 "total_due": total_due,
                 "total_paid": total_paid,
                 "total_received": total_received,
@@ -1249,6 +1365,7 @@ class InvoiceAPIView(APIView):
                 "data": data,
                 "summary": summary,
                 "total_sales": total_sales,
+                "total_vat": total_vat,
                 "total_due": total_due,
                 "total_paid": total_paid,
                 "total_received": total_received,
@@ -1298,17 +1415,21 @@ class InvoiceAPIView(APIView):
                     invoice = Invoice.objects.get(id=pk, organization=active_org)
                 else:
                     invoice = Invoice.objects.get(id=pk, user=request.user)
-                products_total = sum(
-                    float(p.get("row_total") if p.get("row_total") is not None else float(p.get("quantity", 0)) * float(p.get("rate", 0)))
-                    for p in request.data["products"]
+                enriched_products, vat_summary = compute_invoice_vat_breakdown(
+                    request.data["products"]
                 )
                 shipping_val = request_data.get("shipping_charge", invoice.shipping_charge)
-                if "total_amount" in request_data:
-                    request_data["total_amount"] = normalize_invoice_total_excluding_shipping(
-                        request_data.get("total_amount"),
-                        shipping_val,
-                        products_total,
-                    )
+                request_data["sub_total"] = vat_summary["sub_total"]
+                request_data["taxable_amount"] = vat_summary["taxable_amount"]
+                request_data["non_taxable_amount"] = vat_summary["non_taxable_amount"]
+                request_data["vat_amount"] = vat_summary["vat_amount"]
+                request_data["is_vat_invoice"] = vat_summary["is_vat_invoice"]
+                request_data["total_amount"] = normalize_invoice_total_excluding_shipping(
+                    request_data.get("total_amount"),
+                    shipping_val,
+                    vat_summary["sub_total"],
+                    vat_amount=vat_summary["vat_amount"],
+                )
                 serializer = InvoiceSerializer(invoice, data=request_data, partial=True)
                 try:
                     serializer.is_valid(raise_exception=True)
@@ -1316,7 +1437,7 @@ class InvoiceAPIView(APIView):
                     raise IntegrityError(e)
                 invoice = serializer.save(user=request.user, organization=active_org)
 
-                for product_data in request.data["products"]:
+                for product_data in enriched_products:
                     product_id = product_data.get("product_id", None)
                     product_data["invoice"] = invoice.id
                     if product_id:

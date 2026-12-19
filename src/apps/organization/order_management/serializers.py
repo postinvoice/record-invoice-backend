@@ -20,9 +20,16 @@ class OrderItemWriteSerializer(serializers.ModelSerializer):
             "unit_price",
             "discount",
             "row_total",
+            "is_vatable",
+            "vat_rate",
+            "vat_amount",
             "notes",
         ]
-        read_only_fields = ["id", "row_total"]
+        read_only_fields = ["id", "row_total", "vat_amount"]
+        extra_kwargs = {
+            "is_vatable": {"required": False},
+            "vat_rate": {"required": False},
+        }
 
     def validate(self, attrs):
         quantity = attrs.get("quantity", 1)
@@ -62,6 +69,9 @@ class OrderItemReadSerializer(serializers.ModelSerializer):
             "unit_price",
             "discount",
             "row_total",
+            "is_vatable",
+            "vat_rate",
+            "vat_amount",
             "notes",
             "created_at",
         ]
@@ -205,7 +215,16 @@ class OrderWriteSerializer(serializers.ModelSerializer):
 
     def _create_items(self, order, items_data):
         for item_data in items_data:
-            OrderItem.objects.create(order=order, **item_data)
+            data = dict(item_data)
+            product = data["product"]
+            if "is_vatable" not in data:
+                data["is_vatable"] = bool(getattr(product, "is_vatable", False))
+            if data["is_vatable"]:
+                if not data.get("vat_rate"):
+                    data["vat_rate"] = float(getattr(product, "vat_rate", 13.0) or 13.0)
+            else:
+                data["vat_rate"] = 0.0
+            OrderItem.objects.create(order=order, **data)
 
     def _create_sales_invoice(self, order):
         from apps.organization.sales.models import (
@@ -242,6 +261,11 @@ class OrderWriteSerializer(serializers.ModelSerializer):
             invoice.retailer_name = retailer_display_name
             invoice.email_address = order.client_email
             invoice.address_line_1 = order.address_line_1
+            invoice.sub_total = order.sub_total
+            invoice.taxable_amount = order.taxable_amount
+            invoice.non_taxable_amount = order.non_taxable_amount
+            invoice.vat_amount = order.vat_amount
+            invoice.is_vat_invoice = order.is_vat_order
             invoice.total_amount = order.total_amount
             invoice.shipping_charge = getattr(order, "shipping_charge", 0.0)
             invoice.delivered_by = getattr(order, "delivered_by", "SELF")
@@ -276,6 +300,11 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 retailer_name=retailer_display_name,
                 email_address=order.client_email,
                 address_line_1=order.address_line_1,
+                sub_total=order.sub_total,
+                taxable_amount=order.taxable_amount,
+                non_taxable_amount=order.non_taxable_amount,
+                vat_amount=order.vat_amount,
+                is_vat_invoice=order.is_vat_order,
                 total_amount=order.total_amount,
                 shipping_charge=getattr(order, "shipping_charge", 0.0),
                 delivered_by=getattr(order, "delivered_by", "SELF"),
@@ -288,11 +317,15 @@ class OrderWriteSerializer(serializers.ModelSerializer):
         for item in order.items.all():
             InvoiceProduct.objects.create(
                 user=order.user,
+                organization=order.organization,
                 product=item.product,
                 quantity=item.quantity,
                 invoice=invoice,
                 rate=item.unit_price,
                 row_total=item.row_total,
+                is_vatable=item.is_vatable,
+                vat_rate=item.vat_rate,
+                vat_amount=item.vat_amount,
             )
 
         amount_paid = getattr(order, "amount_paid", 0.0)
@@ -326,7 +359,14 @@ class OrderWriteSerializer(serializers.ModelSerializer):
 
             # Recalculate totals after items are saved
             order.calculate_totals()
-            order.save(update_fields=["sub_total", "total_amount"])
+            order.save(update_fields=[
+                "sub_total",
+                "taxable_amount",
+                "non_taxable_amount",
+                "vat_amount",
+                "is_vat_order",
+                "total_amount",
+            ])
 
             # Do not create sales invoice automatically when order is created
             # self._create_sales_invoice(order)
@@ -349,7 +389,14 @@ class OrderWriteSerializer(serializers.ModelSerializer):
                 self._create_items(instance, items_data)
 
             instance.calculate_totals()
-            instance.save(update_fields=["sub_total", "total_amount"])
+            instance.save(update_fields=[
+                "sub_total",
+                "taxable_amount",
+                "non_taxable_amount",
+                "vat_amount",
+                "is_vat_order",
+                "total_amount",
+            ])
 
             # Only sync sales invoice if an invoice already exists for this order
             if instance.invoice_id:
@@ -390,6 +437,10 @@ class OrderReadSerializer(serializers.ModelSerializer):
             "delivery_type",
             "expected_delivery_date",
             "sub_total",
+            "taxable_amount",
+            "non_taxable_amount",
+            "vat_amount",
+            "is_vat_order",
             "discount_amount",
             "shipping_charge",
             "delivered_by",

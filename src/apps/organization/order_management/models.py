@@ -205,7 +205,23 @@ class Order(models.Model):
     # ── Financials ──────────────────────────────────────────────────────
     sub_total = models.FloatField(
         default=0.0,
-        help_text="Sum of all line-item row totals.",
+        help_text="Sum of all line-item row totals before VAT.",
+    )
+    taxable_amount = models.FloatField(
+        default=0.0,
+        help_text="Sum of vatable line-item row totals before VAT.",
+    )
+    non_taxable_amount = models.FloatField(
+        default=0.0,
+        help_text="Sum of non-vatable (PAN-only) line-item row totals.",
+    )
+    vat_amount = models.FloatField(
+        default=0.0,
+        help_text="Total VAT amount applied to vatable products (0.00 for PAN-only / legacy orders).",
+    )
+    is_vat_order = models.BooleanField(
+        default=False,
+        help_text="True when this order includes VAT on vatable products.",
     )
     discount_amount = models.FloatField(
         default=0.0,
@@ -257,15 +273,20 @@ class Order(models.Model):
         return f"ORD-{uid.upper()}"
 
     def calculate_totals(self):
-        """Recalculate sub_total and total_amount from related items."""
-        items_total = sum(item.row_total for item in self.items.all())
+        """Recalculate sub_total, VAT breakdown, and total_amount from related items."""
+        items = list(self.items.all())
+        items_total = round(sum(float(item.row_total or 0.0) for item in items), 2)
+        taxable = round(sum(float(item.row_total or 0.0) for item in items if item.is_vatable), 2)
+        non_taxable = round(sum(float(item.row_total or 0.0) for item in items if not item.is_vatable), 2)
+        vat_total = round(sum(float(item.vat_amount or 0.0) for item in items), 2)
+
         self.sub_total = items_total
-        discount = self.discount_amount or 0.0
-        shipping = self.shipping_charge or 0.0
-        if self.delivered_by == "SELF":
-            self.total_amount = max(0.0, items_total - discount + shipping)
-        else:
-            self.total_amount = max(0.0, items_total - discount)
+        self.taxable_amount = taxable
+        self.non_taxable_amount = non_taxable
+        self.vat_amount = vat_total
+        self.is_vat_order = vat_total > 0
+        discount = float(self.discount_amount or 0.0)
+        self.total_amount = max(0.0, round(items_total - discount + vat_total, 2))
 
     def save(self, *args, **kwargs):
         if not self.order_number:
@@ -306,6 +327,18 @@ class OrderItem(models.Model):
         default=0.0,
         help_text="(unit_price - discount) × quantity",
     )
+    is_vatable = models.BooleanField(
+        default=False,
+        help_text="Snapshot of whether this item was vatable when ordered.",
+    )
+    vat_rate = models.FloatField(
+        default=0.0,
+        help_text="VAT percentage applied to this item (e.g. 13.0 for Nepal VAT, 0.0 for PAN-only).",
+    )
+    vat_amount = models.FloatField(
+        default=0.0,
+        help_text="VAT amount for this item (0.00 for non-vatable or legacy items).",
+    )
     notes = models.CharField(
         max_length=255,
         null=True,
@@ -324,5 +357,14 @@ class OrderItem(models.Model):
         return f"{self.product.name} × {self.quantity} (Order: {self.order.order_number})"
 
     def save(self, *args, **kwargs):
-        self.row_total = (self.unit_price - self.discount) * self.quantity
+        self.row_total = round((self.unit_price - self.discount) * self.quantity, 2)
+        if self.is_vatable:
+            rate = float(self.vat_rate or 0.0)
+            if rate <= 0.0:
+                rate = float(getattr(self.product, "vat_rate", 13.0) or 13.0)
+            self.vat_rate = rate
+            self.vat_amount = round(self.row_total * rate / 100.0, 2)
+        else:
+            self.vat_rate = 0.0
+            self.vat_amount = 0.0
         super().save(*args, **kwargs)

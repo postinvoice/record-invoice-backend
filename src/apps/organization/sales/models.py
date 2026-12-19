@@ -101,6 +101,14 @@ class Product(models.Model):
         blank=True,
         help_text="Default selling price / rate per unit.",
     )
+    is_vatable = models.BooleanField(
+        default=False,
+        help_text="Whether this product is subject to VAT (False = PAN-only / non-VAT).",
+    )
+    vat_rate = models.FloatField(
+        default=13.0,
+        help_text="VAT percentage for Nepal (default 13%). Applied only when is_vatable is True.",
+    )
     status = models.BooleanField(default=True)
     # Utility fields
     created_at = models.DateTimeField(auto_now_add=True)
@@ -398,6 +406,26 @@ class Invoice(models.Model):
     retailer_name = models.CharField(max_length=50, null=True, blank=True)
     email_address = models.CharField(max_length=100, null=True, blank=True)
     address_line_1 = models.CharField(max_length=255, null=True, blank=True)
+    sub_total = models.FloatField(
+        default=0.0,
+        help_text="Sum of line-item totals before VAT.",
+    )
+    taxable_amount = models.FloatField(
+        default=0.0,
+        help_text="Sum of vatable line-item totals before VAT.",
+    )
+    non_taxable_amount = models.FloatField(
+        default=0.0,
+        help_text="Sum of non-vatable (PAN-only) line-item totals.",
+    )
+    vat_amount = models.FloatField(
+        default=0.0,
+        help_text="Total VAT amount applied to vatable products (0.00 for PAN-only / legacy invoices).",
+    )
+    is_vat_invoice = models.BooleanField(
+        default=False,
+        help_text="True when this invoice includes VAT on vatable products.",
+    )
     total_amount = models.FloatField(null=False, blank=False)
     shipping_charge = models.FloatField(null=True, blank=True)
     delivered_by = models.CharField(
@@ -467,6 +495,18 @@ class InvoiceProduct(models.Model):
     )
     rate = models.FloatField(null=False, blank=False)
     row_total = models.FloatField(null=False, blank=False)
+    is_vatable = models.BooleanField(
+        default=False,
+        help_text="Snapshot of whether this line item was vatable when invoiced.",
+    )
+    vat_rate = models.FloatField(
+        default=0.0,
+        help_text="VAT percentage applied to this line item (e.g. 13.0 for Nepal VAT, 0.0 for PAN-only).",
+    )
+    vat_amount = models.FloatField(
+        default=0.0,
+        help_text="VAT amount for this line item (0.00 for non-vatable or legacy items).",
+    )
 
     # PRODUCT QUANTITY PRICE INVOICE
     # BARLEY    10       90      1

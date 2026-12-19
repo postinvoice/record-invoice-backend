@@ -493,4 +493,201 @@ class InvoiceDeliveryChargeTests(TestCase):
         self.assertEqual(inv_data["total_amount"], 1000.0)
 
 
+class VatSystemTests(TestCase):
+    def setUp(self):
+        from apps.organization.sales.models import Client, Product
+
+        self.user = User.objects.create_user(
+            username="vat_user",
+            email="vat@example.com",
+            password="StrongPassword123!",
+            name="VAT User",
+            is_varified=True,
+        )
+        self.org = Organization.objects.create(
+            user=self.user,
+            created_by=self.user,
+            name="VAT Org",
+            email="vatorg@example.com",
+            is_default=True,
+            is_varified=True,
+        )
+        OrganizationMember.objects.create(organization=self.org, user=self.user, role="OWNER")
+        self.user.active_organization = self.org
+        self.user.save(update_fields=["active_organization"])
+
+        self.sales_client = Client.objects.create(
+            user=self.user,
+            organization=self.org,
+            client_name="Nepal Buyer Pvt Ltd",
+            email_address="buyer@example.com",
+            address_line_1="Kathmandu",
+            contact_no="9800000000",
+            pan_number="123456789",
+        )
+        self.pan_product = Product.objects.create(
+            user=self.user,
+            organization=self.org,
+            name="PAN Item",
+            rate=500.0,
+        )
+        self.vatable_product = Product.objects.create(
+            user=self.user,
+            organization=self.org,
+            name="VAT Item",
+            rate=1000.0,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.user)
+
+    def test_product_defaults_non_vatable_and_can_be_toggled_vatable(self):
+        self.assertFalse(self.vatable_product.is_vatable)
+        self.assertEqual(self.vatable_product.vat_rate, 13.0)
+
+        res = self.client.patch(
+            f"/api/sales/products/{self.vatable_product.id}/",
+            {"is_vatable": True},
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK, res.data)
+        self.assertTrue(res.data["is_vatable"])
+        self.assertEqual(res.data["vat_rate"], 13.0)
+
+        # Invalid VAT rate rejected
+        bad = self.client.patch(
+            f"/api/sales/products/{self.vatable_product.id}/",
+            {"vat_rate": 150.0},
+            format="json",
+        )
+        self.assertEqual(bad.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_previous_invoice_keeps_zero_vat_after_product_marked_vatable(self):
+        from apps.organization.sales.models import Invoice
+
+        # 1. Invoice created BEFORE product became vatable (PAN-only)
+        old_res = self.client.post(
+            "/api/sales/invoice/",
+            {
+                "bill_number": 201,
+                "date": "2026-12-01",
+                "client_type": "corporate",
+                "client": self.sales_client.id,
+                "payment_status": "PAID",
+                "payment_method": "CASH",
+                "total_amount": 1000.0,
+                "products": [
+                    {
+                        "product": self.vatable_product.id,
+                        "quantity": 1,
+                        "rate": 1000.0,
+                        "row_total": 1000.0,
+                    }
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(old_res.status_code, status.HTTP_201_CREATED, old_res.data)
+        old_inv = Invoice.objects.get(pk=old_res.data["invoice_id"])
+
+        # 2. Now mark the product vatable (13%)
+        self.vatable_product.is_vatable = True
+        self.vatable_product.save(update_fields=["is_vatable"])
+
+        # 3. Previous invoice MUST still have 0.00 VAT
+        list_res = self.client.get("/api/sales/invoice/")
+        self.assertEqual(list_res.status_code, status.HTTP_200_OK)
+        old_data = next(item for item in list_res.data["data"] if item["id"] == old_inv.id)
+        self.assertEqual(old_data["vat_amount"], 0.0)
+        self.assertFalse(old_data["is_vat_invoice"])
+        self.assertEqual(old_data["total_amount"], 1000.0)
+        self.assertEqual(old_data["products"][0]["vat_amount"], 0.0)
+
+    def test_new_invoice_applies_13_percent_vat_only_to_vatable_products(self):
+        from apps.organization.sales.models import Invoice
+
+        self.vatable_product.is_vatable = True
+        self.vatable_product.save(update_fields=["is_vatable"])
+
+        # 2 * 1000 = 2000 (vatable -> 13% VAT = 260)
+        # 1 * 500  = 500  (PAN-only -> 0% VAT = 0)
+        # shipping = 150  (informational only, excluded from payable total)
+        payload = {
+            "bill_number": 202,
+            "date": "2026-12-19",
+            "client_type": "corporate",
+            "client": self.sales_client.id,
+            "payment_status": "DUE",
+            "shipping_charge": 150.0,
+            "total_amount": 2500.0,  # even if client sends pre-VAT subtotal, backend adds 13% VAT
+            "products": [
+                {
+                    "product": self.vatable_product.id,
+                    "quantity": 2,
+                    "rate": 1000.0,
+                    "row_total": 2000.0,
+                },
+                {
+                    "product": self.pan_product.id,
+                    "quantity": 1,
+                    "rate": 500.0,
+                    "row_total": 500.0,
+                },
+            ],
+        }
+        res = self.client.post("/api/sales/invoice/", payload, format="json")
+        self.assertEqual(res.status_code, status.HTTP_201_CREATED, res.data)
+
+        inv = Invoice.objects.get(pk=res.data["invoice_id"])
+        self.assertEqual(inv.sub_total, 2500.0)
+        self.assertEqual(inv.taxable_amount, 2000.0)
+        self.assertEqual(inv.non_taxable_amount, 500.0)
+        self.assertEqual(inv.vat_amount, 260.0)
+        self.assertTrue(inv.is_vat_invoice)
+        self.assertEqual(inv.total_amount, 2760.0)
+        self.assertEqual(inv.due_amount, 2760.0)
+        self.assertEqual(inv.shipping_charge, 150.0)
+
+        # Paying 2760 (subtotal + 13% VAT, excluding delivery) marks invoice PAID
+        pay_res = self.client.post(
+            "/api/sales/payment/",
+            {
+                "id": inv.id,
+                "payment_method": "CASH",
+                "amount_paid": 2760.0,
+                "payment_date": "2026-12-19",
+            },
+            format="json",
+        )
+        self.assertEqual(pay_res.status_code, status.HTTP_200_OK, pay_res.data)
+        self.assertEqual(pay_res.data["invoice_status"], "PAID")
+        self.assertEqual(pay_res.data["due_amount"], 0.0)
+
+    def test_new_order_applies_13_percent_vat_only_to_vatable_products(self):
+        from apps.organization.order_management.serializers import OrderWriteSerializer
+
+        self.vatable_product.is_vatable = True
+        self.vatable_product.save(update_fields=["is_vatable"])
+
+        ser = OrderWriteSerializer(
+            data={
+                "client_type": "corporate",
+                "client": self.sales_client.id,
+                "shipping_charge": 150.0,
+                "items": [
+                    {"product": self.vatable_product.id, "quantity": 2, "unit_price": 1000.0},
+                    {"product": self.pan_product.id, "quantity": 1, "unit_price": 500.0},
+                ],
+            }
+        )
+        self.assertTrue(ser.is_valid(), ser.errors)
+        order = ser.save(user=self.user, organization=self.org)
+        self.assertEqual(order.sub_total, 2500.0)
+        self.assertEqual(order.taxable_amount, 2000.0)
+        self.assertEqual(order.non_taxable_amount, 500.0)
+        self.assertEqual(order.vat_amount, 260.0)
+        self.assertTrue(order.is_vat_order)
+        self.assertEqual(order.total_amount, 2760.0)
+
+
+
 
