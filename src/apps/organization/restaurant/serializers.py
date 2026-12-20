@@ -52,11 +52,12 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "is_available",
             "prep_time_mins",
             "image_url",
+            "enroll_count",
             "display_order",
             "created_at",
             "updated_at",
         ]
-        read_only_fields = ["id", "product", "category_name", "created_at", "updated_at"]
+        read_only_fields = ["id", "product", "category_name", "enroll_count", "created_at", "updated_at"]
 
     def validate_item_code(self, value):
         if not value:

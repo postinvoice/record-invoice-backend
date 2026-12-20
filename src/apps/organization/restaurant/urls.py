@@ -5,6 +5,7 @@ from apps.organization.restaurant.views import (
     KitchenOrderView,
     MenuCategoryView,
     MenuItemView,
+    PublicMenuItemClickView,
     PublicRequestBillView,
     PublicTableMenuView,
     PublicTableOrderView,
@@ -64,5 +65,10 @@ urlpatterns = [
         "public/table/<str:qr_token>/request-bill/",
         PublicRequestBillView.as_view(),
         name="restaurant-public-request-bill",
+    ),
+    path(
+        "public/table/<str:qr_token>/item/<int:item_id>/click/",
+        PublicMenuItemClickView.as_view(),
+        name="restaurant-public-item-click",
     ),
 ]

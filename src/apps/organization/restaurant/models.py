@@ -127,6 +127,11 @@ class MenuItem(models.Model):
     is_available = models.BooleanField(default=True)
     prep_time_mins = models.PositiveIntegerField(default=15)
     image_url = models.TextField(blank=True, default="")
+    enroll_count = models.PositiveIntegerField(
+        default=0,
+        db_index=True,
+        help_text="Number of times customers clicked/ordered this menu item (powers Quick Menu).",
+    )
     display_order = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)

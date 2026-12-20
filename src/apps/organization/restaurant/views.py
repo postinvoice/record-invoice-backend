@@ -5,7 +5,7 @@ import time
 from datetime import date
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Max, Sum
+from django.db.models import Count, F, Max, Sum
 from django.utils import timezone
 from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
@@ -315,11 +315,13 @@ def _create_kot_for_table(table, raw_items, source="CUSTOMER_QR", notes="", cust
                 vat_rate=mi.vat_rate if mi.is_vatable else 0.0,
                 notes=item_notes,
             )
+            MenuItem.objects.filter(pk=mi.pk).update(enroll_count=F("enroll_count") + qty_int)
 
         if table.status != "BILL_REQUESTED":
             table.status = "OCCUPIED"
             table.save(update_fields=["status", "updated_at"])
 
+    bump_cache_version("restaurant_menu", table.organization_id)
     return kot, None
 
 
@@ -1068,9 +1070,15 @@ class PublicTableMenuView(APIView):
         if menu_payload is None:
             categories = MenuCategory.objects.filter(organization=org, is_active=True)
             items = MenuItem.objects.filter(organization=org, is_available=True).select_related("category")
+            serialized_items = MenuItemSerializer(items, many=True).data
+            quick_menu = sorted(
+                [i for i in serialized_items if (i.get("enroll_count") or 0) > 0],
+                key=lambda x: (-int(x.get("enroll_count") or 0), x.get("id", 0)),
+            )[:6]
             menu_payload = {
                 "categories": MenuCategorySerializer(categories, many=True).data,
-                "items": MenuItemSerializer(items, many=True).data,
+                "items": serialized_items,
+                "quick_menu": quick_menu,
             }
             safe_cache_set(menu_cache_key, menu_payload, timeout=300)
 
@@ -1097,10 +1105,44 @@ class PublicTableMenuView(APIView):
                 },
                 "categories": menu_payload["categories"],
                 "items": menu_payload["items"],
+                "quick_menu": menu_payload.get("quick_menu", []),
                 "active_session": (
                     TableSessionSerializer(active_session).data if active_session else None
                 ),
             },
+            status=status.HTTP_200_OK,
+        )
+
+
+class PublicMenuItemClickView(APIView):
+    """Track customer click/enroll on a menu item so top items surface in Quick Menu."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [PublicQrMenuThrottle]
+
+    def post(self, request, qr_token, item_id):
+        if not _is_valid_qr_token(qr_token):
+            return Response({"error": "Invalid QR code."}, status=status.HTTP_404_NOT_FOUND)
+        table = (
+            RestaurantTable.objects.select_related("organization")
+            .filter(qr_token=qr_token, is_active=True, organization__archive=False)
+            .first()
+        )
+        if not table:
+            return Response({"error": "Invalid QR code."}, status=status.HTTP_404_NOT_FOUND)
+
+        updated = MenuItem.objects.filter(
+            pk=item_id,
+            organization=table.organization,
+            is_available=True,
+        ).update(enroll_count=F("enroll_count") + 1)
+        if not updated:
+            return Response({"error": "Menu item not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        item = MenuItem.objects.filter(pk=item_id).only("id", "enroll_count").first()
+        bump_cache_version("restaurant_menu", table.organization_id)
+        return Response(
+            {"id": item.id, "enroll_count": item.enroll_count},
             status=status.HTTP_200_OK,
         )
 

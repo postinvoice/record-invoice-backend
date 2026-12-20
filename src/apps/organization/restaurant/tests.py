@@ -206,6 +206,13 @@ class RestaurantEndToEndTests(TestCase):
         self.assertEqual(dash.data["today_bills"], 1)
         self.assertEqual(dash.data["table_counts"]["available"], 1)
 
+        # 9. Clicking a menu item increments enroll_count and surfaces it in Quick Menu
+        click_res = self.anon_client.post(f"/api/restaurant/public/table/{qr_token}/item/{momo_id}/click/")
+        self.assertEqual(click_res.status_code, status.HTTP_200_OK)
+        self.assertGreaterEqual(click_res.data["enroll_count"], 3)  # 2 ordered + 1 click
+        refreshed_menu = self.anon_client.get(f"/api/restaurant/public/table/{qr_token}/")
+        self.assertEqual(refreshed_menu.data["quick_menu"][0]["id"], momo_id)
+
     def test_public_qr_order_throttling_and_dedup(self):
         from django.core.cache import caches
         from django.test import override_settings
