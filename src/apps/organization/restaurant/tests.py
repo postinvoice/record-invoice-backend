@@ -529,3 +529,41 @@ class RestaurantEndToEndTests(TestCase):
         after_close = self.client.get("/api/restaurant/service-requests/?status=OPEN,ACKNOWLEDGED")
         self.assertEqual(after_close.status_code, status.HTTP_200_OK)
         self.assertEqual(len(after_close.data), 0)
+
+    def test_live_events_ping_delivers_bell_and_order_alerts(self):
+        t_res = self.client.post(
+            "/api/restaurant/tables/",
+            {"name": "Table 7", "area": "Garden", "capacity": 4},
+            format="json",
+        )
+        qr_token = t_res.data["qr_token"]
+        item_res = self.client.post(
+            "/api/restaurant/menu-items/",
+            {"item_code": "M07", "name": "C. Mo:Mo", "price": 220.0},
+            format="json",
+        )
+        item_id = item_res.data["id"]
+
+        # Baseline ping
+        p0 = self.client.get("/api/restaurant/events/ping/?since=0")
+        self.assertEqual(p0.status_code, status.HTTP_200_OK)
+        v0 = p0.data["version"]
+
+        # Guest places an order + rings the waiter bell
+        self.anon_client.post(
+            f"/api/restaurant/public/table/{qr_token}/order/",
+            {"items": [{"menu_item": item_id, "quantity": 1}]},
+            format="json",
+        )
+        self.anon_client.post(
+            f"/api/restaurant/public/table/{qr_token}/service-request/",
+            {"request_type": "CALL_WAITER", "message": "Need water please"},
+            format="json",
+        )
+
+        p1 = self.client.get(f"/api/restaurant/events/ping/?since={v0}")
+        self.assertEqual(p1.status_code, status.HTTP_200_OK)
+        self.assertGreater(p1.data["version"], v0)
+        types = [e["type"] for e in p1.data["events"]]
+        self.assertIn("NEW_ORDER", types)
+        self.assertIn("SERVICE_BELL", types)

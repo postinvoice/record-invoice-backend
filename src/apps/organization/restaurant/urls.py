@@ -11,6 +11,7 @@ from apps.organization.restaurant.views import (
     PublicTableOrderView,
     PublicTableServiceRequestView,
     RestaurantDashboardView,
+    RestaurantEventsPingView,
     RestaurantTableQrRegenerateView,
     RestaurantTableView,
     StaffServiceRequestView,
@@ -23,6 +24,7 @@ from apps.organization.restaurant.views import (
 urlpatterns = [
     # Staff / Owner endpoints
     path("dashboard/", RestaurantDashboardView.as_view(), name="restaurant-dashboard"),
+    path("events/ping/", RestaurantEventsPingView.as_view(), name="restaurant-events-ping"),
     path("tables/", RestaurantTableView.as_view(), name="restaurant-tables"),
     path("tables/<int:pk>/", RestaurantTableView.as_view(), name="restaurant-table-detail"),
     path(

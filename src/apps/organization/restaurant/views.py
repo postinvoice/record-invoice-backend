@@ -24,6 +24,10 @@ from apps.core.cache import (
     safe_cache_set,
 )
 from apps.core.throttling import RedisBaseThrottle
+from apps.organization.restaurant.live_events import (
+    get_restaurant_events,
+    publish_restaurant_event,
+)
 from apps.organization.restaurant.models import (
     KitchenOrder,
     KitchenOrderItem,
@@ -329,6 +333,16 @@ def _create_kot_for_table(table, raw_items, source="CUSTOMER_QR", notes="", cust
             table.save(update_fields=["status", "updated_at"])
 
     bump_cache_version("restaurant_menu", table.organization_id)
+    publish_restaurant_event(
+        table.organization_id,
+        "NEW_ORDER",
+        table_name=table.name,
+        title=f"New Order #{kot.kot_number} · {table.name}",
+        message=f"{sum(q for _, q, _ in parsed_rows)} item(s) ordered"
+        + (f" ({customer_name})" if customer_name else ""),
+        play_sound=(source == "CUSTOMER_QR"),
+        meta={"kot_id": kot.id, "kot_number": kot.kot_number, "table_id": table.id},
+    )
     return kot, None
 
 
@@ -1262,6 +1276,16 @@ class PublicRequestBillView(APIView):
         table.status = "BILL_REQUESTED"
         table.save(update_fields=["status", "updated_at"])
 
+        publish_restaurant_event(
+            table.organization_id,
+            "BILL_REQUEST",
+            table_name=table.name,
+            title=f"Bill Requested · {table.name}",
+            message=f"{table.name} asked for the bill.",
+            play_sound=True,
+            meta={"table_id": table.id, "session_code": session.session_code},
+        )
+
         return Response(
             {
                 "message": "Bill requested! A staff member will be with you shortly.",
@@ -1342,6 +1366,19 @@ class PublicTableServiceRequestView(APIView):
             message=final_message,
             status="OPEN",
         )
+        publish_restaurant_event(
+            table.organization_id,
+            "SERVICE_BELL",
+            table_name=table.name,
+            title=f"Bell · {table.name} ({default_label})",
+            message=final_message,
+            play_sound=True,
+            meta={
+                "request_id": service_req.id,
+                "request_type": req_type,
+                "table_id": table.id,
+            },
+        )
         return Response(
             {
                 "message": "Staff has been notified!",
@@ -1413,4 +1450,29 @@ class StaffServiceRequestView(APIView):
 
         service_req.handled_by = request.user
         service_req.save()
+        publish_restaurant_event(
+            org.id,
+            "TABLE_UPDATED",
+            table_name=service_req.table.name,
+            title=f"{service_req.table.name} request updated",
+            message=service_req.staff_reply or service_req.status,
+            play_sound=False,
+            meta={"request_id": service_req.id, "status": service_req.status},
+        )
         return Response(TableServiceRequestSerializer(service_req).data, status=status.HTTP_200_OK)
+
+
+class RestaurantEventsPingView(APIView):
+    """Zero-DB-query Redis live event ping for real-time restaurant bell & order alerts."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        try:
+            since = int(request.query_params.get("since") or 0)
+        except (TypeError, ValueError):
+            since = 0
+        return Response(get_restaurant_events(org.id, since_version=since), status=status.HTTP_200_OK)
