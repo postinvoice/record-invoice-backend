@@ -50,7 +50,24 @@ class Product(models.Model):
     category = models.ForeignKey(
         Category, on_delete=models.DO_NOTHING, null=True, blank=True
     )
+    brand = models.CharField(max_length=100, null=True, blank=True)
+    size = models.CharField(max_length=50, null=True, blank=True)
     color = models.CharField(max_length=100, null=True, blank=True)
+    rate = models.FloatField(
+        default=0.0,
+        null=True,
+        blank=True,
+        help_text="Default purchase rate per unit.",
+    )
+    description = models.TextField(null=True, blank=True)
+    is_vatable = models.BooleanField(
+        default=False,
+        help_text="Whether this purchase product is subject to VAT (False = PAN-only / non-VAT).",
+    )
+    vat_rate = models.FloatField(
+        default=13.0,
+        help_text="VAT percentage for Nepal (default 13%). Applied only when is_vatable is True.",
+    )
 
     def get_row_total(self):
         return self.quantity * self.rate
@@ -238,6 +255,10 @@ class PurchaseOrder(models.Model):
     )
     supplier_type = models.CharField(max_length=100, default="corporate")
     contact_person = models.CharField(max_length=50, null=True, blank=True)
+    sub_total = models.FloatField(default=0.0, null=True, blank=True)
+    taxable_amount = models.FloatField(default=0.0, null=True, blank=True)
+    non_taxable_amount = models.FloatField(default=0.0, null=True, blank=True)
+    vat_amount = models.FloatField(default=0.0, null=True, blank=True)
     total_amount = models.FloatField(null=False, blank=False)
     shipping_charge = models.FloatField(null=True, blank=True)
 
@@ -275,12 +296,15 @@ class PurchaseOrderProduct(models.Model):
     product = models.ForeignKey(
         "Product", blank=True, null=True, on_delete=models.DO_NOTHING
     )
-    quantity = models.PositiveIntegerField()
+    quantity = models.FloatField(default=1.0)
     purchase = models.ForeignKey(
         "PurchaseOrder", on_delete=models.CASCADE, related_name="products"
     )
     rate = models.FloatField(null=False, blank=False)
     row_total = models.FloatField(null=False, blank=False)
+    is_vatable = models.BooleanField(default=False)
+    vat_rate = models.FloatField(default=0.0)
+    vat_amount = models.FloatField(default=0.0)
 
     class Meta:
         db_table = '"purchase_data"."purchase_order_product"'

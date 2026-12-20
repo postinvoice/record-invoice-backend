@@ -37,6 +37,114 @@ def get_fiscal_year():
         return f"{year}/{str(year + 1)[-2:]}"
 
 
+def _parse_bool(val, default=False):
+    if val is None:
+        return default
+    if isinstance(val, bool):
+        return val
+    return str(val).strip().lower() in ("true", "1", "yes", "vat", "vatable")
+
+
+def _parse_vat_rate(val, default=13.0):
+    if val is None or val == "":
+        return default
+    try:
+        rate = float(val)
+    except (TypeError, ValueError):
+        raise ValidationError("VAT rate must be a valid number.")
+    if rate < 0 or rate > 100:
+        raise ValidationError("VAT rate must be between 0 and 100.")
+    return round(rate, 2)
+
+
+def _parse_non_negative_float(val, default=0.0, field_label="Rate"):
+    if val is None or val == "":
+        return default
+    try:
+        num = float(val)
+    except (TypeError, ValueError):
+        raise ValidationError(f"{field_label} must be a valid number.")
+    if num < 0:
+        raise ValidationError(f"{field_label} must be 0 or greater.")
+    return round(num, 2)
+
+
+def _compute_purchase_lines_and_totals(raw_products, user, active_org):
+    """Validate purchase products, enforce org scoping, and compute server-side VAT totals."""
+    prepared_lines = []
+    sub_total = 0.0
+    taxable_amount = 0.0
+    non_taxable_amount = 0.0
+    vat_amount_total = 0.0
+
+    for raw in raw_products:
+        if not isinstance(raw, dict):
+            raise ValidationError("Invalid product line format.")
+        if not all(k in raw for k in ("product", "quantity", "rate")):
+            raise ValidationError("Product, Quantity and Rate is required.")
+
+        try:
+            qty = float(raw["quantity"])
+            rate = float(raw["rate"])
+        except (TypeError, ValueError):
+            raise ValidationError("Quantity and Rate must be valid numbers.")
+
+        if rate <= 0 or qty <= 0:
+            raise ValidationError("Quantity and Rate must be greater than zero.")
+
+        prod_ref = raw["product"]
+        prod_id = prod_ref.get("id") if isinstance(prod_ref, dict) else prod_ref
+        prod_qs = Product.objects.filter(id=prod_id)
+        if active_org:
+            prod_qs = prod_qs.filter(organization=active_org)
+        else:
+            prod_qs = prod_qs.filter(user=user)
+        prod_obj = prod_qs.first()
+        if not prod_obj:
+            raise ValidationError(f"Purchase product {prod_id} not found in active organization.")
+
+        row_total = round(qty * rate, 2)
+        if "is_vatable" in raw and raw["is_vatable"] is not None:
+            is_vatable = _parse_bool(raw["is_vatable"], default=bool(prod_obj.is_vatable))
+        else:
+            is_vatable = bool(prod_obj.is_vatable)
+
+        if is_vatable:
+            raw_vat_rate = raw.get("vat_rate")
+            vat_rate = _parse_vat_rate(
+                raw_vat_rate if raw_vat_rate not in (None, "", 0, 0.0) else prod_obj.vat_rate,
+                default=13.0,
+            )
+            line_vat = round(row_total * vat_rate / 100.0, 2)
+            taxable_amount += row_total
+            vat_amount_total += line_vat
+        else:
+            vat_rate = 0.0
+            line_vat = 0.0
+            non_taxable_amount += row_total
+
+        sub_total += row_total
+        prepared_lines.append(
+            {
+                "product": prod_obj.id,
+                "quantity": qty,
+                "rate": rate,
+                "row_total": row_total,
+                "is_vatable": is_vatable,
+                "vat_rate": vat_rate,
+                "vat_amount": line_vat,
+            }
+        )
+
+    totals = {
+        "sub_total": round(sub_total, 2),
+        "taxable_amount": round(taxable_amount, 2),
+        "non_taxable_amount": round(non_taxable_amount, 2),
+        "vat_amount": round(vat_amount_total, 2),
+    }
+    return prepared_lines, totals
+
+
 class ProductView(APIView):
     permission_classes = [IsAuthenticated]
 
@@ -70,41 +178,77 @@ class ProductView(APIView):
                 )
 
     def post(self, request):
-        products_data = request.data.get("products", None)
-        if products_data is None:
-            products_data = [request.data]
+        raw_products = request.data.get("products", None)
+        is_bulk = isinstance(raw_products, list)
+        products_data = raw_products if is_bulk else [request.data]
 
+        active_org = get_active_organization(request.user, request=request)
         saved_products = []
         for p_data in products_data:
             category_id = p_data.get("category", None)
             if isinstance(category_id, dict):
                 category_id = category_id.get("id")
-            if not category_id:
-                raise ValidationError("Category is required")
 
-            name = p_data.get("product") or p_data.get("name")
+            category_instance = None
+            if category_id not in (None, ""):
+                try:
+                    category_instance = Category.objects.get(id=category_id)
+                except Category.DoesNotExist:
+                    raise ValidationError(f"Category with id {category_id} does not exist")
+
+            name = (p_data.get("product") or p_data.get("name") or "").strip()
             if not name:
                 raise ValidationError("Product name is required")
 
-            color = p_data.get("color", "")
+            brand = str(p_data.get("brand") or "").strip() or None
+            size = str(p_data.get("size") or "").strip() or None
+            color = str(p_data.get("color") or "").strip()
+            description = str(p_data.get("description") or "").strip() or None
+            rate = _parse_non_negative_float(p_data.get("rate"), default=0.0)
+            is_vatable = _parse_bool(p_data.get("is_vatable"), default=False)
+            vat_rate = _parse_vat_rate(p_data.get("vat_rate"), default=13.0) if is_vatable else 13.0
+
             try:
-                category_instance = Category.objects.get(id=category_id)
-                active_org = get_active_organization(request.user, request=request)
                 product, created = Product.objects.get_or_create(
                     user=request.user,
                     name=name,
                     category=category_instance,
                     organization=active_org,
-                    defaults={"color": color},
+                    defaults={
+                        "brand": brand,
+                        "size": size,
+                        "color": color,
+                        "rate": rate,
+                        "description": description,
+                        "is_vatable": is_vatable,
+                        "vat_rate": vat_rate,
+                    },
                 )
-                if not created and color:
-                    product.color = color
+                if not created:
+                    if brand is not None:
+                        product.brand = brand
+                    if size is not None:
+                        product.size = size
+                    if color:
+                        product.color = color
+                    if description is not None:
+                        product.description = description
+                    if "rate" in p_data:
+                        product.rate = rate
+                    if "is_vatable" in p_data:
+                        product.is_vatable = is_vatable
+                    if "vat_rate" in p_data or is_vatable:
+                        product.vat_rate = vat_rate
                     product.save()
                 saved_products.append(product)
-            except Category.DoesNotExist:
-                raise ValidationError(f"Category with id {category_id} does not exist")
             except IntegrityError:
                 continue
+
+        if not is_bulk and len(saved_products) == 1:
+            return Response(
+                ProductSerialier(saved_products[0]).data,
+                status=status.HTTP_201_CREATED,
+            )
 
         serializer = ProductSerialier(saved_products, many=True)
         return Response(
@@ -127,21 +271,33 @@ class ProductView(APIView):
 
         data = request.data.copy()
         name = data.get("name") or data.get("product")
-        color = data.get("color")
-        category_id = data.get("category")
-
-        if name:
-            product.name = name
-        if color is not None:
-            product.color = color
-        if category_id:
+        if name is not None and str(name).strip():
+            product.name = str(name).strip()
+        if "color" in data:
+            product.color = str(data.get("color") or "").strip()
+        if "brand" in data:
+            product.brand = str(data.get("brand") or "").strip() or None
+        if "size" in data:
+            product.size = str(data.get("size") or "").strip() or None
+        if "description" in data:
+            product.description = str(data.get("description") or "").strip() or None
+        if "rate" in data:
+            product.rate = _parse_non_negative_float(data.get("rate"), default=0.0)
+        if "is_vatable" in data:
+            product.is_vatable = _parse_bool(data.get("is_vatable"), default=False)
+        if "vat_rate" in data:
+            product.vat_rate = _parse_vat_rate(data.get("vat_rate"), default=13.0)
+        if "category" in data:
+            category_id = data.get("category")
             if isinstance(category_id, dict):
                 category_id = category_id.get("id")
-            try:
-                category_instance = Category.objects.get(id=category_id)
-                product.category = category_instance
-            except Category.DoesNotExist:
-                return Response({"error": "Category not found"}, status=status.HTTP_404_NOT_FOUND)
+            if category_id in (None, ""):
+                product.category = None
+            else:
+                try:
+                    product.category = Category.objects.get(id=category_id)
+                except Category.DoesNotExist:
+                    return Response({"error": "Category not found"}, status=status.HTTP_404_NOT_FOUND)
 
         try:
             product.save()
@@ -173,6 +329,7 @@ class ProductView(APIView):
 
 
 class PurchaseView(APIView):
+    permission_classes = [IsAuthenticated]
 
     def get(self, request, pk=None):
         active_org = get_active_organization(request.user, request=request)
@@ -246,21 +403,17 @@ class PurchaseView(APIView):
                 {"error": "No products found"}, status=status.HTTP_400_BAD_REQUEST
             )
 
-        # Validate product entries first
-        for product_data in request.data["products"]:
-            if not all(k in product_data for k in ("product", "quantity", "rate")):
-                return Response(
-                    {"error": "Product, Quantity and Rate is required"},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-            if float(product_data["rate"]) <= 0 or int(product_data["quantity"]) <= 0:
-                return Response(
-                    {"message": "Quantity and Rate must be greater than zero."},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
         try:
+            prepared_lines, vat_totals = _compute_purchase_lines_and_totals(
+                request.data["products"], request.user, active_org
+            )
+            shipping_charge = _parse_non_negative_float(
+                request.data.get("shipping_charge"), default=0.0, field_label="Shipping charge"
+            )
+            computed_total = round(
+                vat_totals["sub_total"] + vat_totals["vat_amount"] + shipping_charge, 2
+            )
+
             with transaction.atomic():
                 request_data = request.data.copy()
                 if "date" in request_data and request_data["date"]:
@@ -268,6 +421,11 @@ class PurchaseView(APIView):
                     if "T" not in str(today_str):
                         now = datetime.now().time().strftime("%H:%M:%S")
                         request_data["date"] = f"{today_str}T{now}"
+                request_data["sub_total"] = vat_totals["sub_total"]
+                request_data["taxable_amount"] = vat_totals["taxable_amount"]
+                request_data["non_taxable_amount"] = vat_totals["non_taxable_amount"]
+                request_data["vat_amount"] = vat_totals["vat_amount"]
+                request_data["total_amount"] = computed_total
                 serializer = PurchaseOrderSerializer(data=request_data)
                 try:
                     serializer.is_valid(raise_exception=True)
@@ -275,19 +433,21 @@ class PurchaseView(APIView):
                     raise IntegrityError(e)
                 purchase = serializer.save(user=request.user, organization=active_org)
 
-                for product_data in request.data["products"]:
-                    product_data["purchase"] = purchase.id
+                for line in prepared_lines:
+                    line_data = dict(line)
+                    line_data["purchase"] = purchase.id
                     product_serializer = PurchaseOrderProductSerializer(
-                        data=product_data
+                        data=line_data
                     )
                     product_serializer.is_valid(raise_exception=True)
                     product_serializer.save(user=request.user, organization=active_org)
 
                 if request.data.get("payment_status") == "PAID":
                     payment = Payment(
+                        organization=active_org,
                         purchase=purchase,
-                        amount_paid=float(request.data["total_amount"]),
-                        payment_date=request.data["date"],
+                        amount_paid=computed_total,
+                        payment_date=request_data.get("date", purchase.date),
                         payment_status="PAID",
                         payment_method=request.data.get("payment_method", None),
                         remarks=request.data.get("remarks", None),
@@ -298,8 +458,8 @@ class PurchaseView(APIView):
 
                 elif request.data.get("payment_status") == "PARTIALLY_PAID":
                     amount_paid = float(request.data.get("partial_amount", 0))
-                    total_amount = float(request.data.get("total_amount", 0))
-                    due_amount = float(total_amount) - float(amount_paid)
+                    total_amount = computed_total
+                    due_amount = max(0.0, round(total_amount - amount_paid, 2))
                     purchase.due_amount = due_amount
                     if due_amount == 0:
                         payment_status = "PAID"
@@ -307,13 +467,13 @@ class PurchaseView(APIView):
                     else:
                         payment_status = "PARTIALLY_PAID"
                         purchase.purchase_status = "DUE"
-                        purchase.due_amount = total_amount - amount_paid
 
                     payment = Payment(
+                        organization=active_org,
                         purchase=purchase,
                         amount_paid=amount_paid,
                         payment_status=payment_status,
-                        payment_date=request.data["date"],
+                        payment_date=request_data.get("date", purchase.date),
                         payment_method=request.data.get("payment_method", None),
                         remarks=request.data.get("remarks", None),
                         payment_type="purchase",
@@ -321,7 +481,7 @@ class PurchaseView(APIView):
                     payment.save()
 
                 elif request.data.get("payment_status") == "DUE":
-                    purchase.due_amount = float(request.data.get("total_amount", 0))
+                    purchase.due_amount = computed_total
                     purchase.purchase_status = "DUE"
 
                 purchase.save()
@@ -374,24 +534,34 @@ class PurchaseView(APIView):
                         now = datetime.now().time().strftime("%H:%M:%S")
                         request_data["date"] = f"{today_str}T{now}"
 
+                products_data = request.data.get("products") or request.data.get("items")
+                if products_data and isinstance(products_data, list):
+                    prepared_lines, vat_totals = _compute_purchase_lines_and_totals(
+                        products_data, request.user, active_org
+                    )
+                    shipping_charge = _parse_non_negative_float(
+                        request_data.get("shipping_charge", purchase.shipping_charge),
+                        default=0.0,
+                        field_label="Shipping charge",
+                    )
+                    request_data["sub_total"] = vat_totals["sub_total"]
+                    request_data["taxable_amount"] = vat_totals["taxable_amount"]
+                    request_data["non_taxable_amount"] = vat_totals["non_taxable_amount"]
+                    request_data["vat_amount"] = vat_totals["vat_amount"]
+                    request_data["total_amount"] = round(
+                        vat_totals["sub_total"] + vat_totals["vat_amount"] + shipping_charge, 2
+                    )
+
                 serializer = PurchaseOrderSerializer(purchase, data=request_data, partial=True)
                 serializer.is_valid(raise_exception=True)
                 purchase = serializer.save(user=request.user)
 
-                products_data = request.data.get("products") or request.data.get("items")
                 if products_data and isinstance(products_data, list):
                     PurchaseOrderProduct.objects.filter(purchase=purchase).delete()
-                    for p_data in products_data:
-                        if not isinstance(p_data, dict):
-                            continue
-                        product_data = dict(p_data)
-                        product_data["purchase"] = purchase.id
-                        if "row_total" not in product_data:
-                            qty = float(product_data.get("quantity") or 0.0)
-                            rate = float(product_data.get("rate") or 0.0)
-                            product_data["row_total"] = qty * rate
-                        
-                        product_serializer = PurchaseOrderProductSerializer(data=product_data)
+                    for line in prepared_lines:
+                        line_data = dict(line)
+                        line_data["purchase"] = purchase.id
+                        product_serializer = PurchaseOrderProductSerializer(data=line_data)
                         product_serializer.is_valid(raise_exception=True)
                         product_serializer.save(user=request.user, organization=active_org)
 
@@ -475,6 +645,7 @@ class PurchaseView(APIView):
 
 
 class SupplierView(APIView):
+    permission_classes = [IsAuthenticated]
     def get(self, request, pk=None):
         active_org = get_active_organization(request.user, request=request)
         if pk:
@@ -553,6 +724,8 @@ class SupplierView(APIView):
 
 
 class CategoryView(APIView):
+    permission_classes = [IsAuthenticated]
+
     def get(self, request):
         queryset = Category.objects.all()
         serializer = CategoriesSerializer(queryset, many=True)
@@ -560,6 +733,7 @@ class CategoryView(APIView):
 
 
 class PurchaseOrderProductView(APIView):
+    permission_classes = [IsAuthenticated]
     def get(self, request):
         active_org = get_active_organization(request.user, request=request)
         if active_org:
