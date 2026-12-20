@@ -125,7 +125,7 @@ class MenuItem(models.Model):
     vat_rate = models.FloatField(default=13.0)
     is_veg = models.BooleanField(default=True)
     is_available = models.BooleanField(default=True)
-    prep_time_mins = models.PositiveIntegerField(default=15)
+    prep_time_mins = models.PositiveIntegerField(default=0)
     image_url = models.TextField(blank=True, default="")
     enroll_count = models.PositiveIntegerField(
         default=0,
@@ -313,3 +313,68 @@ class KitchenOrderItem(models.Model):
 
     def __str__(self):
         return f"{self.item_name} x {self.quantity}"
+
+
+class TableServiceRequest(models.Model):
+    REQUEST_TYPE_CHOICES = [
+        ("CALL_WAITER", "Call"),
+        ("TIME_INQUIRY", "How long does it take?"),
+        ("WATER", "Need Water"),
+        ("CLEAN_TABLE", "Clean Table"),
+        ("CUTLERY", "Spoon / Cutlery"),
+        ("OTHER", "Other"),
+    ]
+    STATUS_CHOICES = [
+        ("OPEN", "Open"),
+        ("ACKNOWLEDGED", "Acknowledged"),
+        ("RESOLVED", "Resolved"),
+    ]
+
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        related_name="table_service_requests",
+    )
+    table = models.ForeignKey(
+        RestaurantTable,
+        on_delete=models.CASCADE,
+        related_name="service_requests",
+    )
+    session = models.ForeignKey(
+        TableSession,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="service_requests",
+    )
+    request_type = models.CharField(
+        max_length=24,
+        choices=REQUEST_TYPE_CHOICES,
+        default="CALL_WAITER",
+    )
+    label = models.CharField(max_length=100, blank=True, default="")
+    message = models.CharField(max_length=255, blank=True, default="")
+    status = models.CharField(
+        max_length=20,
+        choices=STATUS_CHOICES,
+        default="OPEN",
+        db_index=True,
+    )
+    staff_reply = models.CharField(max_length=255, blank=True, default="")
+    eta_mins = models.PositiveIntegerField(null=True, blank=True)
+    handled_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="+",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"restaurant_data"."table_service_request"'
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.table.name} — {self.request_type} ({self.status})"

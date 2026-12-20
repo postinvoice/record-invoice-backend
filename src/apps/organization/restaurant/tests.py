@@ -435,3 +435,97 @@ class RestaurantEndToEndTests(TestCase):
         poll_item = next(a for a in mgr_after.data["announcements"] if a["id"] == poll_id)
         self.assertEqual(poll_item["poll_tally"]["15 mins late"], 1)
         self.assertEqual(poll_item["read_count"], 1)
+
+    def test_permanent_table_qr_and_prep_time_defaults_zero(self):
+        t_res = self.client.post(
+            "/api/restaurant/tables/",
+            {"name": "Table QR Lock", "area": "Garden", "capacity": 4},
+            format="json",
+        )
+        self.assertEqual(t_res.status_code, status.HTTP_201_CREATED)
+        table_id = t_res.data["id"]
+        original_token = t_res.data["qr_token"]
+
+        # Regenerating QR must be forbidden and keep token unchanged
+        regen_res = self.client.post(f"/api/restaurant/tables/{table_id}/regenerate-qr/")
+        self.assertEqual(regen_res.status_code, status.HTTP_403_FORBIDDEN)
+        self.assertEqual(RestaurantTable.objects.get(pk=table_id).qr_token, original_token)
+
+        # New dish without prep_time_mins must default to 0 (never random 15)
+        item_res = self.client.post(
+            "/api/restaurant/menu-items/",
+            {"name": "Plain Coffee", "price": 120.0},
+            format="json",
+        )
+        self.assertEqual(item_res.status_code, status.HTTP_201_CREATED, item_res.data)
+        self.assertEqual(item_res.data["prep_time_mins"], 0)
+        item_id = item_res.data["id"]
+
+        # Admin can update prep_time_mins and clear back to 0
+        upd = self.client.patch(
+            f"/api/restaurant/menu-items/{item_id}/",
+            {"prep_time_mins": 12},
+            format="json",
+        )
+        self.assertEqual(upd.status_code, status.HTTP_200_OK)
+        self.assertEqual(upd.data["prep_time_mins"], 12)
+
+        cleared = self.client.patch(
+            f"/api/restaurant/menu-items/{item_id}/",
+            {"prep_time_mins": 0},
+            format="json",
+        )
+        self.assertEqual(cleared.status_code, status.HTTP_200_OK)
+        self.assertEqual(cleared.data["prep_time_mins"], 0)
+
+    def test_public_call_and_eta_service_requests(self):
+        t_res = self.client.post(
+            "/api/restaurant/tables/",
+            {"name": "Table 9", "area": "Main Hall", "capacity": 4},
+            format="json",
+        )
+        self.assertEqual(t_res.status_code, status.HTTP_201_CREATED)
+        table_id = t_res.data["id"]
+        qr_token = t_res.data["qr_token"]
+
+        # Unauthenticated guest calls staff with optional message
+        call_res = self.anon_client.post(
+            f"/api/restaurant/public/table/{qr_token}/service-request/",
+            {"request_type": "CALL_WAITER", "message": "Need water and extra spoon"},
+            format="json",
+        )
+        self.assertEqual(call_res.status_code, status.HTTP_201_CREATED, call_res.data)
+        req_id = call_res.data["request"]["id"]
+        self.assertEqual(call_res.data["request"]["table_name"], "Table 9")
+        self.assertEqual(call_res.data["request"]["status"], "OPEN")
+
+        # Staff lists open service requests
+        staff_list = self.client.get("/api/restaurant/service-requests/")
+        self.assertEqual(staff_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(staff_list.data), 1)
+        self.assertEqual(staff_list.data[0]["id"], req_id)
+
+        # Staff replies with ETA and acknowledges
+        reply_res = self.client.patch(
+            f"/api/restaurant/service-requests/{req_id}/",
+            {"status": "ACKNOWLEDGED", "eta_mins": 10, "staff_reply": "On the way!"},
+            format="json",
+        )
+        self.assertEqual(reply_res.status_code, status.HTTP_200_OK, reply_res.data)
+        self.assertEqual(reply_res.data["eta_mins"], 10)
+        self.assertEqual(reply_res.data["staff_reply"], "On the way!")
+
+        # Guest sees the updated status and ETA
+        guest_list = self.anon_client.get(
+            f"/api/restaurant/public/table/{qr_token}/service-request/"
+        )
+        self.assertEqual(guest_list.status_code, status.HTTP_200_OK)
+        self.assertEqual(guest_list.data[0]["status"], "ACKNOWLEDGED")
+        self.assertEqual(guest_list.data[0]["eta_mins"], 10)
+
+        # Closing table session resolves open calls for that table
+        close_res = self.client.post(f"/api/restaurant/tables/{table_id}/close-session/")
+        self.assertEqual(close_res.status_code, status.HTTP_200_OK)
+        after_close = self.client.get("/api/restaurant/service-requests/?status=OPEN,ACKNOWLEDGED")
+        self.assertEqual(after_close.status_code, status.HTTP_200_OK)
+        self.assertEqual(len(after_close.data), 0)

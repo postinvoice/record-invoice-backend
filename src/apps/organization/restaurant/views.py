@@ -2,7 +2,7 @@ import hashlib
 import logging
 import re
 import time
-from datetime import date
+from datetime import date, timedelta
 
 from django.db import IntegrityError, transaction
 from django.db.models import Count, F, Max, Sum
@@ -30,14 +30,15 @@ from apps.organization.restaurant.models import (
     MenuCategory,
     MenuItem,
     RestaurantTable,
+    TableServiceRequest,
     TableSession,
-    generate_table_qr_token,
 )
 from apps.organization.restaurant.serializers import (
     KitchenOrderSerializer,
     MenuCategorySerializer,
     MenuItemSerializer,
     RestaurantTableSerializer,
+    TableServiceRequestSerializer,
     TableSessionSerializer,
 )
 from apps.organization.sales.models import (
@@ -114,6 +115,12 @@ class PublicQrBillThrottle(PublicQrDualKeyThrottle):
     """Limit public 'Request Bill' clicks (3/min per IP and per table)."""
 
     scope = "public_qr_bill"
+
+
+class PublicQrServiceRequestThrottle(PublicQrDualKeyThrottle):
+    """Limit public 'Call' / 'How long?' clicks (5/min per IP and per table)."""
+
+    scope = "public_qr_service_request"
 
 
 def _is_valid_qr_token(qr_token: str) -> bool:
@@ -505,23 +512,18 @@ class RestaurantTableView(APIView):
 
 
 class RestaurantTableQrRegenerateView(APIView):
+    """Disabled: each table uses a permanent unique QR code placed on the physical table."""
+
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
-        if not _is_restaurant_admin(_get_org_role(request.user, org)):
-            return Response(
-                {"error": "Admin or Owner role required to regenerate table QR codes."},
-                status=status.HTTP_403_FORBIDDEN,
-            )
-        table = RestaurantTable.objects.filter(id=pk, organization=org).first()
-        if not table:
-            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
-        table.qr_token = generate_table_qr_token()
-        table.save(update_fields=["qr_token", "updated_at"])
-        return Response(RestaurantTableSerializer(table).data, status=status.HTTP_200_OK)
+        return Response(
+            {"error": "Table QR codes are permanent and cannot be regenerated."},
+            status=status.HTTP_403_FORBIDDEN,
+        )
 
 
 class MenuCategoryView(APIView):
@@ -858,8 +860,13 @@ class TableCheckoutView(APIView):
                     remarks=f"Table checkout ({table.name})",
                 )
 
-            # Mark any remaining non-cancelled KOTs as SERVED
+            # Mark any remaining non-cancelled KOTs as SERVED & resolve open waiter calls
             session.orders.exclude(status__in=["SERVED", "CANCELLED"]).update(status="SERVED")
+            TableServiceRequest.objects.filter(
+                organization=org,
+                table=table,
+                status__in=["OPEN", "ACKNOWLEDGED"],
+            ).update(status="RESOLVED", updated_at=now)
 
             session.customer_name = guest_label[:150]
             if customer_phone:
@@ -869,6 +876,11 @@ class TableCheckoutView(APIView):
             session.closed_at = now
             session.save(update_fields=["customer_name", "customer_phone", "invoice", "status", "closed_at"])
 
+            TableServiceRequest.objects.filter(
+                organization=org,
+                table=table,
+                status__in=["OPEN", "ACKNOWLEDGED"],
+            ).update(status="RESOLVED", updated_at=now)
             table.status = "AVAILABLE"
             table.save(update_fields=["status", "updated_at"])
 
@@ -930,6 +942,11 @@ class TableCloseSessionView(APIView):
                 sess.save(update_fields=["status", "closed_at"])
                 closed_codes.append(sess.session_code)
 
+            TableServiceRequest.objects.filter(
+                organization=org,
+                table=table,
+                status__in=["OPEN", "ACKNOWLEDGED"],
+            ).update(status="RESOLVED", updated_at=now)
             table.status = "AVAILABLE"
             table.save(update_fields=["status", "updated_at"])
 
@@ -1252,3 +1269,148 @@ class PublicRequestBillView(APIView):
             },
             status=status.HTTP_200_OK,
         )
+
+
+_SERVICE_REQUEST_DEFAULTS = {
+    "CALL_WAITER": ("Call", "Please come to our table."),
+    "TIME_INQUIRY": ("How long does it take?", "How much time will my order take?"),
+    "WATER": ("Need Water", "Please bring drinking water to our table."),
+    "CLEAN_TABLE": ("Clean Table", "Please clean and wipe our table."),
+    "CUTLERY": ("Spoon / Cutlery", "Please bring spoon, fork, or napkins."),
+    "OTHER": ("Table Request", "Customer needs assistance at the table."),
+}
+
+
+class PublicTableServiceRequestView(APIView):
+    """Unauthenticated customer calls staff or asks how long their order will take."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [PublicQrServiceRequestThrottle]
+
+    def _get_table(self, qr_token):
+        if not _is_valid_qr_token(qr_token):
+            return None
+        return (
+            RestaurantTable.objects.select_related("organization")
+            .filter(qr_token=qr_token, is_active=True, organization__archive=False)
+            .first()
+        )
+
+    def get(self, request, qr_token):
+        table = self._get_table(qr_token)
+        if not table:
+            return Response(
+                {"error": "Invalid or inactive table QR code."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        since = timezone.now() - timedelta(hours=3)
+        qs = TableServiceRequest.objects.filter(
+            organization=table.organization,
+            table=table,
+            created_at__gte=since,
+        ).select_related("table")[:20]
+        return Response(TableServiceRequestSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request, qr_token):
+        table = self._get_table(qr_token)
+        if not table:
+            return Response(
+                {"error": "Invalid or inactive table QR code."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        req_type = str(request.data.get("request_type") or "CALL_WAITER").strip().upper()
+        if req_type not in _SERVICE_REQUEST_DEFAULTS:
+            req_type = "CALL_WAITER"
+
+        default_label, default_message = _SERVICE_REQUEST_DEFAULTS[req_type]
+        raw_message = str(request.data.get("message") or "").strip()[:160]
+        final_message = raw_message or default_message
+
+        active_session = (
+            table.sessions.filter(status__in=["OPEN", "BILL_REQUESTED"])
+            .order_by("-opened_at")
+            .first()
+        )
+
+        service_req = TableServiceRequest.objects.create(
+            organization=table.organization,
+            table=table,
+            session=active_session,
+            request_type=req_type,
+            label=default_label,
+            message=final_message,
+            status="OPEN",
+        )
+        return Response(
+            {
+                "message": "Staff has been notified!",
+                "request": TableServiceRequestSerializer(service_req).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class StaffServiceRequestView(APIView):
+    """Authenticated restaurant staff view and respond to live table calls / ETA inquiries."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        since = timezone.now() - timedelta(hours=12)
+        qs = TableServiceRequest.objects.filter(
+            organization=org,
+            created_at__gte=since,
+        ).select_related("table")
+        status_param = request.query_params.get("status")
+        if status_param:
+            statuses = [s.strip().upper() for s in status_param.split(",") if s.strip()]
+            if statuses:
+                qs = qs.filter(status__in=statuses)
+        return Response(TableServiceRequestSerializer(qs[:50], many=True).data, status=status.HTTP_200_OK)
+
+    def patch(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_staff(_get_org_role(request.user, org)):
+            return Response(
+                {"error": "Waiter, Admin, or Owner role required."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        service_req = TableServiceRequest.objects.filter(id=pk, organization=org).select_related("table").first()
+        if not service_req:
+            return Response({"error": "Service request not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        next_status = request.data.get("status")
+        if next_status is not None:
+            next_status = str(next_status).strip().upper()
+            if next_status not in ("OPEN", "ACKNOWLEDGED", "RESOLVED"):
+                return Response({"error": "Invalid status."}, status=status.HTTP_400_BAD_REQUEST)
+            service_req.status = next_status
+
+        if "staff_reply" in request.data:
+            service_req.staff_reply = str(request.data.get("staff_reply") or "").strip()[:255]
+
+        if "eta_mins" in request.data:
+            raw_eta = request.data.get("eta_mins")
+            if raw_eta is None or raw_eta == "":
+                service_req.eta_mins = None
+            else:
+                try:
+                    eta_val = int(raw_eta)
+                    if eta_val < 0 or eta_val > 240:
+                        return Response(
+                            {"error": "eta_mins must be between 0 and 240."},
+                            status=status.HTTP_400_BAD_REQUEST,
+                        )
+                    service_req.eta_mins = eta_val
+                except (TypeError, ValueError):
+                    return Response({"error": "Invalid eta_mins."}, status=status.HTTP_400_BAD_REQUEST)
+
+        service_req.handled_by = request.user
+        service_req.save()
+        return Response(TableServiceRequestSerializer(service_req).data, status=status.HTTP_200_OK)

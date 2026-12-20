@@ -175,6 +175,7 @@ REST_FRAMEWORK = {
         "public_qr_order_burst": "3/min",
         "public_qr_order_hourly": "15/hour",
         "public_qr_bill": "3/min",
+        "public_qr_service_request": "5/min",
     },
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.CustomCursorPagination",
     "PAGE_SIZE": 50,

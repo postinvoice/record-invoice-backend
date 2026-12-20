@@ -7,6 +7,7 @@ from apps.organization.restaurant.models import (
     MenuCategory,
     MenuItem,
     RestaurantTable,
+    TableServiceRequest,
     TableSession,
 )
 
@@ -76,6 +77,17 @@ class MenuItemSerializer(serializers.ModelSerializer):
         if value is not None and (float(value) < 0 or float(value) > 100):
             raise serializers.ValidationError("VAT rate must be between 0 and 100.")
         return float(value) if value is not None else 13.0
+
+    def validate_prep_time_mins(self, value):
+        if value is None or value == "":
+            return 0
+        try:
+            mins = int(value)
+        except (TypeError, ValueError):
+            raise serializers.ValidationError("Ready time must be a whole number of minutes.")
+        if mins < 0 or mins > 1440:
+            raise serializers.ValidationError("Ready time must be between 0 and 1440 minutes.")
+        return mins
 
     def validate_image_url(self, value):
         if not value:
@@ -256,3 +268,37 @@ class RestaurantTableSerializer(serializers.ModelSerializer):
             "ready_kots": ready_kots,
             **totals,
         }
+
+
+class TableServiceRequestSerializer(serializers.ModelSerializer):
+    table_id = serializers.IntegerField(source="table.id", read_only=True)
+    table_name = serializers.CharField(source="table.name", read_only=True)
+    table_area = serializers.CharField(source="table.area", read_only=True)
+    qr_token = serializers.CharField(source="table.qr_token", read_only=True)
+
+    class Meta:
+        model = TableServiceRequest
+        fields = [
+            "id",
+            "table_id",
+            "table_name",
+            "table_area",
+            "qr_token",
+            "request_type",
+            "label",
+            "message",
+            "status",
+            "staff_reply",
+            "eta_mins",
+            "created_at",
+            "updated_at",
+        ]
+        read_only_fields = [
+            "id",
+            "table_id",
+            "table_name",
+            "table_area",
+            "qr_token",
+            "created_at",
+            "updated_at",
+        ]

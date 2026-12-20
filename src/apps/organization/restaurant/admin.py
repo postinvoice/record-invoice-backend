@@ -6,6 +6,7 @@ from apps.organization.restaurant.models import (
     MenuCategory,
     MenuItem,
     RestaurantTable,
+    TableServiceRequest,
     TableSession,
 )
 
@@ -15,3 +16,4 @@ admin.site.register(MenuItem)
 admin.site.register(TableSession)
 admin.site.register(KitchenOrder)
 admin.site.register(KitchenOrderItem)
+admin.site.register(TableServiceRequest)

@@ -9,9 +9,11 @@ from apps.organization.restaurant.views import (
     PublicRequestBillView,
     PublicTableMenuView,
     PublicTableOrderView,
+    PublicTableServiceRequestView,
     RestaurantDashboardView,
     RestaurantTableQrRegenerateView,
     RestaurantTableView,
+    StaffServiceRequestView,
     TableCheckoutView,
     TableCloseSessionView,
     TableNewCustomerView,
@@ -54,6 +56,12 @@ urlpatterns = [
     path("menu-items/<int:pk>/", MenuItemView.as_view(), name="restaurant-menu-item-detail"),
     path("orders/", KitchenOrderView.as_view(), name="restaurant-orders"),
     path("orders/<int:pk>/status/", KitchenOrderStatusView.as_view(), name="restaurant-order-status"),
+    path("service-requests/", StaffServiceRequestView.as_view(), name="restaurant-service-requests"),
+    path(
+        "service-requests/<int:pk>/",
+        StaffServiceRequestView.as_view(),
+        name="restaurant-service-request-detail",
+    ),
     # Public customer QR ordering endpoints
     path("public/table/<str:qr_token>/", PublicTableMenuView.as_view(), name="restaurant-public-menu"),
     path(
@@ -65,6 +73,11 @@ urlpatterns = [
         "public/table/<str:qr_token>/request-bill/",
         PublicRequestBillView.as_view(),
         name="restaurant-public-request-bill",
+    ),
+    path(
+        "public/table/<str:qr_token>/service-request/",
+        PublicTableServiceRequestView.as_view(),
+        name="restaurant-public-service-request",
     ),
     path(
         "public/table/<str:qr_token>/item/<int:item_id>/click/",
