@@ -1928,8 +1928,11 @@ class OrganizationMemberDetailView(APIView):
             return Response({"error": "Member not found"}, status=status.HTTP_404_NOT_FOUND)
 
         new_role = request.data.get("role")
-        if not new_role or new_role not in ["OWNER", "ADMIN", "EDITOR", "VIEWER"]:
-            return Response({"error": "Role must be OWNER, ADMIN, EDITOR, or VIEWER"}, status=status.HTTP_400_BAD_REQUEST)
+        if not new_role or new_role not in ["OWNER", "ADMIN", "WAITER", "EDITOR", "VIEWER"]:
+            return Response(
+                {"error": "Role must be OWNER, ADMIN, WAITER, EDITOR, or VIEWER"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         # Non-owners (admins) cannot demote or promote to OWNER, and cannot modify other owners
         requester_is_owner = is_org_owner or (requester_member and requester_member.role == "OWNER")
@@ -2009,8 +2012,11 @@ class CreateInviteView(APIView):
         if not email or "@" not in email:
             return Response({"error": "A valid email address is required"}, status=status.HTTP_400_BAD_REQUEST)
 
-        if role not in ["ADMIN", "EDITOR", "VIEWER"]:
-            return Response({"error": "Role must be ADMIN, EDITOR, or VIEWER"}, status=status.HTTP_400_BAD_REQUEST)
+        if role not in ["ADMIN", "WAITER", "EDITOR", "VIEWER"]:
+            return Response(
+                {"error": "Role must be ADMIN, WAITER, EDITOR, or VIEWER"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         org = Organization.objects.filter(id=org_id, archive=False).first()
         if not org:

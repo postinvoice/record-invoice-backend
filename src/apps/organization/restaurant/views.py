@@ -15,7 +15,7 @@ from rest_framework.views import APIView
 logger = logging.getLogger(__name__)
 _QR_TOKEN_RE = re.compile(r"^tbl_[A-Za-z0-9_-]{8,60}$")
 
-from apps.account.models import get_active_organization
+from apps.account.models import OrganizationMember, get_active_organization
 from apps.core.cache import (
     bump_cache_version,
     get_org_or_user_scope,
@@ -192,6 +192,23 @@ def _sync_menu_item_product(menu_item: MenuItem, user):
 def _require_org(request):
     org = get_active_organization(request.user, request=request)
     return org
+
+
+def _get_org_role(user, org) -> str | None:
+    if not user or not org:
+        return None
+    if org.user_id == user.id:
+        return "OWNER"
+    member = OrganizationMember.objects.filter(organization=org, user=user).first()
+    return member.role if member else None
+
+
+def _is_restaurant_admin(role: str | None) -> bool:
+    return role in ("OWNER", "ADMIN", "EDITOR")
+
+
+def _is_restaurant_staff(role: str | None) -> bool:
+    return role in ("OWNER", "ADMIN", "WAITER", "EDITOR")
 
 
 def _get_or_open_session(table: RestaurantTable, customer_name="", customer_phone=""):
@@ -390,6 +407,7 @@ class RestaurantDashboardView(APIView):
                     "system_type": org.system_type,
                     "business_category": org.business_category,
                 },
+                "user_role": _get_org_role(request.user, org) or "VIEWER",
                 "table_counts": status_counts,
                 "kot_counts": kot_counts,
                 "today_sales": today_sales,
@@ -433,6 +451,11 @@ class RestaurantTableView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response(
+                {"error": "Admin or Owner role required to create tables."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         serializer = RestaurantTableSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -448,6 +471,11 @@ class RestaurantTableView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response(
+                {"error": "Admin or Owner role required to update tables."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         table = RestaurantTable.objects.filter(id=pk, organization=org).first()
         if not table:
             return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -460,6 +488,11 @@ class RestaurantTableView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response(
+                {"error": "Admin or Owner role required to delete tables."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         table = RestaurantTable.objects.filter(id=pk, organization=org).first()
         if not table:
             return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -475,6 +508,11 @@ class RestaurantTableQrRegenerateView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response(
+                {"error": "Admin or Owner role required to regenerate table QR codes."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
         table = RestaurantTable.objects.filter(id=pk, organization=org).first()
         if not table:
             return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -497,6 +535,8 @@ class MenuCategoryView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response({"error": "Admin or Owner role required."}, status=status.HTTP_403_FORBIDDEN)
         serializer = MenuCategorySerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -513,6 +553,8 @@ class MenuCategoryView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response({"error": "Admin or Owner role required."}, status=status.HTTP_403_FORBIDDEN)
         cat = MenuCategory.objects.filter(id=pk, organization=org).first()
         if not cat:
             return Response({"error": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -526,6 +568,8 @@ class MenuCategoryView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response({"error": "Admin or Owner role required."}, status=status.HTTP_403_FORBIDDEN)
         cat = MenuCategory.objects.filter(id=pk, organization=org).first()
         if not cat:
             return Response({"error": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -551,6 +595,8 @@ class MenuItemView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response({"error": "Admin or Owner role required."}, status=status.HTTP_403_FORBIDDEN)
         serializer = MenuItemSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
@@ -570,6 +616,8 @@ class MenuItemView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response({"error": "Admin or Owner role required."}, status=status.HTTP_403_FORBIDDEN)
         item = MenuItem.objects.filter(id=pk, organization=org).first()
         if not item:
             return Response({"error": "Menu item not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -592,6 +640,8 @@ class MenuItemView(APIView):
         org = _require_org(request)
         if not org:
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_admin(_get_org_role(request.user, org)):
+            return Response({"error": "Admin or Owner role required."}, status=status.HTTP_403_FORBIDDEN)
         item = MenuItem.objects.filter(id=pk, organization=org).first()
         if not item:
             return Response({"error": "Menu item not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -834,6 +884,114 @@ class TableCheckoutView(APIView):
                 "total_amount": final_total,
                 "invoice_status": invoice.invoice_status,
                 "session_code": session.session_code,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class TableCloseSessionView(APIView):
+    """Waiter or Admin closes the active customer order session on a table.
+
+    Locks that customer's orders/bill under their isolated session and sets the
+    table back to AVAILABLE so the next customer cannot see or mix into it.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_staff(_get_org_role(request.user, org)):
+            return Response(
+                {"error": "Waiter, Admin, or Owner role required to close table orders."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        table = RestaurantTable.objects.filter(id=pk, organization=org).first()
+        if not table:
+            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        now = timezone.now()
+        with transaction.atomic():
+            active_sessions = list(
+                TableSession.objects.select_for_update().filter(
+                    table=table,
+                    status__in=["OPEN", "BILL_REQUESTED"],
+                )
+            )
+            closed_codes = []
+            for sess in active_sessions:
+                sess.orders.exclude(status__in=["SERVED", "CANCELLED"]).update(status="SERVED")
+                sess.status = "CLOSED"
+                sess.closed_at = now
+                sess.save(update_fields=["status", "closed_at"])
+                closed_codes.append(sess.session_code)
+
+            table.status = "AVAILABLE"
+            table.save(update_fields=["status", "updated_at"])
+
+        return Response(
+            {
+                "message": f"{table.name} order session closed.",
+                "closed_sessions": closed_codes,
+                "table": RestaurantTableSerializer(table).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class TableNewCustomerView(APIView):
+    """Waiter or Admin clicks 'New Customer in Table X'.
+
+    Closes any prior open session on that table and opens a brand-new isolated
+    TableSession so the table QR starts clean for the new customer.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_staff(_get_org_role(request.user, org)):
+            return Response(
+                {"error": "Waiter, Admin, or Owner role required to start a new customer session."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        table = RestaurantTable.objects.filter(id=pk, organization=org, is_active=True).first()
+        if not table:
+            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        customer_name = str(request.data.get("customer_name") or "").strip()[:150]
+        customer_phone = str(request.data.get("customer_phone") or "").strip()[:30]
+        now = timezone.now()
+
+        with transaction.atomic():
+            prior_sessions = TableSession.objects.select_for_update().filter(
+                table=table,
+                status__in=["OPEN", "BILL_REQUESTED"],
+            )
+            for prev in prior_sessions:
+                prev.orders.exclude(status__in=["SERVED", "CANCELLED"]).update(status="SERVED")
+                prev.status = "CLOSED"
+                prev.closed_at = now
+                prev.save(update_fields=["status", "closed_at"])
+
+            new_session = TableSession.objects.create(
+                organization=org,
+                table=table,
+                status="OPEN",
+                customer_name=customer_name,
+                customer_phone=customer_phone,
+            )
+            table.status = "OCCUPIED"
+            table.save(update_fields=["status", "updated_at"])
+
+        return Response(
+            {
+                "message": f"New customer session ({new_session.session_code}) started on {table.name}.",
+                "session": TableSessionSerializer(new_session).data,
+                "table": RestaurantTableSerializer(table).data,
             },
             status=status.HTTP_201_CREATED,
         )

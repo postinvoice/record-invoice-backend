@@ -311,6 +311,7 @@ class OrganizationMember(models.Model):
     ROLE_CHOICES = [
         ("OWNER", "Owner"),
         ("ADMIN", "Admin"),
+        ("WAITER", "Waiter"),
         ("EDITOR", "Editor"),
         ("VIEWER", "Viewer"),
     ]
@@ -339,6 +340,7 @@ class OrganizationInvite(models.Model):
     ROLE_CHOICES = [
         ("OWNER", "Owner"),
         ("ADMIN", "Admin"),
+        ("WAITER", "Waiter"),
         ("EDITOR", "Editor"),
         ("VIEWER", "Viewer"),
     ]

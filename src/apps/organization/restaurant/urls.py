@@ -12,6 +12,8 @@ from apps.organization.restaurant.views import (
     RestaurantTableQrRegenerateView,
     RestaurantTableView,
     TableCheckoutView,
+    TableCloseSessionView,
+    TableNewCustomerView,
 )
 
 urlpatterns = [
@@ -28,6 +30,16 @@ urlpatterns = [
         "tables/<int:pk>/checkout/",
         TableCheckoutView.as_view(),
         name="restaurant-table-checkout",
+    ),
+    path(
+        "tables/<int:pk>/close-session/",
+        TableCloseSessionView.as_view(),
+        name="restaurant-table-close-session",
+    ),
+    path(
+        "tables/<int:pk>/new-customer/",
+        TableNewCustomerView.as_view(),
+        name="restaurant-table-new-customer",
     ),
     path("categories/", MenuCategoryView.as_view(), name="restaurant-categories"),
     path("categories/<int:pk>/", MenuCategoryView.as_view(), name="restaurant-category-detail"),

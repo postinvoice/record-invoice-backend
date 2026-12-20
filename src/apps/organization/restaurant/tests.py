@@ -268,3 +268,70 @@ class RestaurantEndToEndTests(TestCase):
             finally:
                 restaurant_views.PublicQrOrderBurstThrottle.cache = orig_burst_cache
                 restaurant_views.PublicQrOrderHourlyThrottle.cache = orig_hourly_cache
+
+    def test_waiter_role_close_order_and_new_customer_session_isolation(self):
+        from apps.account.models import OrganizationMember
+
+        # Create Table 1 & dish as Owner
+        t_res = self.client.post(
+            "/api/restaurant/tables/",
+            {"name": "Table 1", "area": "Main", "capacity": 4},
+            format="json",
+        )
+        table_id = t_res.data["id"]
+        qr_token = t_res.data["qr_token"]
+        item_res = self.client.post(
+            "/api/restaurant/menu-items/",
+            {"item_code": "101", "name": "Aata Veg Mo:Mo", "price": 180.0, "is_veg": True},
+            format="json",
+        )
+        item_id = item_res.data["id"]
+
+        # Create a WAITER user in the same restaurant organization
+        waiter = User.objects.create_user(
+            username="waiter1",
+            email="waiter1@test.com",
+            name="Waiter One",
+            password="Password123!",
+        )
+        OrganizationMember.objects.create(organization=self.org, user=waiter, role="WAITER")
+        waiter_client = APIClient()
+        waiter_client.force_authenticate(user=waiter)
+        waiter_client.credentials(HTTP_X_ORGANIZATION_ID=str(self.org.id))
+
+        # Waiter cannot create/modify menu items or tables (403)
+        denied = waiter_client.post(
+            "/api/restaurant/menu-items/",
+            {"name": "Unauthorized Dish", "price": 100.0},
+            format="json",
+        )
+        self.assertEqual(denied.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Customer 1 orders from Table 1 QR
+        c1_order = self.anon_client.post(
+            f"/api/restaurant/public/table/{qr_token}/order/",
+            {"customer_name": "Customer 1", "items": [{"menu_item": item_id, "quantity": 2}]},
+            format="json",
+        )
+        self.assertEqual(c1_order.status_code, status.HTTP_201_CREATED)
+        c1_session_code = c1_order.data["active_session"]["session_code"]
+
+        # Waiter closes Table 1 order -> Customer 1's session is locked & closed
+        close_res = waiter_client.post(f"/api/restaurant/tables/{table_id}/close-session/")
+        self.assertEqual(close_res.status_code, status.HTTP_200_OK, close_res.data)
+        self.assertEqual(close_res.data["table"]["status"], "AVAILABLE")
+        self.assertIn(c1_session_code, close_res.data["closed_sessions"])
+
+        # Waiter clicks "New Customer in Table 1" -> brand-new isolated session opens
+        new_cust = waiter_client.post(f"/api/restaurant/tables/{table_id}/new-customer/")
+        self.assertEqual(new_cust.status_code, status.HTTP_201_CREATED, new_cust.data)
+        c2_session_code = new_cust.data["session"]["session_code"]
+        self.assertNotEqual(c1_session_code, c2_session_code)
+        self.assertEqual(new_cust.data["session"]["totals"]["item_count"], 0)
+        self.assertEqual(new_cust.data["table"]["status"], "OCCUPIED")
+
+        # Customer 2 scans Table 1 QR -> sees ONLY their clean new session (0 orders from Customer 1)
+        pub_c2 = self.anon_client.get(f"/api/restaurant/public/table/{qr_token}/")
+        self.assertEqual(pub_c2.status_code, status.HTTP_200_OK)
+        self.assertEqual(pub_c2.data["active_session"]["session_code"], c2_session_code)
+        self.assertEqual(pub_c2.data["active_session"]["totals"]["item_count"], 0)
