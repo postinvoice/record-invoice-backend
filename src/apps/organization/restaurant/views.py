@@ -1,3 +1,7 @@
+import hashlib
+import logging
+import re
+import time
 from datetime import date
 
 from django.db import IntegrityError, transaction
@@ -7,6 +11,9 @@ from rest_framework import status
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
+
+logger = logging.getLogger(__name__)
+_QR_TOKEN_RE = re.compile(r"^tbl_[A-Za-z0-9_-]{8,60}$")
 
 from apps.account.models import get_active_organization
 from apps.core.cache import (
@@ -42,10 +49,94 @@ from apps.organization.sales.models import (
 )
 
 
-class PublicQrOrderThrottle(RedisBaseThrottle):
-    """Rate limit guest QR orders to prevent spam."""
+class PublicQrMenuThrottle(RedisBaseThrottle):
+    """Rate-limit QR menu lookups per IP to stop QR token enumeration/scraping."""
 
-    scope = "anon"
+    scope = "public_qr_menu"
+
+
+class PublicQrDualKeyThrottle(RedisBaseThrottle):
+    """Rate-limit public table actions by BOTH client IP and table QR token.
+
+    Blocks both a single abusive IP and distributed attackers targeting one table.
+    """
+
+    def allow_request(self, request, view):
+        if self.rate is None:
+            return True
+
+        ip_key = self.cache_format % {
+            "scope": self.scope,
+            "ident": f"ip:{self.get_ident(request)}",
+        }
+        keys = [ip_key]
+        qr_token = (getattr(view, "kwargs", None) or {}).get("qr_token")
+        if qr_token:
+            token_hash = hashlib.sha256(str(qr_token).encode("utf-8")).hexdigest()[:24]
+            keys.append(
+                self.cache_format % {"scope": self.scope, "ident": f"tbl:{token_hash}"}
+            )
+
+        self.now = time.time()
+        try:
+            histories = {}
+            for key in keys:
+                history = list(self.cache.get(key, []))
+                while history and history[-1] <= self.now - self.duration:
+                    history.pop()
+                if len(history) >= self.num_requests:
+                    self.history = history
+                    return self.throttle_failure()
+                histories[key] = history
+
+            for key, history in histories.items():
+                history.insert(0, self.now)
+                self.cache.set(key, history, self.duration)
+            return True
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Public QR throttle cache unavailable for scope=%s: %s", self.scope, exc)
+            return True
+
+
+class PublicQrOrderBurstThrottle(PublicQrDualKeyThrottle):
+    """Strict burst limit on public QR order placement (3/min per IP and per table)."""
+
+    scope = "public_qr_order_burst"
+
+
+class PublicQrOrderHourlyThrottle(PublicQrDualKeyThrottle):
+    """Sustained hourly limit on public QR order placement (15/hour per IP and per table)."""
+
+    scope = "public_qr_order_hourly"
+
+
+class PublicQrBillThrottle(PublicQrDualKeyThrottle):
+    """Limit public 'Request Bill' clicks (3/min per IP and per table)."""
+
+    scope = "public_qr_bill"
+
+
+def _is_valid_qr_token(qr_token: str) -> bool:
+    return bool(qr_token and _QR_TOKEN_RE.match(str(qr_token)))
+
+
+def _is_duplicate_qr_order(table_id: int, raw_items) -> bool:
+    """Reject identical repeat orders on the same table within 15 seconds (double-click / replay)."""
+    if not isinstance(raw_items, list) or not raw_items:
+        return False
+    canonical = []
+    for row in raw_items:
+        if isinstance(row, dict):
+            mid = row.get("menu_item") or row.get("menu_item_id") or row.get("id")
+            qty = row.get("quantity", 1)
+            canonical.append(f"{mid}:{qty}")
+    canonical.sort()
+    sig = hashlib.sha256(f"{table_id}|{'|'.join(canonical)}".encode("utf-8")).hexdigest()[:24]
+    cache_key = f"qr_order_dedup:{sig}"
+    if safe_cache_get(cache_key):
+        return True
+    safe_cache_set(cache_key, 1, timeout=15)
+    return False
 
 
 def _sync_menu_item_product(menu_item: MenuItem, user):
@@ -139,11 +230,12 @@ def _create_kot_for_table(table, raw_items, source="CUSTOMER_QR", notes="", cust
     """Validate items and create a KitchenOrder inside an atomic transaction."""
     if not isinstance(raw_items, list) or not raw_items:
         return None, "At least one menu item is required."
-    if len(raw_items) > 50:
-        return None, "Too many items in a single order."
+    if len(raw_items) > 25:
+        return None, "Too many distinct items in a single order (max 25)."
 
     menu_ids = []
     parsed_rows = []
+    total_qty = 0
     for row in raw_items:
         if not isinstance(row, dict):
             return None, "Invalid item format."
@@ -154,8 +246,11 @@ def _create_kot_for_table(table, raw_items, source="CUSTOMER_QR", notes="", cust
             qty_int = int(qty)
         except (TypeError, ValueError):
             return None, "Each item must have a valid menu_item and integer quantity."
-        if qty_int < 1 or qty_int > 100:
-            return None, "Item quantity must be between 1 and 100."
+        if qty_int < 1 or qty_int > 50:
+            return None, "Item quantity must be between 1 and 50."
+        total_qty += qty_int
+        if total_qty > 100:
+            return None, "Total quantity in a single order cannot exceed 100."
         menu_ids.append(mid_int)
         parsed_rows.append((mid_int, qty_int, str(row.get("notes") or "")[:255]))
 
@@ -171,6 +266,10 @@ def _create_kot_for_table(table, raw_items, source="CUSTOMER_QR", notes="", cust
 
     with transaction.atomic():
         session = _get_or_open_session(table, customer_name=customer_name, customer_phone=customer_phone)
+        if source == "CUSTOMER_QR":
+            open_kots_count = session.orders.exclude(status="CANCELLED").count()
+            if open_kots_count >= 15:
+                return None, "Maximum order limit reached for this table session. Please ask staff for assistance."
         last_kot = (
             KitchenOrder.objects.filter(organization=table.organization)
             .aggregate(mx=Max("kot_number"))["mx"]
@@ -454,9 +553,15 @@ class MenuItemView(APIView):
             return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
         serializer = MenuItemSerializer(data=request.data)
         serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            item = serializer.save(organization=org)
-            _sync_menu_item_product(item, request.user)
+        try:
+            with transaction.atomic():
+                item = serializer.save(organization=org)
+                _sync_menu_item_product(item, request.user)
+        except IntegrityError:
+            return Response(
+                {"error": "Another menu dish already uses this menu code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         bump_cache_version("restaurant_menu", org.id)
         bump_cache_version("sales_products", get_org_or_user_scope(request.user, org))
         return Response(MenuItemSerializer(item).data, status=status.HTTP_201_CREATED)
@@ -470,9 +575,15 @@ class MenuItemView(APIView):
             return Response({"error": "Menu item not found."}, status=status.HTTP_404_NOT_FOUND)
         serializer = MenuItemSerializer(item, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        with transaction.atomic():
-            item = serializer.save()
-            _sync_menu_item_product(item, request.user)
+        try:
+            with transaction.atomic():
+                item = serializer.save()
+                _sync_menu_item_product(item, request.user)
+        except IntegrityError:
+            return Response(
+                {"error": "Another menu dish already uses this menu code."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         bump_cache_version("restaurant_menu", org.id)
         bump_cache_version("sales_products", get_org_or_user_scope(request.user, org))
         return Response(MenuItemSerializer(item).data, status=status.HTTP_200_OK)
@@ -737,8 +848,14 @@ class PublicTableMenuView(APIView):
     """Customer scans table QR -> loads restaurant menu + active table orders."""
 
     permission_classes = [AllowAny]
+    throttle_classes = [PublicQrMenuThrottle]
 
     def get(self, request, qr_token):
+        if not _is_valid_qr_token(qr_token):
+            return Response(
+                {"error": "Invalid or inactive table QR code."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
         table = (
             RestaurantTable.objects.select_related("organization")
             .filter(qr_token=qr_token, is_active=True, organization__archive=False)
@@ -797,9 +914,14 @@ class PublicTableOrderView(APIView):
     """Customer places an order from their table via QR code."""
 
     permission_classes = [AllowAny]
-    throttle_classes = [PublicQrOrderThrottle]
+    throttle_classes = [PublicQrOrderBurstThrottle, PublicQrOrderHourlyThrottle]
 
     def post(self, request, qr_token):
+        if not _is_valid_qr_token(qr_token):
+            return Response(
+                {"error": "Invalid or inactive table QR code."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
         table = (
             RestaurantTable.objects.select_related("organization")
             .filter(qr_token=qr_token, is_active=True, organization__archive=False)
@@ -811,9 +933,18 @@ class PublicTableOrderView(APIView):
                 status=status.HTTP_404_NOT_FOUND,
             )
 
+        raw_items = request.data.get("items") or []
+        if _is_duplicate_qr_order(table.id, raw_items):
+            return Response(
+                {
+                    "error": "Duplicate order detected. Please wait a few seconds before placing the same order again."
+                },
+                status=status.HTTP_429_TOO_MANY_REQUESTS,
+            )
+
         kot, err = _create_kot_for_table(
             table,
-            request.data.get("items") or [],
+            raw_items,
             source="CUSTOMER_QR",
             notes=request.data.get("notes") or "",
             customer_name=request.data.get("customer_name") or "",
@@ -837,9 +968,14 @@ class PublicRequestBillView(APIView):
     """Customer taps 'Request Bill' on their phone to alert the restaurant counter."""
 
     permission_classes = [AllowAny]
-    throttle_classes = [PublicQrOrderThrottle]
+    throttle_classes = [PublicQrBillThrottle]
 
     def post(self, request, qr_token):
+        if not _is_valid_qr_token(qr_token):
+            return Response(
+                {"error": "Invalid or inactive table QR code."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
         table = (
             RestaurantTable.objects.select_related("organization")
             .filter(qr_token=qr_token, is_active=True, organization__archive=False)

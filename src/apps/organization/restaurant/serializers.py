@@ -42,6 +42,7 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "category",
             "category_name",
             "product",
+            "item_code",
             "name",
             "description",
             "price",
@@ -56,6 +57,14 @@ class MenuItemSerializer(serializers.ModelSerializer):
             "updated_at",
         ]
         read_only_fields = ["id", "product", "category_name", "created_at", "updated_at"]
+
+    def validate_item_code(self, value):
+        if not value:
+            return ""
+        code = str(value).strip().upper()
+        if len(code) > 32:
+            raise serializers.ValidationError("Menu code must be 32 characters or fewer.")
+        return code
 
     def validate_price(self, value):
         if value is None or float(value) < 0:
@@ -93,11 +102,14 @@ class MenuItemSerializer(serializers.ModelSerializer):
 
 
 class KitchenOrderItemSerializer(serializers.ModelSerializer):
+    item_code = serializers.CharField(source="menu_item.item_code", read_only=True, default="")
+
     class Meta:
         model = KitchenOrderItem
         fields = [
             "id",
             "menu_item",
+            "item_code",
             "item_name",
             "quantity",
             "unit_price",

@@ -1,6 +1,7 @@
 import secrets
 from django.conf import settings
 from django.db import models
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.account.models import Organization
@@ -110,6 +111,13 @@ class MenuItem(models.Model):
         help_text="Linked sales product used when generating invoices at checkout.",
     )
     name = models.CharField(max_length=200)
+    item_code = models.CharField(
+        max_length=32,
+        blank=True,
+        default="",
+        db_index=True,
+        help_text="Short hardcopy menu code (e.g. 101, M01) for quick Scan & Order search.",
+    )
     description = models.TextField(blank=True, default="")
     price = models.FloatField(default=0.0)
     is_vatable = models.BooleanField(default=False)
@@ -124,7 +132,14 @@ class MenuItem(models.Model):
 
     class Meta:
         db_table = '"restaurant_data"."menu_item"'
-        ordering = ["display_order", "name"]
+        ordering = ["display_order", "item_code", "name"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "item_code"],
+                condition=~Q(item_code=""),
+                name="uniq_menu_item_code_per_org",
+            ),
+        ]
 
     def __str__(self):
         return f"{self.name} (Rs {self.price})"

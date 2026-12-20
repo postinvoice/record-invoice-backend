@@ -73,6 +73,7 @@ class RestaurantEndToEndTests(TestCase):
             "/api/restaurant/menu-items/",
             {
                 "category": cat_id,
+                "item_code": "m01",
                 "name": "Steam Buff Mo:Mo",
                 "price": 250.0,
                 "is_vatable": True,
@@ -83,9 +84,23 @@ class RestaurantEndToEndTests(TestCase):
             format="json",
         )
         self.assertEqual(momo_res.status_code, status.HTTP_201_CREATED, momo_res.data)
+        self.assertEqual(momo_res.data["item_code"], "M01")
         self.assertEqual(momo_res.data["image_url"], sample_photo)
         momo_id = momo_res.data["id"]
         self.assertIsNotNone(momo_res.data["product"])
+
+        # Duplicate item_code within same org must be rejected
+        dup_code_res = self.client.post(
+            "/api/restaurant/menu-items/",
+            {
+                "category": cat_id,
+                "item_code": "M01",
+                "name": "Duplicate Code Mo:Mo",
+                "price": 200.0,
+            },
+            format="json",
+        )
+        self.assertEqual(dup_code_res.status_code, status.HTTP_400_BAD_REQUEST)
 
         # Unsafe SVG data URL must be rejected
         bad_svg_res = self.client.post(
@@ -120,6 +135,7 @@ class RestaurantEndToEndTests(TestCase):
         self.assertEqual(pub_menu.data["table"]["name"], "Table 5")
         self.assertEqual(len(pub_menu.data["items"]), 2)
         momo_public = next(i for i in pub_menu.data["items"] if i["id"] == momo_id)
+        self.assertEqual(momo_public["item_code"], "M01")
         self.assertEqual(momo_public["image_url"], sample_photo)
         self.assertIsNone(pub_menu.data["active_session"])
 
@@ -189,3 +205,66 @@ class RestaurantEndToEndTests(TestCase):
         self.assertEqual(dash.data["today_sales"], 665.0)
         self.assertEqual(dash.data["today_bills"], 1)
         self.assertEqual(dash.data["table_counts"]["available"], 1)
+
+    def test_public_qr_order_throttling_and_dedup(self):
+        from django.core.cache import caches
+        from django.test import override_settings
+
+        t_res = self.client.post(
+            "/api/restaurant/tables/",
+            {"name": "Table 9", "area": "Hall", "capacity": 4},
+            format="json",
+        )
+        qr_token = t_res.data["qr_token"]
+        item_res = self.client.post(
+            "/api/restaurant/menu-items/",
+            {"item_code": "101", "name": "Aata Veg Mo:Mo", "price": 180.0, "is_veg": True},
+            format="json",
+        )
+        self.assertEqual(item_res.status_code, status.HTTP_201_CREATED)
+        item_id = item_res.data["id"]
+
+        with override_settings(
+            CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
+        ):
+            from apps.organization.restaurant import views as restaurant_views
+
+            locmem = caches["default"]
+            locmem.clear()
+            orig_burst_cache = restaurant_views.PublicQrOrderBurstThrottle.cache
+            orig_hourly_cache = restaurant_views.PublicQrOrderHourlyThrottle.cache
+            restaurant_views.PublicQrOrderBurstThrottle.cache = locmem
+            restaurant_views.PublicQrOrderHourlyThrottle.cache = locmem
+            try:
+                # 1st order succeeds
+                r1 = self.anon_client.post(
+                    f"/api/restaurant/public/table/{qr_token}/order/",
+                    {"items": [{"menu_item": item_id, "quantity": 1}]},
+                    format="json",
+                )
+                self.assertEqual(r1.status_code, status.HTTP_201_CREATED, r1.data)
+
+                # Immediate duplicate order is rejected with 429
+                r_dup = self.anon_client.post(
+                    f"/api/restaurant/public/table/{qr_token}/order/",
+                    {"items": [{"menu_item": item_id, "quantity": 1}]},
+                    format="json",
+                )
+                self.assertEqual(r_dup.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+
+                # 2nd distinct order succeeds, 3rd distinct hits burst limit (since r_dup counted against burst)
+                r2 = self.anon_client.post(
+                    f"/api/restaurant/public/table/{qr_token}/order/",
+                    {"items": [{"menu_item": item_id, "quantity": 2}]},
+                    format="json",
+                )
+                self.assertEqual(r2.status_code, status.HTTP_201_CREATED, r2.data)
+                r3 = self.anon_client.post(
+                    f"/api/restaurant/public/table/{qr_token}/order/",
+                    {"items": [{"menu_item": item_id, "quantity": 3}]},
+                    format="json",
+                )
+                self.assertEqual(r3.status_code, status.HTTP_429_TOO_MANY_REQUESTS)
+            finally:
+                restaurant_views.PublicQrOrderBurstThrottle.cache = orig_burst_cache
+                restaurant_views.PublicQrOrderHourlyThrottle.cache = orig_hourly_cache
