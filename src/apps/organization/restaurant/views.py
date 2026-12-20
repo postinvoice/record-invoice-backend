@@ -1475,4 +1475,6 @@ class RestaurantEventsPingView(APIView):
             since = int(request.query_params.get("since") or 0)
         except (TypeError, ValueError):
             since = 0
-        return Response(get_restaurant_events(org.id, since_version=since), status=status.HTTP_200_OK)
+        resp = Response(get_restaurant_events(org.id, since_version=since), status=status.HTTP_200_OK)
+        resp["Cache-Control"] = "no-store"
+        return resp
