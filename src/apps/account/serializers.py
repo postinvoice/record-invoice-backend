@@ -328,6 +328,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     organization_name = serializers.SerializerMethodField()
     account_type = serializers.SerializerMethodField()
     business_category = serializers.SerializerMethodField()
+    system_type = serializers.SerializerMethodField()
     organization_email = serializers.SerializerMethodField()
     organization_email_verified = serializers.SerializerMethodField()
     user_email_verified = serializers.SerializerMethodField()
@@ -357,6 +358,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "organization_name",
             "account_type",
             "business_category",
+            "system_type",
             "address",
             "country",
             "organization_id",
@@ -411,6 +413,10 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_business_category(self, obj):
         org = self._get_active_org(obj)
         return org.business_category if org else None
+
+    def get_system_type(self, obj):
+        org = self._get_active_org(obj)
+        return getattr(org, "system_type", None) or "PRODUCTION_SALES" if org else "PRODUCTION_SALES"
 
     def get_organization_email(self, obj):
         org = self._get_active_org(obj)

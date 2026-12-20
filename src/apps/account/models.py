@@ -85,6 +85,12 @@ class OTP(models.Model):
 
 class User(AbstractBaseUser):
     BUSINESS_CATEGORY_CHOICES = [
+        ("Manufacturing / Production", "Manufacturing / Production"),
+        ("Wholesale / Distribution", "Wholesale / Distribution"),
+        ("Restaurant / Cafe", "Restaurant / Cafe"),
+        ("Hotel / Lodge", "Hotel / Lodge"),
+        ("Bakery / Sweets", "Bakery / Sweets"),
+        ("Bar / Lounge", "Bar / Lounge"),
         ("Food", "Food"),
         ("Clothing", "Clothing"),
         ("Food/Grains", "Food / Grains"),
@@ -216,6 +222,13 @@ class Organization(models.Model):
         ("TOURISM", "Tourism / Travel Group"),
     ]
 
+    SYSTEM_PRODUCTION_SALES = "PRODUCTION_SALES"
+    SYSTEM_RESTAURANT = "RESTAURANT"
+    SYSTEM_TYPE_CHOICES = [
+        (SYSTEM_PRODUCTION_SALES, "Production & Sales Management"),
+        (SYSTEM_RESTAURANT, "Restaurant Order Management"),
+    ]
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -244,6 +257,13 @@ class Organization(models.Model):
         null=True,
         blank=True,
     )
+    # system_type selects which management system (dashboard, menus, modules)
+    # the organization uses. Existing organizations default to production/sales.
+    system_type = models.CharField(
+        max_length=30,
+        choices=SYSTEM_TYPE_CHOICES,
+        default=SYSTEM_PRODUCTION_SALES,
+    )
     email = models.EmailField(null=True, blank=True)
     pin = models.CharField(max_length=4, null=True, blank=True)
     is_default = models.BooleanField(default=False)
@@ -261,6 +281,18 @@ class Organization(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.user.username if self.user else 'No Owner'})"
+
+    @property
+    def is_restaurant(self):
+        return self.system_type == self.SYSTEM_RESTAURANT
+
+
+def normalize_system_type(value):
+    """Return a valid Organization.system_type (defaults to production/sales)."""
+    valid = {choice for choice, _ in Organization.SYSTEM_TYPE_CHOICES}
+    if isinstance(value, str) and value.strip().upper() in valid:
+        return value.strip().upper()
+    return Organization.SYSTEM_PRODUCTION_SALES
 
 
 class CeleryTaskLog(models.Model):

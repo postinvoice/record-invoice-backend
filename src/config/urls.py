@@ -17,6 +17,7 @@ urlpatterns = [
     path("api/orders/", include("apps.organization.order_management.urls")),
     path("api/hrm/", include("apps.organization.hrm.urls")),
     path("api/hrmsystem/", include("apps.organization.hrm.urls")),
+    path("api/restaurant/", include("apps.organization.restaurant.urls")),
     path("api/family/", include("apps.family.urls")),
     path("api/friends/", include("apps.friends.urls")),
     path("api/tourism/", include("apps.tourism.urls")),

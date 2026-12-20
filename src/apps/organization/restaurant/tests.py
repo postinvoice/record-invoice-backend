@@ -1,0 +1,173 @@
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from rest_framework import status
+from rest_framework.test import APIClient
+
+from apps.account.models import Organization, OrganizationMember, User
+from apps.organization.restaurant.models import (
+    KitchenOrder,
+    MenuCategory,
+    MenuItem,
+    RestaurantTable,
+    TableSession,
+)
+from apps.organization.sales.models import Invoice, Payment
+
+
+@override_settings(
+    CACHES={"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}},
+)
+class RestaurantEndToEndTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.owner = User.objects.create_user(
+            username="rest_owner",
+            email="rest@example.com",
+            password="StrongPassword123!",
+            name="Restaurant Owner",
+            is_varified=True,
+        )
+        self.client = APIClient()
+        self.client.force_authenticate(user=self.owner)
+        self.anon_client = APIClient()
+
+        # Create a RESTAURANT organization via API
+        org_res = self.client.post(
+            "/api/organizations/",
+            {
+                "name": "Himalayan Cafe",
+                "organization_name": "Himalayan Cafe Pvt Ltd",
+                "business_category": "Restaurant / Cafe",
+                "system_type": "RESTAURANT",
+            },
+            format="json",
+        )
+        self.assertEqual(org_res.status_code, status.HTTP_201_CREATED, org_res.data)
+        self.assertEqual(org_res.data["system_type"], "RESTAURANT")
+        self.org = Organization.objects.get(pk=org_res.data["id"])
+        self.client.credentials(HTTP_X_ORGANIZATION_ID=str(self.org.id))
+
+    def test_full_qr_order_to_invoice_checkout_flow(self):
+        # 1. Create table
+        t_res = self.client.post(
+            "/api/restaurant/tables/",
+            {"name": "Table 5", "area": "Rooftop", "capacity": 4},
+            format="json",
+        )
+        self.assertEqual(t_res.status_code, status.HTTP_201_CREATED, t_res.data)
+        table_id = t_res.data["id"]
+        qr_token = t_res.data["qr_token"]
+        self.assertTrue(qr_token.startswith("tbl_"))
+
+        # 2. Create menu category + 2 items (1 vatable 13%, 1 PAN-only)
+        cat_res = self.client.post(
+            "/api/restaurant/categories/",
+            {"name": "Mo:Mo & Drinks"},
+            format="json",
+        )
+        self.assertEqual(cat_res.status_code, status.HTTP_201_CREATED)
+        cat_id = cat_res.data["id"]
+
+        momo_res = self.client.post(
+            "/api/restaurant/menu-items/",
+            {
+                "category": cat_id,
+                "name": "Steam Buff Mo:Mo",
+                "price": 250.0,
+                "is_vatable": True,
+                "vat_rate": 13.0,
+                "is_veg": False,
+            },
+            format="json",
+        )
+        self.assertEqual(momo_res.status_code, status.HTTP_201_CREATED, momo_res.data)
+        momo_id = momo_res.data["id"]
+        self.assertIsNotNone(momo_res.data["product"])
+
+        tea_res = self.client.post(
+            "/api/restaurant/menu-items/",
+            {
+                "category": cat_id,
+                "name": "Milk Tea",
+                "price": 50.0,
+                "is_vatable": False,
+                "is_veg": True,
+            },
+            format="json",
+        )
+        self.assertEqual(tea_res.status_code, status.HTTP_201_CREATED)
+        tea_id = tea_res.data["id"]
+
+        # 3. Guest scans Table 5 QR (unauthenticated) -> sees menu
+        pub_menu = self.anon_client.get(f"/api/restaurant/public/table/{qr_token}/")
+        self.assertEqual(pub_menu.status_code, status.HTTP_200_OK, pub_menu.data)
+        self.assertEqual(pub_menu.data["table"]["name"], "Table 5")
+        self.assertEqual(len(pub_menu.data["items"]), 2)
+        self.assertIsNone(pub_menu.data["active_session"])
+
+        # 4. Guest places order from Table 5 (2x Mo:Mo = 500 + 13% VAT 65; 2x Tea = 100 + 0% VAT)
+        order_res = self.anon_client.post(
+            f"/api/restaurant/public/table/{qr_token}/order/",
+            {
+                "customer_name": "Bipin",
+                "notes": "Less spicy",
+                "items": [
+                    {"menu_item": momo_id, "quantity": 2},
+                    {"menu_item": tea_id, "quantity": 2},
+                ],
+            },
+            format="json",
+        )
+        self.assertEqual(order_res.status_code, status.HTTP_201_CREATED, order_res.data)
+        kot_id = order_res.data["order"]["id"]
+        self.assertEqual(order_res.data["order"]["status"], "PENDING")
+        self.assertEqual(order_res.data["active_session"]["totals"]["sub_total"], 600.0)
+        self.assertEqual(order_res.data["active_session"]["totals"]["vat_amount"], 65.0)
+        self.assertEqual(order_res.data["active_session"]["totals"]["total_amount"], 665.0)
+
+        # 5. Staff confirms -> prepares -> serves KOT
+        for next_status in ("CONFIRMED", "PREPARING", "READY", "SERVED"):
+            st_res = self.client.patch(
+                f"/api/restaurant/orders/{kot_id}/status/",
+                {"status": next_status},
+                format="json",
+            )
+            self.assertEqual(st_res.status_code, status.HTTP_200_OK)
+            self.assertEqual(st_res.data["status"], next_status)
+
+        # 6. Guest requests bill
+        bill_req = self.anon_client.post(f"/api/restaurant/public/table/{qr_token}/request-bill/")
+        self.assertEqual(bill_req.status_code, status.HTTP_200_OK)
+        self.assertEqual(RestaurantTable.objects.get(pk=table_id).status, "BILL_REQUESTED")
+
+        # 7. Staff checks out Table 5 -> generates real sales.Invoice + Payment and frees table
+        checkout_res = self.client.post(
+            f"/api/restaurant/tables/{table_id}/checkout/",
+            {"payment_method": "ESEWA", "payment_status": "PAID"},
+            format="json",
+        )
+        self.assertEqual(checkout_res.status_code, status.HTTP_201_CREATED, checkout_res.data)
+        self.assertEqual(checkout_res.data["sub_total"], 600.0)
+        self.assertEqual(checkout_res.data["vat_amount"], 65.0)
+        self.assertEqual(checkout_res.data["total_amount"], 665.0)
+
+        inv = Invoice.objects.get(pk=checkout_res.data["invoice_id"])
+        self.assertEqual(inv.organization_id, self.org.id)
+        self.assertEqual(inv.total_amount, 665.0)
+        self.assertEqual(inv.vat_amount, 65.0)
+        self.assertTrue(inv.is_vat_invoice)
+        self.assertEqual(inv.invoice_status, "PAID")
+        self.assertEqual(inv.products.count(), 2)
+        self.assertEqual(Payment.objects.filter(invoice=inv, amount_paid=665.0).count(), 1)
+
+        # Table is AVAILABLE again and next guest sees a clean empty session
+        self.assertEqual(RestaurantTable.objects.get(pk=table_id).status, "AVAILABLE")
+        next_guest = self.anon_client.get(f"/api/restaurant/public/table/{qr_token}/")
+        self.assertIsNone(next_guest.data["active_session"])
+
+        # 8. Dashboard reflects today's sales
+        dash = self.client.get("/api/restaurant/dashboard/")
+        self.assertEqual(dash.status_code, status.HTTP_200_OK)
+        self.assertEqual(dash.data["today_sales"], 665.0)
+        self.assertEqual(dash.data["today_bills"], 1)
+        self.assertEqual(dash.data["table_counts"]["available"], 1)

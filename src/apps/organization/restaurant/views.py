@@ -1,0 +1,876 @@
+from datetime import date
+
+from django.db import IntegrityError, transaction
+from django.db.models import Count, Max, Sum
+from django.utils import timezone
+from rest_framework import status
+from rest_framework.permissions import AllowAny, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from apps.account.models import get_active_organization
+from apps.core.cache import (
+    bump_cache_version,
+    get_org_or_user_scope,
+    make_versioned_key,
+    safe_cache_get,
+    safe_cache_set,
+)
+from apps.core.throttling import RedisBaseThrottle
+from apps.organization.restaurant.models import (
+    KitchenOrder,
+    KitchenOrderItem,
+    MenuCategory,
+    MenuItem,
+    RestaurantTable,
+    TableSession,
+    generate_table_qr_token,
+)
+from apps.organization.restaurant.serializers import (
+    KitchenOrderSerializer,
+    MenuCategorySerializer,
+    MenuItemSerializer,
+    RestaurantTableSerializer,
+    TableSessionSerializer,
+)
+from apps.organization.sales.models import (
+    Invoice,
+    InvoiceProduct,
+    Payment,
+    Product,
+    get_nepal_fiscal_year_from_ad,
+)
+
+
+class PublicQrOrderThrottle(RedisBaseThrottle):
+    """Rate limit guest QR orders to prevent spam."""
+
+    scope = "anon"
+
+
+def _sync_menu_item_product(menu_item: MenuItem, user):
+    """Ensure every MenuItem has a synced sales.Product for seamless invoicing."""
+    org = menu_item.organization
+    if menu_item.product_id:
+        Product.objects.filter(pk=menu_item.product_id).update(
+            name=menu_item.name,
+            rate=menu_item.price,
+            is_vatable=menu_item.is_vatable,
+            vat_rate=menu_item.vat_rate,
+        )
+        return menu_item.product
+
+    existing = Product.objects.filter(
+        organization=org,
+        name__iexact=menu_item.name,
+    ).first()
+    if existing:
+        existing.rate = menu_item.price
+        existing.is_vatable = menu_item.is_vatable
+        existing.vat_rate = menu_item.vat_rate
+        existing.save(update_fields=["rate", "is_vatable", "vat_rate", "updated_at"])
+        menu_item.product = existing
+        menu_item.save(update_fields=["product"])
+        return existing
+
+    try:
+        prod = Product.objects.create(
+            organization=org,
+            user=user or org.user,
+            name=menu_item.name,
+            rate=menu_item.price,
+            is_vatable=menu_item.is_vatable,
+            vat_rate=menu_item.vat_rate,
+            status=True,
+        )
+    except IntegrityError:
+        prod = Product.objects.create(
+            organization=org,
+            user=user or org.user,
+            name=f"{menu_item.name} (Menu #{menu_item.id})",
+            rate=menu_item.price,
+            is_vatable=menu_item.is_vatable,
+            vat_rate=menu_item.vat_rate,
+            status=True,
+        )
+    menu_item.product = prod
+    menu_item.save(update_fields=["product"])
+    return prod
+
+
+def _require_org(request):
+    org = get_active_organization(request.user, request=request)
+    return org
+
+
+def _get_or_open_session(table: RestaurantTable, customer_name="", customer_phone=""):
+    session = (
+        TableSession.objects.select_for_update()
+        .filter(table=table, status__in=["OPEN", "BILL_REQUESTED"])
+        .order_by("-opened_at")
+        .first()
+    )
+    if session:
+        changed = []
+        if customer_name and not session.customer_name:
+            session.customer_name = customer_name[:150]
+            changed.append("customer_name")
+        if customer_phone and not session.customer_phone:
+            session.customer_phone = customer_phone[:30]
+            changed.append("customer_phone")
+        if changed:
+            session.save(update_fields=changed)
+        return session
+
+    session = TableSession.objects.create(
+        organization=table.organization,
+        table=table,
+        status="OPEN",
+        customer_name=(customer_name or "")[:150],
+        customer_phone=(customer_phone or "")[:30],
+    )
+    if table.status == "AVAILABLE" or table.status == "RESERVED":
+        table.status = "OCCUPIED"
+        table.save(update_fields=["status", "updated_at"])
+    return session
+
+
+def _create_kot_for_table(table, raw_items, source="CUSTOMER_QR", notes="", customer_name="", customer_phone="", created_by=None):
+    """Validate items and create a KitchenOrder inside an atomic transaction."""
+    if not isinstance(raw_items, list) or not raw_items:
+        return None, "At least one menu item is required."
+    if len(raw_items) > 50:
+        return None, "Too many items in a single order."
+
+    menu_ids = []
+    parsed_rows = []
+    for row in raw_items:
+        if not isinstance(row, dict):
+            return None, "Invalid item format."
+        mid = row.get("menu_item") or row.get("menu_item_id") or row.get("id")
+        qty = row.get("quantity", 1)
+        try:
+            mid_int = int(mid)
+            qty_int = int(qty)
+        except (TypeError, ValueError):
+            return None, "Each item must have a valid menu_item and integer quantity."
+        if qty_int < 1 or qty_int > 100:
+            return None, "Item quantity must be between 1 and 100."
+        menu_ids.append(mid_int)
+        parsed_rows.append((mid_int, qty_int, str(row.get("notes") or "")[:255]))
+
+    menu_map = MenuItem.objects.filter(
+        organization=table.organization,
+        id__in=menu_ids,
+        is_available=True,
+    ).in_bulk()
+
+    for mid_int, _, _ in parsed_rows:
+        if mid_int not in menu_map:
+            return None, f"Menu item {mid_int} is unavailable or not found."
+
+    with transaction.atomic():
+        session = _get_or_open_session(table, customer_name=customer_name, customer_phone=customer_phone)
+        last_kot = (
+            KitchenOrder.objects.filter(organization=table.organization)
+            .aggregate(mx=Max("kot_number"))["mx"]
+            or 0
+        )
+        initial_status = "CONFIRMED" if source == "STAFF" else "PENDING"
+        kot = KitchenOrder.objects.create(
+            organization=table.organization,
+            session=session,
+            table=table,
+            kot_number=last_kot + 1,
+            status=initial_status,
+            source=source,
+            notes=str(notes or "")[:500],
+            created_by=created_by,
+        )
+        for mid_int, qty_int, item_notes in parsed_rows:
+            mi = menu_map[mid_int]
+            KitchenOrderItem.objects.create(
+                kitchen_order=kot,
+                menu_item=mi,
+                item_name=mi.name,
+                quantity=qty_int,
+                unit_price=mi.price,
+                is_vatable=mi.is_vatable,
+                vat_rate=mi.vat_rate if mi.is_vatable else 0.0,
+                notes=item_notes,
+            )
+
+        if table.status != "BILL_REQUESTED":
+            table.status = "OCCUPIED"
+            table.save(update_fields=["status", "updated_at"])
+
+    return kot, None
+
+
+# ---------------------------------------------------------------------------
+# Staff / Owner Authenticated Endpoints
+# ---------------------------------------------------------------------------
+
+
+class RestaurantDashboardView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+
+        tables = RestaurantTable.objects.filter(organization=org, is_active=True)
+        tables_data = RestaurantTableSerializer(tables, many=True).data
+
+        active_kots = (
+            KitchenOrder.objects.filter(
+                organization=org,
+                status__in=["PENDING", "CONFIRMED", "PREPARING", "READY"],
+            )
+            .select_related("table", "session")
+            .prefetch_related("items")
+            .order_by("created_at")[:30]
+        )
+
+        today = date.today()
+        today_invoices = Invoice.objects.filter(
+            organization=org,
+            date__date=today,
+        )
+        today_sales = round(
+            float(today_invoices.aggregate(total=Sum("total_amount"))["total"] or 0.0), 2
+        )
+        today_bills = today_invoices.count()
+
+        # Total open running value across occupied tables
+        open_running_total = round(
+            sum(
+                float((t.get("active_session") or {}).get("total_amount") or 0.0)
+                for t in tables_data
+            ),
+            2,
+        )
+
+        status_counts = {
+            "available": sum(1 for t in tables_data if t["status"] == "AVAILABLE"),
+            "occupied": sum(1 for t in tables_data if t["status"] == "OCCUPIED"),
+            "bill_requested": sum(1 for t in tables_data if t["status"] == "BILL_REQUESTED"),
+            "reserved": sum(1 for t in tables_data if t["status"] == "RESERVED"),
+            "total": len(tables_data),
+        }
+
+        kot_counts = {
+            "pending": KitchenOrder.objects.filter(organization=org, status="PENDING").count(),
+            "confirmed": KitchenOrder.objects.filter(organization=org, status="CONFIRMED").count(),
+            "preparing": KitchenOrder.objects.filter(organization=org, status="PREPARING").count(),
+            "ready": KitchenOrder.objects.filter(organization=org, status="READY").count(),
+            "served_today": KitchenOrder.objects.filter(
+                organization=org, status="SERVED", created_at__date=today
+            ).count(),
+        }
+
+        top_dishes = list(
+            KitchenOrderItem.objects.filter(
+                kitchen_order__organization=org,
+            )
+            .exclude(kitchen_order__status="CANCELLED")
+            .values("item_name")
+            .annotate(qty_sold=Sum("quantity"), revenue=Sum("row_total"))
+            .order_by("-qty_sold")[:5]
+        )
+
+        menu_count = MenuItem.objects.filter(organization=org).count()
+        available_menu_count = MenuItem.objects.filter(organization=org, is_available=True).count()
+
+        return Response(
+            {
+                "organization": {
+                    "id": org.id,
+                    "name": org.name,
+                    "system_type": org.system_type,
+                    "business_category": org.business_category,
+                },
+                "table_counts": status_counts,
+                "kot_counts": kot_counts,
+                "today_sales": today_sales,
+                "today_bills": today_bills,
+                "open_running_total": open_running_total,
+                "menu_count": menu_count,
+                "available_menu_count": available_menu_count,
+                "tables": tables_data,
+                "active_orders": KitchenOrderSerializer(active_kots, many=True).data,
+                "top_dishes": top_dishes,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class RestaurantTableView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, pk=None):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if pk is not None:
+            table = RestaurantTable.objects.filter(id=pk, organization=org).first()
+            if not table:
+                return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+            data = dict(RestaurantTableSerializer(table).data)
+            session = (
+                table.sessions.filter(status__in=["OPEN", "BILL_REQUESTED"])
+                .prefetch_related("orders__items")
+                .order_by("-opened_at")
+                .first()
+            )
+            data["session_detail"] = TableSessionSerializer(session).data if session else None
+            return Response(data, status=status.HTTP_200_OK)
+
+        tables = RestaurantTable.objects.filter(organization=org, is_active=True)
+        return Response(RestaurantTableSerializer(tables, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = RestaurantTableSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            table = serializer.save(organization=org)
+        except IntegrityError:
+            return Response(
+                {"error": "A table with this name already exists in this restaurant."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        return Response(RestaurantTableSerializer(table).data, status=status.HTTP_201_CREATED)
+
+    def patch(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        table = RestaurantTable.objects.filter(id=pk, organization=org).first()
+        if not table:
+            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = RestaurantTableSerializer(table, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(RestaurantTableSerializer(table).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        table = RestaurantTable.objects.filter(id=pk, organization=org).first()
+        if not table:
+            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+        table.is_active = False
+        table.save(update_fields=["is_active", "updated_at"])
+        return Response({"message": "Table removed."}, status=status.HTTP_200_OK)
+
+
+class RestaurantTableQrRegenerateView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        table = RestaurantTable.objects.filter(id=pk, organization=org).first()
+        if not table:
+            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+        table.qr_token = generate_table_qr_token()
+        table.save(update_fields=["qr_token", "updated_at"])
+        return Response(RestaurantTableSerializer(table).data, status=status.HTTP_200_OK)
+
+
+class MenuCategoryView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        cats = MenuCategory.objects.filter(organization=org, is_active=True)
+        return Response(MenuCategorySerializer(cats, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = MenuCategorySerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        try:
+            cat = serializer.save(organization=org)
+        except IntegrityError:
+            return Response(
+                {"error": "A menu category with this name already exists."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        bump_cache_version("restaurant_menu", org.id)
+        return Response(MenuCategorySerializer(cat).data, status=status.HTTP_201_CREATED)
+
+    def patch(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        cat = MenuCategory.objects.filter(id=pk, organization=org).first()
+        if not cat:
+            return Response({"error": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = MenuCategorySerializer(cat, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        bump_cache_version("restaurant_menu", org.id)
+        return Response(MenuCategorySerializer(cat).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        cat = MenuCategory.objects.filter(id=pk, organization=org).first()
+        if not cat:
+            return Response({"error": "Category not found."}, status=status.HTTP_404_NOT_FOUND)
+        cat.delete()
+        bump_cache_version("restaurant_menu", org.id)
+        return Response({"message": "Category deleted."}, status=status.HTTP_200_OK)
+
+
+class MenuItemView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        qs = MenuItem.objects.filter(organization=org).select_related("category")
+        category_id = request.query_params.get("category")
+        if category_id:
+            qs = qs.filter(category_id=category_id)
+        return Response(MenuItemSerializer(qs, many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        serializer = MenuItemSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            item = serializer.save(organization=org)
+            _sync_menu_item_product(item, request.user)
+        bump_cache_version("restaurant_menu", org.id)
+        bump_cache_version("sales_products", get_org_or_user_scope(request.user, org))
+        return Response(MenuItemSerializer(item).data, status=status.HTTP_201_CREATED)
+
+    def patch(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        item = MenuItem.objects.filter(id=pk, organization=org).first()
+        if not item:
+            return Response({"error": "Menu item not found."}, status=status.HTTP_404_NOT_FOUND)
+        serializer = MenuItemSerializer(item, data=request.data, partial=True)
+        serializer.is_valid(raise_exception=True)
+        with transaction.atomic():
+            item = serializer.save()
+            _sync_menu_item_product(item, request.user)
+        bump_cache_version("restaurant_menu", org.id)
+        bump_cache_version("sales_products", get_org_or_user_scope(request.user, org))
+        return Response(MenuItemSerializer(item).data, status=status.HTTP_200_OK)
+
+    def delete(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        item = MenuItem.objects.filter(id=pk, organization=org).first()
+        if not item:
+            return Response({"error": "Menu item not found."}, status=status.HTTP_404_NOT_FOUND)
+        item.delete()
+        bump_cache_version("restaurant_menu", org.id)
+        return Response({"message": "Menu item deleted."}, status=status.HTTP_200_OK)
+
+
+class KitchenOrderView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        qs = (
+            KitchenOrder.objects.filter(organization=org)
+            .select_related("table", "session")
+            .prefetch_related("items")
+        )
+        status_filter = request.query_params.get("status")
+        if status_filter and status_filter.upper() != "ALL":
+            statuses = [s.strip().upper() for s in status_filter.split(",") if s.strip()]
+            qs = qs.filter(status__in=statuses)
+        table_id = request.query_params.get("table")
+        if table_id:
+            qs = qs.filter(table_id=table_id)
+        return Response(KitchenOrderSerializer(qs[:100], many=True).data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        """Staff places an order directly for a table."""
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        table_id = request.data.get("table") or request.data.get("table_id")
+        table = RestaurantTable.objects.filter(id=table_id, organization=org, is_active=True).first()
+        if not table:
+            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        kot, err = _create_kot_for_table(
+            table,
+            request.data.get("items") or [],
+            source="STAFF",
+            notes=request.data.get("notes") or "",
+            customer_name=request.data.get("customer_name") or "",
+            customer_phone=request.data.get("customer_phone") or "",
+            created_by=request.user,
+        )
+        if err:
+            return Response({"error": err}, status=status.HTTP_400_BAD_REQUEST)
+        return Response(KitchenOrderSerializer(kot).data, status=status.HTTP_201_CREATED)
+
+
+class KitchenOrderStatusView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def patch(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        kot = KitchenOrder.objects.filter(id=pk, organization=org).select_related("session", "table").first()
+        if not kot:
+            return Response({"error": "Kitchen order not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        new_status = str(request.data.get("status") or "").strip().upper()
+        valid_statuses = {c for c, _ in KitchenOrder.STATUS_CHOICES}
+        if new_status not in valid_statuses:
+            return Response(
+                {"error": f"Invalid status. Allowed: {sorted(valid_statuses)}"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        kot.status = new_status
+        kot.save(update_fields=["status", "updated_at"])
+        return Response(KitchenOrderSerializer(kot).data, status=status.HTTP_200_OK)
+
+
+class TableCheckoutView(APIView):
+    """Close a table's open session and generate a standard sales.Invoice + Payment."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+
+        table = RestaurantTable.objects.filter(id=pk, organization=org).first()
+        if not table:
+            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        payment_method = str(request.data.get("payment_method") or "CASH").upper()
+        payment_status = str(request.data.get("payment_status") or "PAID").upper()
+        discount_amount = max(0.0, float(request.data.get("discount_amount") or 0.0))
+        customer_name = str(request.data.get("customer_name") or "").strip()
+        customer_phone = str(request.data.get("customer_phone") or "").strip()
+        remarks = str(request.data.get("remarks") or "").strip()
+
+        with transaction.atomic():
+            session = (
+                TableSession.objects.select_for_update()
+                .filter(table=table, status__in=["OPEN", "BILL_REQUESTED"])
+                .order_by("-opened_at")
+                .first()
+            )
+            if not session:
+                return Response(
+                    {"error": "No active session found for this table."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            order_items = list(
+                KitchenOrderItem.objects.filter(kitchen_order__session=session)
+                .exclude(kitchen_order__status="CANCELLED")
+                .select_related("menu_item", "menu_item__product")
+            )
+            if not order_items:
+                # Close empty session cleanly without creating a 0-item invoice
+                session.status = "CLOSED"
+                session.closed_at = timezone.now()
+                session.save(update_fields=["status", "closed_at"])
+                table.status = "AVAILABLE"
+                table.save(update_fields=["status", "updated_at"])
+                return Response(
+                    {"message": "Empty session closed.", "invoice_id": None},
+                    status=status.HTTP_200_OK,
+                )
+
+            totals = session.compute_totals()
+            sub_total = totals["sub_total"]
+            taxable_amount = totals["taxable_amount"]
+            non_taxable_amount = totals["non_taxable_amount"]
+            vat_amount = totals["vat_amount"]
+            final_total = max(0.0, round(sub_total + vat_amount - discount_amount, 2))
+
+            now = timezone.now()
+            fiscal_year = get_nepal_fiscal_year_from_ad(now)
+            bill_owner = org.user or request.user
+            last_bill = (
+                Invoice.objects.filter(user=bill_owner, fiscal_year=fiscal_year)
+                .aggregate(mx=Max("bill_number"))["mx"]
+                or 0
+            )
+
+            guest_label = customer_name or session.customer_name or f"{table.name} Guest"
+            invoice_remarks = remarks or f"Dine-in {table.name} ({session.session_code})"
+            is_paid = payment_status == "PAID"
+
+            invoice = Invoice.objects.create(
+                organization=org,
+                user=bill_owner,
+                date=now,
+                bill_number=last_bill + 1,
+                client_type="retailer",
+                retailer_name=guest_label[:50],
+                address_line_1=table.area or table.name,
+                remarks=invoice_remarks[:255],
+                sub_total=sub_total,
+                taxable_amount=taxable_amount,
+                non_taxable_amount=non_taxable_amount,
+                vat_amount=vat_amount,
+                is_vat_invoice=vat_amount > 0,
+                total_amount=final_total,
+                due_amount=0.0 if is_paid else final_total,
+                invoice_status="PAID" if is_paid else "DUE",
+                shipping_charge=0.0,
+            )
+
+            # Aggregate identical menu items onto clean invoice lines
+            grouped = {}
+            for oi in order_items:
+                key = (oi.menu_item_id, oi.item_name, float(oi.unit_price), bool(oi.is_vatable), float(oi.vat_rate))
+                if key not in grouped:
+                    prod = None
+                    if oi.menu_item:
+                        prod = _sync_menu_item_product(oi.menu_item, request.user)
+                    grouped[key] = {
+                        "product": prod,
+                        "quantity": 0,
+                        "rate": float(oi.unit_price),
+                        "row_total": 0.0,
+                        "is_vatable": bool(oi.is_vatable),
+                        "vat_rate": float(oi.vat_rate),
+                        "vat_amount": 0.0,
+                    }
+                grouped[key]["quantity"] += int(oi.quantity)
+                grouped[key]["row_total"] = round(grouped[key]["row_total"] + float(oi.row_total), 2)
+                grouped[key]["vat_amount"] = round(grouped[key]["vat_amount"] + float(oi.vat_amount), 2)
+
+            for line in grouped.values():
+                InvoiceProduct.objects.create(
+                    organization=org,
+                    user=bill_owner,
+                    invoice=invoice,
+                    product=line["product"],
+                    quantity=line["quantity"],
+                    rate=line["rate"],
+                    row_total=line["row_total"],
+                    is_vatable=line["is_vatable"],
+                    vat_rate=line["vat_rate"],
+                    vat_amount=line["vat_amount"],
+                )
+
+            if is_paid and final_total > 0:
+                Payment.objects.create(
+                    invoice=invoice,
+                    payment_type="invoice",
+                    amount_paid=final_total,
+                    payment_status="FULLY_PAID",
+                    payment_method=payment_method,
+                    remarks=f"Table checkout ({table.name})",
+                )
+
+            # Mark any remaining non-cancelled KOTs as SERVED
+            session.orders.exclude(status__in=["SERVED", "CANCELLED"]).update(status="SERVED")
+
+            session.customer_name = guest_label[:150]
+            if customer_phone:
+                session.customer_phone = customer_phone[:30]
+            session.invoice = invoice
+            session.status = "CLOSED"
+            session.closed_at = now
+            session.save(update_fields=["customer_name", "customer_phone", "invoice", "status", "closed_at"])
+
+            table.status = "AVAILABLE"
+            table.save(update_fields=["status", "updated_at"])
+
+        bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, org))
+
+        return Response(
+            {
+                "message": f"Bill #{invoice.bill_number} generated for {table.name}.",
+                "invoice_id": invoice.id,
+                "bill_number": invoice.bill_number,
+                "sub_total": sub_total,
+                "taxable_amount": taxable_amount,
+                "non_taxable_amount": non_taxable_amount,
+                "vat_amount": vat_amount,
+                "discount_amount": discount_amount,
+                "total_amount": final_total,
+                "invoice_status": invoice.invoice_status,
+                "session_code": session.session_code,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+# ---------------------------------------------------------------------------
+# Public Customer QR Ordering Endpoints (No Login Required)
+# ---------------------------------------------------------------------------
+
+
+class PublicTableMenuView(APIView):
+    """Customer scans table QR -> loads restaurant menu + active table orders."""
+
+    permission_classes = [AllowAny]
+
+    def get(self, request, qr_token):
+        table = (
+            RestaurantTable.objects.select_related("organization")
+            .filter(qr_token=qr_token, is_active=True, organization__archive=False)
+            .first()
+        )
+        if not table:
+            return Response(
+                {"error": "Invalid or inactive table QR code."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        org = table.organization
+        menu_cache_key = make_versioned_key("restaurant_menu", org.id)
+        menu_payload = safe_cache_get(menu_cache_key)
+        if menu_payload is None:
+            categories = MenuCategory.objects.filter(organization=org, is_active=True)
+            items = MenuItem.objects.filter(organization=org, is_available=True).select_related("category")
+            menu_payload = {
+                "categories": MenuCategorySerializer(categories, many=True).data,
+                "items": MenuItemSerializer(items, many=True).data,
+            }
+            safe_cache_set(menu_cache_key, menu_payload, timeout=300)
+
+        active_session = (
+            table.sessions.filter(status__in=["OPEN", "BILL_REQUESTED"])
+            .prefetch_related("orders__items")
+            .order_by("-opened_at")
+            .first()
+        )
+
+        return Response(
+            {
+                "restaurant": {
+                    "id": org.id,
+                    "name": org.name,
+                    "business_category": org.business_category or "Restaurant / Cafe",
+                },
+                "table": {
+                    "id": table.id,
+                    "name": table.name,
+                    "area": table.area,
+                    "capacity": table.capacity,
+                    "status": table.status,
+                },
+                "categories": menu_payload["categories"],
+                "items": menu_payload["items"],
+                "active_session": (
+                    TableSessionSerializer(active_session).data if active_session else None
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class PublicTableOrderView(APIView):
+    """Customer places an order from their table via QR code."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [PublicQrOrderThrottle]
+
+    def post(self, request, qr_token):
+        table = (
+            RestaurantTable.objects.select_related("organization")
+            .filter(qr_token=qr_token, is_active=True, organization__archive=False)
+            .first()
+        )
+        if not table:
+            return Response(
+                {"error": "Invalid or inactive table QR code."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        kot, err = _create_kot_for_table(
+            table,
+            request.data.get("items") or [],
+            source="CUSTOMER_QR",
+            notes=request.data.get("notes") or "",
+            customer_name=request.data.get("customer_name") or "",
+            customer_phone=request.data.get("customer_phone") or "",
+            created_by=None,
+        )
+        if err:
+            return Response({"error": err}, status=status.HTTP_400_BAD_REQUEST)
+
+        return Response(
+            {
+                "message": f"Order #{kot.kot_number} sent to {table.organization.name}!",
+                "order": KitchenOrderSerializer(kot).data,
+                "active_session": TableSessionSerializer(kot.session).data,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class PublicRequestBillView(APIView):
+    """Customer taps 'Request Bill' on their phone to alert the restaurant counter."""
+
+    permission_classes = [AllowAny]
+    throttle_classes = [PublicQrOrderThrottle]
+
+    def post(self, request, qr_token):
+        table = (
+            RestaurantTable.objects.select_related("organization")
+            .filter(qr_token=qr_token, is_active=True, organization__archive=False)
+            .first()
+        )
+        if not table:
+            return Response(
+                {"error": "Invalid or inactive table QR code."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        session = (
+            table.sessions.filter(status__in=["OPEN", "BILL_REQUESTED"])
+            .order_by("-opened_at")
+            .first()
+        )
+        if not session:
+            return Response(
+                {"error": "No active order session on this table yet."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        session.status = "BILL_REQUESTED"
+        session.save(update_fields=["status"])
+        table.status = "BILL_REQUESTED"
+        table.save(update_fields=["status", "updated_at"])
+
+        return Response(
+            {
+                "message": "Bill requested! A staff member will be with you shortly.",
+                "active_session": TableSessionSerializer(session).data,
+            },
+            status=status.HTTP_200_OK,
+        )

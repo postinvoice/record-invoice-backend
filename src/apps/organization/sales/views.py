@@ -3484,6 +3484,7 @@ class OrganizationListCreateView(APIView):
                     "name": p.name,
                     "organization_name": p.organization_name or p.name,
                     "business_category": p.business_category or "",
+                    "system_type": getattr(p, "system_type", None) or "PRODUCTION_SALES",
                     "email": p.email,
                     "country": getattr(p, "country", "Nepal") or "Nepal",
                     "fiscal_year_start_month": getattr(p, "fiscal_year_start_month", 4) or 4,
@@ -3507,6 +3508,8 @@ class OrganizationListCreateView(APIView):
         email = request.data.get("email")
         country = request.data.get("country", "Nepal")
         fiscal_year_start_month = request.data.get("fiscal_year_start_month", 4)
+        from apps.account.models import normalize_system_type
+        system_type = normalize_system_type(request.data.get("system_type"))
 
         if not name:
             return Response(
@@ -3525,6 +3528,7 @@ class OrganizationListCreateView(APIView):
                 name=name,
                 organization_name=organization_name or name,
                 business_category=business_category,
+                system_type=system_type,
                 email=email,
                 country=country,
                 fiscal_year_start_month=fiscal_year_start_month,
@@ -3577,6 +3581,7 @@ class OrganizationListCreateView(APIView):
                 "name": org.name,
                 "organization_name": org.organization_name,
                 "business_category": org.business_category,
+                "system_type": org.system_type,
                 "email": org.email,
                 "require_otp_for_switch": bool(getattr(org, "require_otp_for_switch", False)),
                 "is_varified": org.is_varified,
@@ -3613,6 +3618,10 @@ class OrganizationListCreateView(APIView):
         if "business_category" in request.data:
             org.business_category = request.data["business_category"]
             update_fields.append("business_category")
+        if "system_type" in request.data:
+            from apps.account.models import normalize_system_type
+            org.system_type = normalize_system_type(request.data["system_type"])
+            update_fields.append("system_type")
         if "country" in request.data:
             org.country = request.data["country"]
             update_fields.append("country")
@@ -3635,6 +3644,7 @@ class OrganizationListCreateView(APIView):
             "name": org.name,
             "organization_name": org.organization_name,
             "business_category": org.business_category,
+            "system_type": org.system_type,
             "country": org.country,
             "fiscal_year_start_month": org.fiscal_year_start_month,
         }, status=status.HTTP_200_OK)

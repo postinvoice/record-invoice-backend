@@ -1624,6 +1624,7 @@ class MyOrganizationsView(APIView):
                 "organization_name": org.organization_name or org.name,
                 "account_type": "BUSINESS",
                 "business_category": org.business_category or "",
+                "system_type": getattr(org, "system_type", None) or "PRODUCTION_SALES",
                 "created_by": org.created_by_id or org.user_id or user.id,
                 "created_at": org.created_at.isoformat() if org.created_at else timezone.now().isoformat(),
                 "updated_at": org.updated_at.isoformat() if org.updated_at else timezone.now().isoformat(),
@@ -1657,7 +1658,11 @@ class CreateOrganizationView(APIView):
             org.organization_name = request.data.get("organization_name")
         if request.data.get("business_category") is not None:
             org.business_category = request.data.get("business_category")
+        if request.data.get("system_type") is not None:
+            from apps.account.models import normalize_system_type
+            org.system_type = normalize_system_type(request.data.get("system_type"))
         org.save()
+        _invalidate_user_caches(request.user.id)
 
         return Response(
             {
@@ -1666,6 +1671,7 @@ class CreateOrganizationView(APIView):
                 "organization_name": org.organization_name,
                 "account_type": "BUSINESS",
                 "business_category": org.business_category,
+                "system_type": org.system_type,
                 "email": org.email,
             },
             status=status.HTTP_200_OK,
@@ -1678,6 +1684,8 @@ class CreateOrganizationView(APIView):
 
         org_name = request.data.get("organization_name", name)
         business_category = request.data.get("business_category", "Services")
+        from apps.account.models import normalize_system_type
+        system_type = normalize_system_type(request.data.get("system_type"))
 
         org = Organization.objects.create(
             user=request.user,
@@ -1685,6 +1693,7 @@ class CreateOrganizationView(APIView):
             name=name,
             organization_name=org_name,
             business_category=business_category,
+            system_type=system_type,
             email=request.user.email,
         )
 
@@ -1704,6 +1713,7 @@ class CreateOrganizationView(APIView):
             "organization_name": org.organization_name,
             "account_type": "BUSINESS",
             "business_category": org.business_category,
+            "system_type": org.system_type,
             "created_by": request.user.id,
             "created_at": org.created_at.isoformat() if org.created_at else timezone.now().isoformat(),
             "updated_at": org.updated_at.isoformat() if org.updated_at else timezone.now().isoformat(),
@@ -2664,6 +2674,8 @@ class UserDashboardView(APIView):
                 "email": org.email,
                 "is_varified": org.is_varified,
                 "country": getattr(org, "country", "Nepal"),
+                "business_category": org.business_category or "",
+                "system_type": getattr(org, "system_type", None) or "PRODUCTION_SALES",
                 "member_count": members.count(),
                 "is_active": org.id == active_org.id if active_org else False,
                 "role": "OWNER" if org.user_id == user.id else (
@@ -2701,6 +2713,8 @@ class UserDashboardView(APIView):
                     "name": active_org.name if active_org else None,
                     "email": active_org.email if active_org else None,
                     "is_varified": active_org.is_varified if active_org else None,
+                    "business_category": active_org.business_category if active_org else None,
+                    "system_type": getattr(active_org, "system_type", None) or "PRODUCTION_SALES" if active_org else "PRODUCTION_SALES",
                 } if active_org else None,
                 "organizations": org_data,
             },

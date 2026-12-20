@@ -141,6 +141,7 @@ PROJECT_APPS = [
     "apps.organization.finance",
     "apps.organization.order_management",
     "apps.organization.hrm",
+    "apps.organization.restaurant",
     "apps.family",
     "apps.friends",
     "apps.tourism",
