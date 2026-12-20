@@ -68,6 +68,7 @@ class RestaurantEndToEndTests(TestCase):
         self.assertEqual(cat_res.status_code, status.HTTP_201_CREATED)
         cat_id = cat_res.data["id"]
 
+        sample_photo = "data:image/jpeg;base64,/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
         momo_res = self.client.post(
             "/api/restaurant/menu-items/",
             {
@@ -77,12 +78,27 @@ class RestaurantEndToEndTests(TestCase):
                 "is_vatable": True,
                 "vat_rate": 13.0,
                 "is_veg": False,
+                "image_url": sample_photo,
             },
             format="json",
         )
         self.assertEqual(momo_res.status_code, status.HTTP_201_CREATED, momo_res.data)
+        self.assertEqual(momo_res.data["image_url"], sample_photo)
         momo_id = momo_res.data["id"]
         self.assertIsNotNone(momo_res.data["product"])
+
+        # Unsafe SVG data URL must be rejected
+        bad_svg_res = self.client.post(
+            "/api/restaurant/menu-items/",
+            {
+                "category": cat_id,
+                "name": "Bad Item",
+                "price": 100.0,
+                "image_url": "data:image/svg+xml;base64,PHN2Zz48L3N2Zz4=",
+            },
+            format="json",
+        )
+        self.assertEqual(bad_svg_res.status_code, status.HTTP_400_BAD_REQUEST)
 
         tea_res = self.client.post(
             "/api/restaurant/menu-items/",
@@ -98,11 +114,13 @@ class RestaurantEndToEndTests(TestCase):
         self.assertEqual(tea_res.status_code, status.HTTP_201_CREATED)
         tea_id = tea_res.data["id"]
 
-        # 3. Guest scans Table 5 QR (unauthenticated) -> sees menu
+        # 3. Guest scans Table 5 QR (unauthenticated) -> sees menu with dish photo
         pub_menu = self.anon_client.get(f"/api/restaurant/public/table/{qr_token}/")
         self.assertEqual(pub_menu.status_code, status.HTTP_200_OK, pub_menu.data)
         self.assertEqual(pub_menu.data["table"]["name"], "Table 5")
         self.assertEqual(len(pub_menu.data["items"]), 2)
+        momo_public = next(i for i in pub_menu.data["items"] if i["id"] == momo_id)
+        self.assertEqual(momo_public["image_url"], sample_photo)
         self.assertIsNone(pub_menu.data["active_session"])
 
         # 4. Guest places order from Table 5 (2x Mo:Mo = 500 + 13% VAT 65; 2x Tea = 100 + 0% VAT)

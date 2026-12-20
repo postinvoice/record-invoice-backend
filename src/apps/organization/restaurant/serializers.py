@@ -67,6 +67,30 @@ class MenuItemSerializer(serializers.ModelSerializer):
             raise serializers.ValidationError("VAT rate must be between 0 and 100.")
         return float(value) if value is not None else 13.0
 
+    def validate_image_url(self, value):
+        if not value:
+            return ""
+        val = str(value).strip()
+        if val.startswith(("http://", "https://")):
+            if len(val) > 2000:
+                raise serializers.ValidationError("Image URL is too long.")
+            return val
+        allowed_prefixes = (
+            "data:image/jpeg;base64,",
+            "data:image/jpg;base64,",
+            "data:image/png;base64,",
+            "data:image/webp;base64,",
+        )
+        if val.startswith(allowed_prefixes):
+            if len(val) > 400_000:
+                raise serializers.ValidationError(
+                    "Dish photo is too large. Please upload an image under 250 KB."
+                )
+            return val
+        raise serializers.ValidationError(
+            "Invalid image format. Upload a JPG, PNG, or WebP photo or provide an http(s) URL."
+        )
+
 
 class KitchenOrderItemSerializer(serializers.ModelSerializer):
     class Meta:

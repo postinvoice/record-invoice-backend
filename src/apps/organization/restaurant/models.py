@@ -117,7 +117,7 @@ class MenuItem(models.Model):
     is_veg = models.BooleanField(default=True)
     is_available = models.BooleanField(default=True)
     prep_time_mins = models.PositiveIntegerField(default=15)
-    image_url = models.URLField(max_length=500, blank=True, default="")
+    image_url = models.TextField(blank=True, default="")
     display_order = models.IntegerField(default=0)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
