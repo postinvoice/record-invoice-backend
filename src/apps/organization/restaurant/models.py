@@ -20,9 +20,10 @@ def generate_session_code():
 class RestaurantTable(models.Model):
     STATUS_CHOICES = [
         ("AVAILABLE", "Available"),
-        ("OCCUPIED", "Occupied"),
+        ("OCCUPIED", "Full / Occupied"),
         ("BILL_REQUESTED", "Bill Requested"),
         ("RESERVED", "Reserved"),
+        ("UNAVAILABLE", "Not Available"),
     ]
 
     organization = models.ForeignKey(

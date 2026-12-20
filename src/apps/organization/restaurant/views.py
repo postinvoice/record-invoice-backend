@@ -373,6 +373,7 @@ class RestaurantDashboardView(APIView):
             "occupied": sum(1 for t in tables_data if t["status"] == "OCCUPIED"),
             "bill_requested": sum(1 for t in tables_data if t["status"] == "BILL_REQUESTED"),
             "reserved": sum(1 for t in tables_data if t["status"] == "RESERVED"),
+            "unavailable": sum(1 for t in tables_data if t["status"] == "UNAVAILABLE"),
             "total": len(tables_data),
         }
 
@@ -997,6 +998,42 @@ class TableNewCustomerView(APIView):
         )
 
 
+class TableStatusUpdateView(APIView):
+    """Waiter or Admin marks a table Available, Full (Occupied), Reserved, or Not Available."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        org = _require_org(request)
+        if not org:
+            return Response({"error": "No active organization found."}, status=status.HTTP_400_BAD_REQUEST)
+        if not _is_restaurant_staff(_get_org_role(request.user, org)):
+            return Response(
+                {"error": "Waiter, Admin, or Owner role required to update table status."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+        table = RestaurantTable.objects.filter(id=pk, organization=org, is_active=True).first()
+        if not table:
+            return Response({"error": "Table not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        new_status = str(request.data.get("status") or "").strip().upper()
+        allowed = {"AVAILABLE", "OCCUPIED", "RESERVED", "UNAVAILABLE"}
+        if new_status not in allowed:
+            return Response(
+                {"error": "Status must be AVAILABLE, OCCUPIED, RESERVED, or UNAVAILABLE."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        table.status = new_status
+        table.save(update_fields=["status", "updated_at"])
+        return Response(
+            {
+                "message": f"{table.name} marked as {table.get_status_display()}.",
+                "table": RestaurantTableSerializer(table).data,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 # ---------------------------------------------------------------------------
 # Public Customer QR Ordering Endpoints (No Login Required)
 # ---------------------------------------------------------------------------
@@ -1089,6 +1126,11 @@ class PublicTableOrderView(APIView):
             return Response(
                 {"error": "Invalid or inactive table QR code."},
                 status=status.HTTP_404_NOT_FOUND,
+            )
+        if table.status == "UNAVAILABLE":
+            return Response(
+                {"error": f"{table.name} is currently not available. Please check with staff."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         raw_items = request.data.get("items") or []

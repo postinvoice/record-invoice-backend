@@ -1,6 +1,12 @@
 from django.urls import include, path
 from rest_framework.routers import DefaultRouter
 
+from apps.organization.hrm.announcements import (
+    StaffAnnouncementDeleteView,
+    StaffAnnouncementListCreateView,
+    StaffAnnouncementMarkReadView,
+    StaffAnnouncementRespondView,
+)
 from apps.organization.hrm.views import (
     DepartmentViewSet,
     EmployeeRoleViewSet,
@@ -21,5 +27,9 @@ router.register(r"service-payments", ServicePaymentViewSet, basename="hrm-servic
 
 urlpatterns = [
     path("stats/", HRMDashboardStatsView.as_view(), name="hrm-stats"),
+    path("announcements/", StaffAnnouncementListCreateView.as_view(), name="hrm-announcements"),
+    path("announcements/<int:pk>/", StaffAnnouncementDeleteView.as_view(), name="hrm-announcement-delete"),
+    path("announcements/<int:pk>/mark-read/", StaffAnnouncementMarkReadView.as_view(), name="hrm-announcement-read"),
+    path("announcements/<int:pk>/respond/", StaffAnnouncementRespondView.as_view(), name="hrm-announcement-respond"),
     path("", include(router.urls)),
 ]

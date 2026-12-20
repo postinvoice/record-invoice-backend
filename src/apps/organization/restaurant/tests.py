@@ -335,3 +335,96 @@ class RestaurantEndToEndTests(TestCase):
         self.assertEqual(pub_c2.status_code, status.HTTP_200_OK)
         self.assertEqual(pub_c2.data["active_session"]["session_code"], c2_session_code)
         self.assertEqual(pub_c2.data["active_session"]["totals"]["item_count"], 0)
+
+        # Waiter marks Table 1 as UNAVAILABLE -> public QR order is blocked
+        unavail = waiter_client.post(
+            f"/api/restaurant/tables/{table_id}/status/",
+            {"status": "UNAVAILABLE"},
+            format="json",
+        )
+        self.assertEqual(unavail.status_code, status.HTTP_200_OK)
+        self.assertEqual(unavail.data["table"]["status"], "UNAVAILABLE")
+        blocked_order = self.anon_client.post(
+            f"/api/restaurant/public/table/{qr_token}/order/",
+            {"items": [{"menu_item": item_id, "quantity": 1}]},
+            format="json",
+        )
+        self.assertEqual(blocked_order.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_staff_announcements_read_receipts_and_meeting_poll(self):
+        from apps.account.models import OrganizationMember
+
+        emp = User.objects.create_user(
+            username="staff_john_team",
+            email="emp@test.com",
+            name="Ramesh Waiter",
+            password="Password123!",
+        )
+        OrganizationMember.objects.create(organization=self.org, user=emp, role="WAITER")
+        emp_client = APIClient()
+        emp_client.force_authenticate(user=emp)
+        emp_client.credentials(HTTP_X_ORGANIZATION_ID=str(self.org.id))
+
+        # 1. Manager sends targeted one-way notice to specific employee
+        notice_res = self.client.post(
+            "/api/hrm/announcements/",
+            {
+                "title": "Call Manager John",
+                "message": "Call me, I am Manager John.",
+                "announcement_type": "NOTICE",
+                "target_all": False,
+                "recipient_ids": [emp.id],
+            },
+            format="json",
+        )
+        self.assertEqual(notice_res.status_code, status.HTTP_201_CREATED, notice_res.data)
+        notice_id = notice_res.data["id"]
+        self.assertEqual(notice_res.data["read_count"], 0)
+
+        # Employee cannot create announcements (403)
+        emp_create = emp_client.post(
+            "/api/hrm/announcements/",
+            {"title": "Nope", "message": "Not allowed"},
+            format="json",
+        )
+        self.assertEqual(emp_create.status_code, status.HTTP_403_FORBIDDEN)
+
+        # Employee marks notice as read -> Manager immediately sees read_count = 1
+        mark_res = emp_client.post(f"/api/hrm/announcements/{notice_id}/mark-read/")
+        self.assertEqual(mark_res.status_code, status.HTTP_200_OK)
+        self.assertTrue(mark_res.data["receipt"]["is_read"])
+
+        mgr_list = self.client.get("/api/hrm/announcements/")
+        self.assertEqual(mgr_list.status_code, status.HTTP_200_OK)
+        notice_item = next(a for a in mgr_list.data["announcements"] if a["id"] == notice_id)
+        self.assertEqual(notice_item["read_count"], 1)
+
+        # 2. Manager posts a Meeting Poll ("Meeting at 4 PM")
+        poll_res = self.client.post(
+            "/api/hrm/announcements/",
+            {
+                "title": "Team Meeting at 4 PM",
+                "message": "Please confirm availability for the 4 PM meeting.",
+                "announcement_type": "POLL",
+                "event_time": "Today 4:00 PM",
+                "target_all": True,
+            },
+            format="json",
+        )
+        self.assertEqual(poll_res.status_code, status.HTTP_201_CREATED, poll_res.data)
+        poll_id = poll_res.data["id"]
+
+        # Employee responds "15 mins late" with short note (auto-marks as read)
+        resp_res = emp_client.post(
+            f"/api/hrm/announcements/{poll_id}/respond/",
+            {"response_option": "15 mins late", "response_note": "Finishing delivery, 15 mins late"},
+            format="json",
+        )
+        self.assertEqual(resp_res.status_code, status.HTTP_200_OK, resp_res.data)
+        self.assertTrue(resp_res.data["receipt"]["is_read"])
+        self.assertEqual(resp_res.data["receipt"]["response_option"], "15 mins late")
+
+        mgr_after = self.client.get("/api/hrm/announcements/")
+        poll_item = next(a for a in mgr_after.data["announcements"] if a["id"] == poll_id)
+        self.assertEqual(poll_item["poll_tally"]["15 mins late"], 1)
+        self.assertEqual(poll_item["read_count"], 1)

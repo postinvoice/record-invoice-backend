@@ -14,6 +14,7 @@ from apps.organization.restaurant.views import (
     TableCheckoutView,
     TableCloseSessionView,
     TableNewCustomerView,
+    TableStatusUpdateView,
 )
 
 urlpatterns = [
@@ -40,6 +41,11 @@ urlpatterns = [
         "tables/<int:pk>/new-customer/",
         TableNewCustomerView.as_view(),
         name="restaurant-table-new-customer",
+    ),
+    path(
+        "tables/<int:pk>/status/",
+        TableStatusUpdateView.as_view(),
+        name="restaurant-table-status",
     ),
     path("categories/", MenuCategoryView.as_view(), name="restaurant-categories"),
     path("categories/<int:pk>/", MenuCategoryView.as_view(), name="restaurant-category-detail"),

@@ -610,3 +610,68 @@ class ServicePayment(TimeStampedOrgModel):
 
     def __str__(self):
         return f"{self.provider.name} - {self.period_start}"
+
+
+# ---------------------------------------------------------------------------
+# Staff Announcements / Notices & Quick-Response Polls (One-Way)
+# ---------------------------------------------------------------------------
+
+
+class StaffAnnouncement(TimeStampedOrgModel):
+    """One-way announcement or quick-response poll from Admin/Manager to staff."""
+
+    TYPE_CHOICES = [
+        ("NOTICE", "Notice / Announcement"),
+        ("POLL", "Meeting / Availability Poll"),
+    ]
+
+    title = models.CharField(max_length=200)
+    message = models.TextField()
+    announcement_type = models.CharField(
+        max_length=20, choices=TYPE_CHOICES, default="NOTICE"
+    )
+    target_all = models.BooleanField(default=True)
+    poll_options = models.JSONField(default=list, blank=True)
+    event_time = models.CharField(max_length=100, blank=True, default="")
+    is_active = models.BooleanField(default=True)
+
+    class Meta:
+        db_table = '"hrm_data"."staff_announcement"'
+        ordering = ["-created_at"]
+
+    def __str__(self):
+        return f"{self.title} ({self.organization.name})"
+
+
+class StaffAnnouncementReceipt(models.Model):
+    """Tracks read receipt and optional one-way poll/status response per employee."""
+
+    announcement = models.ForeignKey(
+        StaffAnnouncement,
+        on_delete=models.CASCADE,
+        related_name="receipts",
+    )
+    recipient = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="announcement_receipts",
+    )
+    is_read = models.BooleanField(default=False)
+    read_at = models.DateTimeField(null=True, blank=True)
+    response_option = models.CharField(max_length=100, blank=True, default="")
+    response_note = models.CharField(max_length=255, blank=True, default="")
+    responded_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        db_table = '"hrm_data"."staff_announcement_receipt"'
+        ordering = ["id"]
+        constraints = [
+            models.UniqueConstraint(
+                fields=["announcement", "recipient"],
+                name="uniq_staff_announcement_recipient",
+            ),
+        ]
+
+    def __str__(self):
+        state = "Read" if self.is_read else "Unread"
+        return f"{self.recipient} - {self.announcement.title} ({state})"
