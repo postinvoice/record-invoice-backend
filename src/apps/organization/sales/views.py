@@ -3497,6 +3497,12 @@ class OrganizationListCreateView(APIView):
                     "has_pin": bool(p.pin),
                     "role": m.role,
                     "is_owner": m.role == "OWNER",
+                    "invoice_template": getattr(p, "invoice_template", None) or "ird_classic",
+                    "logo": getattr(p, "logo", None) or "",
+                    "pan_number": getattr(p, "pan_number", None) or "",
+                    "vat_number": getattr(p, "vat_number", None) or "",
+                    "address": getattr(p, "address", None) or "",
+                    "phone": getattr(p, "phone", None) or "",
                 }
             )
         return Response(data, status=status.HTTP_200_OK)
@@ -3517,7 +3523,27 @@ class OrganizationListCreateView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        from apps.account.models import Organization, OrganizationMember
+        from apps.account.models import (
+            Organization,
+            OrganizationMember,
+            normalize_invoice_template,
+            uploaded_logo_file_to_data_url,
+            validate_organization_logo_data,
+        )
+
+        logo_data = ""
+        if "logo" in request.FILES:
+            try:
+                logo_data = uploaded_logo_file_to_data_url(request.FILES.get("logo"))
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        elif "logo" in request.data:
+            try:
+                logo_data = validate_organization_logo_data(request.data.get("logo"))
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        invoice_template = normalize_invoice_template(request.data.get("invoice_template"))
 
         with transaction.atomic():
             is_first = not Organization.objects.filter(user=request.user).exists()
@@ -3532,6 +3558,12 @@ class OrganizationListCreateView(APIView):
                 email=email,
                 country=country,
                 fiscal_year_start_month=fiscal_year_start_month,
+                invoice_template=invoice_template,
+                logo=logo_data or None,
+                pan_number=(request.data.get("pan_number") or "")[:50] or None,
+                vat_number=(request.data.get("vat_number") or "")[:50] or None,
+                address=(request.data.get("address") or "")[:255] or None,
+                phone=(request.data.get("phone") or "")[:50] or None,
                 pin=None,
                 is_default=is_first,
                 is_initial_default=is_first,
@@ -3632,11 +3664,57 @@ class OrganizationListCreateView(APIView):
             except (ValueError, TypeError):
                 pass
         if "require_otp_for_switch" in request.data:
-            org.require_otp_for_switch = bool(request.data["require_otp_for_switch"])
+            raw_otp = request.data["require_otp_for_switch"]
+            if isinstance(raw_otp, str):
+                org.require_otp_for_switch = raw_otp.strip().lower() in ("true", "1", "yes")
+            else:
+                org.require_otp_for_switch = bool(raw_otp)
             update_fields.append("require_otp_for_switch")
+        if "invoice_template" in request.data:
+            from apps.account.models import is_valid_invoice_template
+            raw_tpl = request.data.get("invoice_template")
+            if not is_valid_invoice_template(raw_tpl):
+                return Response({"error": "Invalid invoice template"}, status=status.HTTP_400_BAD_REQUEST)
+            org.invoice_template = str(raw_tpl).strip()
+            update_fields.append("invoice_template")
+        if "logo" in request.FILES:
+            from apps.account.models import uploaded_logo_file_to_data_url
+            try:
+                org.logo = uploaded_logo_file_to_data_url(request.FILES.get("logo"))
+                update_fields.append("logo")
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        elif "logo" in request.data:
+            from apps.account.models import validate_organization_logo_data
+            try:
+                org.logo = validate_organization_logo_data(request.data.get("logo"))
+                update_fields.append("logo")
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        for field_name, max_len in (
+            ("pan_number", 50),
+            ("vat_number", 50),
+            ("address", 255),
+            ("phone", 50),
+        ):
+            if field_name in request.data:
+                raw_val = request.data.get(field_name)
+                clean_val = "" if raw_val is None else str(raw_val).strip()
+                if len(clean_val) <= max_len:
+                    setattr(org, field_name, clean_val)
+                    update_fields.append(field_name)
 
         if update_fields:
             org.save(update_fields=update_fields)
+            try:
+                from apps.account.views import _invalidate_user_caches
+                member_ids = list(
+                    OrganizationMember.objects.filter(organization=org).values_list("user_id", flat=True)
+                )
+                for uid in member_ids:
+                    _invalidate_user_caches(uid)
+            except Exception:
+                pass
 
         return Response({
             "message": "Organization updated successfully",
@@ -3647,6 +3725,12 @@ class OrganizationListCreateView(APIView):
             "system_type": org.system_type,
             "country": org.country,
             "fiscal_year_start_month": org.fiscal_year_start_month,
+            "invoice_template": getattr(org, "invoice_template", None) or "ird_classic",
+            "logo": getattr(org, "logo", None) or "",
+            "pan_number": getattr(org, "pan_number", None) or "",
+            "vat_number": getattr(org, "vat_number", None) or "",
+            "address": getattr(org, "address", None) or "",
+            "phone": getattr(org, "phone", None) or "",
         }, status=status.HTTP_200_OK)
 
 

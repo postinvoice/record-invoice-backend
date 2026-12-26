@@ -329,6 +329,12 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     account_type = serializers.SerializerMethodField()
     business_category = serializers.SerializerMethodField()
     system_type = serializers.SerializerMethodField()
+    invoice_template = serializers.SerializerMethodField()
+    organization_logo = serializers.SerializerMethodField()
+    organization_pan_number = serializers.SerializerMethodField()
+    organization_vat_number = serializers.SerializerMethodField()
+    organization_address = serializers.SerializerMethodField()
+    organization_phone = serializers.SerializerMethodField()
     organization_email = serializers.SerializerMethodField()
     organization_email_verified = serializers.SerializerMethodField()
     user_email_verified = serializers.SerializerMethodField()
@@ -359,6 +365,12 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "account_type",
             "business_category",
             "system_type",
+            "invoice_template",
+            "organization_logo",
+            "organization_pan_number",
+            "organization_vat_number",
+            "organization_address",
+            "organization_phone",
             "address",
             "country",
             "organization_id",
@@ -417,6 +429,30 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_system_type(self, obj):
         org = self._get_active_org(obj)
         return getattr(org, "system_type", None) or "PRODUCTION_SALES" if org else "PRODUCTION_SALES"
+
+    def get_invoice_template(self, obj):
+        org = self._get_active_org(obj)
+        return getattr(org, "invoice_template", None) or "ird_classic" if org else "ird_classic"
+
+    def get_organization_logo(self, obj):
+        org = self._get_active_org(obj)
+        return getattr(org, "logo", None) or "" if org else ""
+
+    def get_organization_pan_number(self, obj):
+        org = self._get_active_org(obj)
+        return getattr(org, "pan_number", None) or "" if org else ""
+
+    def get_organization_vat_number(self, obj):
+        org = self._get_active_org(obj)
+        return getattr(org, "vat_number", None) or "" if org else ""
+
+    def get_organization_address(self, obj):
+        org = self._get_active_org(obj)
+        return getattr(org, "address", None) or "" if org else ""
+
+    def get_organization_phone(self, obj):
+        org = self._get_active_org(obj)
+        return getattr(org, "phone", None) or "" if org else ""
 
     def get_organization_email(self, obj):
         org = self._get_active_org(obj)
@@ -493,6 +529,12 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
                 "is_active": org.id == active_org_id,
                 "is_default": bool(org.id == active_org_id),
                 "member_count": member_counts.get(org.id, 1),
+                "invoice_template": getattr(org, "invoice_template", None) or "ird_classic",
+                "logo": getattr(org, "logo", None) or "",
+                "pan_number": getattr(org, "pan_number", None) or "",
+                "vat_number": getattr(org, "vat_number", None) or "",
+                "address": getattr(org, "address", None) or "",
+                "phone": getattr(org, "phone", None) or "",
             })
         return result
 

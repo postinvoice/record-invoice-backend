@@ -23,6 +23,7 @@ from apps.account.views import (
     FeedbackView,
     ForgotUsernameView,
     MyOrganizationsView,
+    OrganizationInvoiceTemplateView,
     CreateOrganizationView,
     SwitchOrganizationView,
     OrganizationMembersView,
@@ -76,6 +77,7 @@ urlpatterns = [
     # Organizations
     path("", CreateOrganizationView.as_view()),
     path("my-organizations/", MyOrganizationsView.as_view()),
+    path("invoice-template/", OrganizationInvoiceTemplateView.as_view(), name="organization-invoice-template"),
     path("switch/", SwitchOrganizationView.as_view()),
     path("switch-organization/", SwitchOrganizationView.as_view()),
     path("organizations/switch/", SwitchOrganizationView.as_view()),

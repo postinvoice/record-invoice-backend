@@ -1637,9 +1637,155 @@ class MyOrganizationsView(APIView):
                 "is_varified": is_ver,
                 "is_active": org.id == active_org_id,
                 "is_default": bool(org.id == active_org_id),
+                "invoice_template": getattr(org, "invoice_template", None) or "ird_classic",
+                "logo": getattr(org, "logo", None) or "",
+                "pan_number": getattr(org, "pan_number", None) or "",
+                "vat_number": getattr(org, "vat_number", None) or "",
+                "address": getattr(org, "address", None) or "",
+                "phone": getattr(org, "phone", None) or "",
             })
         safe_cache_set(cache_key, data, timeout=120)
         return Response(data, status=status.HTTP_200_OK)
+
+
+class OrganizationInvoiceTemplateView(APIView):
+    """
+    Get or update the active organization's default invoice template and
+    company billing profile (logo, PAN/VAT, address, phone) used in IRD invoices.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def _serialize_org_invoice_settings(self, org):
+        return {
+            "organization_id": org.id,
+            "name": org.name,
+            "organization_name": org.organization_name or org.name,
+            "invoice_template": getattr(org, "invoice_template", None) or "ird_classic",
+            "logo": getattr(org, "logo", None) or "",
+            "pan_number": getattr(org, "pan_number", None) or "",
+            "vat_number": getattr(org, "vat_number", None) or "",
+            "address": getattr(org, "address", None) or "",
+            "phone": getattr(org, "phone", None) or "",
+            "email": org.email or "",
+            "country": getattr(org, "country", None) or "Nepal",
+        }
+
+    def get(self, request):
+        org = get_active_organization(request.user, request=request)
+        if not org:
+            return Response(
+                {"error": "No active organization found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        return Response(
+            self._serialize_org_invoice_settings(org),
+            status=status.HTTP_200_OK,
+        )
+
+    def patch(self, request):
+        from apps.account.models import (
+            is_valid_invoice_template,
+            validate_organization_logo_data,
+            uploaded_logo_file_to_data_url,
+        )
+
+        org = get_active_organization(request.user, request=request)
+        if not org:
+            return Response(
+                {"error": "No active organization found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        membership = OrganizationMember.objects.filter(
+            organization=org, user=request.user
+        ).first()
+        role = membership.role if membership else ("OWNER" if org.user_id == request.user.id else "VIEWER")
+
+        if role not in ("OWNER", "ADMIN", "EDITOR"):
+            return Response(
+                {"error": "You do not have permission to update invoice template settings."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        profile_fields_requested = any(
+            field in request.data or field in request.FILES
+            for field in ("logo", "pan_number", "vat_number", "address", "phone", "email")
+        )
+        if profile_fields_requested and role not in ("OWNER", "ADMIN"):
+            return Response(
+                {"error": "Only organization owners or admins can update company billing profile details."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        update_fields = []
+
+        if "invoice_template" in request.data:
+            raw_tpl = request.data.get("invoice_template")
+            if not is_valid_invoice_template(raw_tpl):
+                return Response(
+                    {"error": "Invalid invoice template selected."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            org.invoice_template = str(raw_tpl).strip()
+            update_fields.append("invoice_template")
+
+        if "logo" in request.FILES:
+            try:
+                org.logo = uploaded_logo_file_to_data_url(request.FILES.get("logo"))
+                update_fields.append("logo")
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        elif "logo" in request.data:
+            try:
+                org.logo = validate_organization_logo_data(request.data.get("logo"))
+                update_fields.append("logo")
+            except ValueError as exc:
+                return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        for field_name, max_len in (
+            ("pan_number", 50),
+            ("vat_number", 50),
+            ("address", 255),
+            ("phone", 50),
+        ):
+            if field_name in request.data:
+                raw_val = request.data.get(field_name)
+                clean_val = "" if raw_val is None else str(raw_val).strip()
+                if len(clean_val) > max_len:
+                    return Response(
+                        {"error": f"{field_name} exceeds maximum length of {max_len} characters."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                setattr(org, field_name, clean_val)
+                update_fields.append(field_name)
+
+        if "email" in request.data:
+            raw_email = request.data.get("email")
+            clean_email = "" if raw_email is None else str(raw_email).strip()
+            if clean_email and (len(clean_email) > 254 or "@" not in clean_email):
+                return Response(
+                    {"error": "Invalid company email address."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            org.email = clean_email or None
+            update_fields.append("email")
+
+        if update_fields:
+            org.save(update_fields=update_fields)
+            member_user_ids = list(
+                OrganizationMember.objects.filter(organization=org).values_list(
+                    "user_id", flat=True
+                )
+            )
+            if request.user.id not in member_user_ids:
+                member_user_ids.append(request.user.id)
+            for uid in member_user_ids:
+                _invalidate_user_caches(uid)
+
+        payload = self._serialize_org_invoice_settings(org)
+        payload["message"] = "Default invoice template saved for your company."
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 class CreateOrganizationView(APIView):

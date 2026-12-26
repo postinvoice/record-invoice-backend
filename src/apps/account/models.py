@@ -229,6 +229,20 @@ class Organization(models.Model):
         (SYSTEM_RESTAURANT, "Restaurant Order Management"),
     ]
 
+    INVOICE_TEMPLATE_DEFAULT = "ird_classic"
+    INVOICE_TEMPLATE_CHOICES = [
+        ("ird_classic", "IRD Classic Official"),
+        ("modern_slate", "Modern Corporate Slate"),
+        ("emerald_ledger", "Emerald Ledger"),
+        ("royal_indigo", "Royal Indigo"),
+        ("warm_amber", "Warm Trade Amber"),
+        ("minimal_mono", "Minimal Monochrome"),
+        ("crimson_executive", "Crimson Executive"),
+        ("compact_retail", "Compact Retail A4"),
+        ("sidebar_accent", "Left Accent Modern"),
+        ("heritage_bordered", "Heritage Framed"),
+    ]
+
     user = models.ForeignKey(
         settings.AUTH_USER_MODEL,
         on_delete=models.CASCADE,
@@ -272,6 +286,16 @@ class Organization(models.Model):
     country = models.CharField(max_length=100, default="Nepal", null=True, blank=True)
     fiscal_year_start_month = models.IntegerField(default=4, null=True, blank=True)
     require_otp_for_switch = models.BooleanField(default=False)
+    invoice_template = models.CharField(
+        max_length=50,
+        choices=INVOICE_TEMPLATE_CHOICES,
+        default=INVOICE_TEMPLATE_DEFAULT,
+    )
+    logo = models.TextField(null=True, blank=True)
+    pan_number = models.CharField(max_length=50, null=True, blank=True)
+    vat_number = models.CharField(max_length=50, null=True, blank=True)
+    address = models.CharField(max_length=255, null=True, blank=True)
+    phone = models.CharField(max_length=50, null=True, blank=True)
     archive = models.BooleanField(default=False)
     created_at = models.DateTimeField(auto_now_add=True, null=True, blank=True)
     updated_at = models.DateTimeField(auto_now=True, null=True, blank=True)
@@ -293,6 +317,87 @@ def normalize_system_type(value):
     if isinstance(value, str) and value.strip().upper() in valid:
         return value.strip().upper()
     return Organization.SYSTEM_PRODUCTION_SALES
+
+
+VALID_INVOICE_TEMPLATE_IDS = {choice for choice, _ in Organization.INVOICE_TEMPLATE_CHOICES}
+MAX_ORG_LOGO_RAW_BYTES = 250 * 1024
+MAX_ORG_LOGO_DATA_URL_LEN = 360_000
+
+
+def is_valid_invoice_template(value):
+    return isinstance(value, str) and value.strip() in VALID_INVOICE_TEMPLATE_IDS
+
+
+def normalize_invoice_template(value):
+    """Return a valid Organization.invoice_template ID (defaults to ird_classic)."""
+    if isinstance(value, str) and value.strip() in VALID_INVOICE_TEMPLATE_IDS:
+        return value.strip()
+    return Organization.INVOICE_TEMPLATE_DEFAULT
+
+
+def _detect_safe_image_mime(raw_bytes):
+    """Inspect magic bytes to strictly allow PNG, JPEG, or WebP images only."""
+    if not raw_bytes or len(raw_bytes) < 12:
+        return None
+    if raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if raw_bytes[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def validate_organization_logo_data(value):
+    """
+    Validate an organization logo supplied as an empty value (clear) or a
+    safe raster image data URL (PNG/JPEG/WebP, max 250 KB decoded).
+    Rejects SVG/HTML/arbitrary protocols to prevent stored XSS.
+    """
+    # TODO(security): Integrate antivirus/CDR scanning for uploaded company logos in production.
+    if value is None or str(value).strip() == "":
+        return ""
+    val = str(value).strip()
+    allowed_prefixes = (
+        "data:image/png;base64,",
+        "data:image/jpeg;base64,",
+        "data:image/jpg;base64,",
+        "data:image/webp;base64,",
+    )
+    matched_prefix = next((p for p in allowed_prefixes if val.startswith(p)), None)
+    if not matched_prefix:
+        raise ValueError("Invalid logo format. Please upload a PNG, JPG, or WebP image.")
+    if len(val) > MAX_ORG_LOGO_DATA_URL_LEN:
+        raise ValueError("Logo image is too large. Please upload an image under 250 KB.")
+    b64_payload = val[len(matched_prefix):]
+    try:
+        raw_bytes = base64.b64decode(b64_payload, validate=True)
+    except Exception as exc:
+        raise ValueError("Logo image data is corrupted or invalid.") from exc
+    if len(raw_bytes) > MAX_ORG_LOGO_RAW_BYTES:
+        raise ValueError("Logo image exceeds the 250 KB size limit.")
+    detected_mime = _detect_safe_image_mime(raw_bytes)
+    if not detected_mime:
+        raise ValueError("Unsupported or spoofed image file. Only PNG, JPEG, and WebP are allowed.")
+    clean_b64 = base64.b64encode(raw_bytes).decode("ascii")
+    return f"data:{detected_mime};base64,{clean_b64}"
+
+
+def uploaded_logo_file_to_data_url(uploaded_file):
+    """Read and validate an uploaded Django file and return a safe raster data URL."""
+    # TODO(security): Integrate antivirus/CDR scanning for uploaded company logos in production.
+    if uploaded_file is None:
+        return ""
+    if getattr(uploaded_file, "size", 0) > MAX_ORG_LOGO_RAW_BYTES:
+        raise ValueError("Logo image exceeds the 250 KB size limit.")
+    raw_bytes = uploaded_file.read(MAX_ORG_LOGO_RAW_BYTES + 1)
+    if len(raw_bytes) > MAX_ORG_LOGO_RAW_BYTES:
+        raise ValueError("Logo image exceeds the 250 KB size limit.")
+    detected_mime = _detect_safe_image_mime(raw_bytes)
+    if not detected_mime:
+        raise ValueError("Invalid logo file. Only PNG, JPEG, and WebP images are allowed.")
+    clean_b64 = base64.b64encode(raw_bytes).decode("ascii")
+    return f"data:{detected_mime};base64,{clean_b64}"
 
 
 class CeleryTaskLog(models.Model):

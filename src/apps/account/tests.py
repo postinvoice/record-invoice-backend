@@ -468,3 +468,107 @@ class UserRegistrationAndAuthTests(TestCase):
         user.refresh_from_db()
         self.assertEqual(user.last_name, "Sharma")
         self.assertEqual(user.name, "Bipin Sharma")
+
+    def test_organization_default_invoice_template_and_logo_rbac(self):
+        from apps.account.models import Organization, OrganizationMember
+
+        owner = User.objects.create_user(
+            username="tpl_owner",
+            email="tpl_owner@example.com",
+            password="Password123!",
+            name="Owner User",
+        )
+        editor = User.objects.create_user(
+            username="tpl_editor",
+            email="tpl_editor@example.com",
+            password="Password123!",
+            name="Editor User",
+        )
+        viewer = User.objects.create_user(
+            username="tpl_viewer",
+            email="tpl_viewer@example.com",
+            password="Password123!",
+            name="Viewer User",
+        )
+
+        org = Organization.objects.create(
+            user=owner,
+            created_by=owner,
+            name="Himalayan Traders",
+            organization_name="Himalayan Traders Pvt. Ltd.",
+        )
+        OrganizationMember.objects.create(organization=org, user=owner, role="OWNER")
+        OrganizationMember.objects.create(organization=org, user=editor, role="EDITOR")
+        OrganizationMember.objects.create(organization=org, user=viewer, role="VIEWER")
+
+        owner.active_organization = org
+        owner.save(update_fields=["active_organization"])
+        editor.active_organization = org
+        editor.save(update_fields=["active_organization"])
+        viewer.active_organization = org
+        viewer.save(update_fields=["active_organization"])
+
+        # 1. Owner saves valid default template + valid 1x1 PNG logo + PAN/VAT
+        tiny_png = (
+            "data:image/png;base64,"
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+        )
+        self.client.force_authenticate(user=owner)
+        res = self.client.patch(
+            "/api/organizations/invoice-template/",
+            {
+                "invoice_template": "emerald_ledger",
+                "logo": tiny_png,
+                "pan_number": "601234567",
+                "vat_number": "601234567",
+                "address": "Kathmandu, Nepal",
+                "phone": "01-4400000",
+            },
+            format="json",
+        )
+        self.assertEqual(res.status_code, status.HTTP_200_OK)
+        self.assertEqual(res.data["invoice_template"], "emerald_ledger")
+        org.refresh_from_db()
+        self.assertEqual(org.invoice_template, "emerald_ledger")
+        self.assertEqual(org.pan_number, "601234567")
+        self.assertTrue(org.logo.startswith("data:image/png;base64,"))
+
+        # 2. Invalid template ID is rejected
+        bad_tpl = self.client.patch(
+            "/api/organizations/invoice-template/",
+            {"invoice_template": "nonexistent_template"},
+            format="json",
+        )
+        self.assertEqual(bad_tpl.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 3. SVG payload is rejected to prevent stored XSS
+        svg_res = self.client.patch(
+            "/api/organizations/invoice-template/",
+            {"logo": "data:image/svg+xml;base64,PHN2Zz48c2NyaXB0PmFsZXJ0KDEpPC9zY3JpcHQ+PC9zdmc+"},
+            format="json",
+        )
+        self.assertEqual(svg_res.status_code, status.HTTP_400_BAD_REQUEST)
+
+        # 4. Editor can update template, but cannot change company PAN/logo
+        self.client.force_authenticate(user=editor)
+        ed_ok = self.client.patch(
+            "/api/organizations/invoice-template/",
+            {"invoice_template": "royal_indigo"},
+            format="json",
+        )
+        self.assertEqual(ed_ok.status_code, status.HTTP_200_OK)
+        ed_forbidden = self.client.patch(
+            "/api/organizations/invoice-template/",
+            {"invoice_template": "warm_amber", "pan_number": "999999999"},
+            format="json",
+        )
+        self.assertEqual(ed_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+        # 5. Viewer is forbidden from changing company default template
+        self.client.force_authenticate(user=viewer)
+        vw_forbidden = self.client.patch(
+            "/api/organizations/invoice-template/",
+            {"invoice_template": "minimal_mono"},
+            format="json",
+        )
+        self.assertEqual(vw_forbidden.status_code, status.HTTP_403_FORBIDDEN)
