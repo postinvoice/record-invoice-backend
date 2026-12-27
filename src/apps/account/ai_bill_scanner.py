@@ -26,6 +26,8 @@ logger = logging.getLogger(__name__)
 MAX_SCAN_IMAGE_BYTES = 4 * 1024 * 1024  # 4 MB decoded limit
 VALID_SCAN_MODES = {
     "invoice",
+    "order",
+    "purchase",
     "business_expense",
     "family_expense",
     "friend_expense",
@@ -548,7 +550,12 @@ def build_expense_scan_prompt(mode: str, categories: list[dict]) -> str:
     )
 
 
-def postprocess_invoice_scan(raw: dict, products: list[dict], clients: list[dict]) -> dict:
+def postprocess_invoice_scan(
+    raw: dict,
+    products: list[dict],
+    clients: list[dict],
+    mode_label: str = "invoice",
+) -> dict:
     products_by_id = {p["id"]: p for p in products}
     clients_by_id = {c["id"]: c for c in clients}
 
@@ -616,7 +623,7 @@ def postprocess_invoice_scan(raw: dict, products: list[dict], clients: list[dict
         payment_status = "DUE"
 
     return {
-        "mode": "invoice",
+        "mode": mode_label,
         "bill_number": _safe_int(raw.get("bill_number")),
         "date": normalize_scanned_date(raw.get("date")),
         "client_type": client_type,
@@ -630,6 +637,138 @@ def postprocess_invoice_scan(raw: dict, products: list[dict], clients: list[dict
         "discount_amount": max(0.0, round(_safe_float(raw.get("discount_amount"), 0.0), 2)),
         "shipping_charge": max(0.0, round(_safe_float(raw.get("shipping_charge"), 0.0), 2)),
         "remarks": str(raw.get("remarks") or "")[:250],
+        "items": matched_items,
+        "unmatched_items": unmatched_items,
+    }
+
+
+def find_best_supplier_match(raw_name: str, suppliers: list[dict], threshold: float = 0.6) -> dict | None:
+    if not raw_name or not suppliers:
+        return None
+    best = None
+    best_score = 0.0
+    for sup in suppliers:
+        score = _match_score(raw_name, sup.get("supplier_name") or "")
+        if score > best_score:
+            best_score = score
+            best = sup
+    return best if best_score >= threshold else None
+
+
+def build_purchase_scan_prompt(products: list[dict], suppliers: list[dict]) -> str:
+    compact_products = [
+        {
+            "id": p["id"],
+            "name": p["name"],
+            "brand": p.get("brand") or "",
+            "size": p.get("size") or "",
+            "rate": p.get("rate") or 0,
+        }
+        for p in products[:250]
+    ]
+    compact_suppliers = [
+        {
+            "id": s["id"],
+            "name": s["supplier_name"],
+            "pan": s.get("pan_number") or "",
+        }
+        for s in suppliers[:200]
+    ]
+
+    return (
+        "You are an expert Nepali and English supplier purchase bill OCR extraction assistant.\n"
+        "Carefully read the attached purchase bill/invoice photo (printed or handwritten).\n"
+        "Return ONLY a valid JSON object matching this exact schema:\n"
+        "{\n"
+        '  "purchase_order_number": integer or null,\n'
+        '  "date": "YYYY-MM-DD" (AD or Nepali BS date from the bill, or null),\n'
+        '  "supplier_id": integer from REGISTERED_SUPPLIERS or null,\n'
+        '  "supplier_name_raw": string,\n'
+        '  "contact_no": string,\n'
+        '  "payment_status": "PAID" or "DUE" or "PARTIALLY_PAID",\n'
+        '  "payment_method": string (e.g. "CASH", "BANK TRANSFER", "ESEWA", "KHALTI", "CHEQUE", ""),\n'
+        '  "items": [\n'
+        '    {"product_id": integer from REGISTERED_PURCHASE_PRODUCTS or null, "raw_name": string, "quantity": number, "rate": number}\n'
+        "  ]\n"
+        "}\n"
+        "Rules:\n"
+        "1. Match each line item to the closest product in REGISTERED_PURCHASE_PRODUCTS by setting product_id. If none matches, set product_id to null.\n"
+        "2. Match the vendor/seller at the top of the bill to REGISTERED_SUPPLIERS by setting supplier_id.\n"
+        "3. Use numeric values for quantity (default 1) and unit rate.\n\n"
+        f"REGISTERED_PURCHASE_PRODUCTS: {json.dumps(compact_products, ensure_ascii=False)}\n"
+        f"REGISTERED_SUPPLIERS: {json.dumps(compact_suppliers, ensure_ascii=False)}\n"
+    )
+
+
+def postprocess_purchase_scan(raw: dict, products: list[dict], suppliers: list[dict]) -> dict:
+    products_by_id = {p["id"]: p for p in products}
+    suppliers_by_id = {s["id"]: s for s in suppliers}
+
+    matched_supplier = None
+    ai_sup_id = _safe_int(raw.get("supplier_id"))
+    if ai_sup_id and ai_sup_id in suppliers_by_id:
+        matched_supplier = suppliers_by_id[ai_sup_id]
+    elif raw.get("supplier_name_raw"):
+        matched_supplier = find_best_supplier_match(str(raw.get("supplier_name_raw") or ""), suppliers)
+
+    matched_items = []
+    unmatched_items = []
+    raw_items = raw.get("items") if isinstance(raw.get("items"), list) else []
+
+    for row in raw_items:
+        if not isinstance(row, dict):
+            continue
+        raw_name = str(row.get("raw_name") or row.get("name") or "").strip()
+        qty = _safe_float(row.get("quantity"), 1.0)
+        if qty <= 0:
+            qty = 1.0
+        rate = _safe_float(row.get("rate"), 0.0)
+        if rate < 0:
+            rate = 0.0
+
+        prod = None
+        ai_prod_id = _safe_int(row.get("product_id"))
+        if ai_prod_id and ai_prod_id in products_by_id:
+            prod = products_by_id[ai_prod_id]
+        elif raw_name:
+            prod = find_best_product_match(raw_name, products)
+
+        if prod:
+            resolved_rate = rate if rate > 0 else float(prod.get("rate") or 0.0)
+            matched_items.append(
+                {
+                    "product_id": prod["id"],
+                    "product_name": prod["name"],
+                    "raw_name": raw_name or prod["name"],
+                    "quantity": round(qty, 2) if qty % 1 else int(qty),
+                    "rate": round(resolved_rate, 2),
+                    "matched": True,
+                }
+            )
+        elif raw_name:
+            unmatched_items.append(
+                {
+                    "raw_name": raw_name,
+                    "quantity": round(qty, 2) if qty % 1 else int(qty),
+                    "rate": round(rate, 2),
+                }
+            )
+
+    payment_status = str(raw.get("payment_status") or "DUE").upper().strip()
+    if payment_status not in ("PAID", "DUE", "PARTIALLY_PAID"):
+        payment_status = "DUE"
+
+    return {
+        "mode": "purchase",
+        "purchase_order_number": _safe_int(raw.get("purchase_order_number")),
+        "date": normalize_scanned_date(raw.get("date")),
+        "supplier_type": "Wholesalers" if matched_supplier else "Retailers",
+        "supplier_id": matched_supplier["id"] if matched_supplier else None,
+        "supplier_name": matched_supplier["supplier_name"] if matched_supplier else str(raw.get("supplier_name_raw") or ""),
+        "retailer_name": "" if matched_supplier else str(raw.get("supplier_name_raw") or "")[:100],
+        "contact_no": str(raw.get("contact_no") or "")[:50],
+        "payment_status": payment_status,
+        "payment_method": str(raw.get("payment_method") or "CASH")[:50],
         "items": matched_items,
         "unmatched_items": unmatched_items,
     }

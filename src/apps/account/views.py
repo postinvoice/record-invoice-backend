@@ -1809,10 +1809,12 @@ class AiBillScanView(APIView):
             AiScannerValidationError,
             build_expense_scan_prompt,
             build_invoice_scan_prompt,
+            build_purchase_scan_prompt,
             call_vision_ai,
             decode_and_validate_scan_image,
             postprocess_expense_scan,
             postprocess_invoice_scan,
+            postprocess_purchase_scan,
         )
 
         mode = str(request.data.get("mode") or "invoice").strip().lower()
@@ -1831,7 +1833,7 @@ class AiBillScanView(APIView):
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
         try:
-            if mode == "invoice":
+            if mode in ("invoice", "order"):
                 from apps.organization.sales.models import Client, Product
 
                 org = get_active_organization(request.user, request=request)
@@ -1851,7 +1853,30 @@ class AiBillScanView(APIView):
 
                 prompt = build_invoice_scan_prompt(products, clients)
                 ai_raw = call_vision_ai(raw_bytes, mime, prompt)
-                result = postprocess_invoice_scan(ai_raw, products, clients)
+                result = postprocess_invoice_scan(ai_raw, products, clients, mode_label=mode)
+                return Response(result, status=status.HTTP_200_OK)
+
+            if mode == "purchase":
+                from apps.organization.purchase.models import Product as PurchaseProduct, Supplier
+
+                org = get_active_organization(request.user, request=request)
+                if org:
+                    products_qs = PurchaseProduct.objects.filter(organization=org).order_by("-id")
+                    suppliers_qs = Supplier.objects.filter(organization=org).order_by("-created_at")
+                else:
+                    products_qs = PurchaseProduct.objects.filter(user=request.user).order_by("-id")
+                    suppliers_qs = Supplier.objects.filter(user=request.user).order_by("-created_at")
+
+                products = list(
+                    products_qs.values("id", "name", "brand", "size", "rate", "is_vatable", "vat_rate")[:250]
+                )
+                suppliers = list(
+                    suppliers_qs.values("id", "supplier_name", "pan_number", "vat_number", "contact_no")[:200]
+                )
+
+                prompt = build_purchase_scan_prompt(products, suppliers)
+                ai_raw = call_vision_ai(raw_bytes, mime, prompt)
+                result = postprocess_purchase_scan(ai_raw, products, suppliers)
                 return Response(result, status=status.HTTP_200_OK)
 
             # Expense modes: business_expense, family_expense, friend_expense
