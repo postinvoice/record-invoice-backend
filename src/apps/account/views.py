@@ -1642,6 +1642,7 @@ class MyOrganizationsView(APIView):
                 "logo": getattr(org, "logo", None) or "",
                 "pan_number": getattr(org, "pan_number", None) or "",
                 "vat_number": getattr(org, "vat_number", None) or "",
+                "registration_number": getattr(org, "registration_number", None) or "",
                 "address": getattr(org, "address", None) or "",
                 "phone": getattr(org, "phone", None) or "",
             })
@@ -1666,6 +1667,7 @@ class OrganizationInvoiceTemplateView(APIView):
             "logo": getattr(org, "logo", None) or "",
             "pan_number": getattr(org, "pan_number", None) or "",
             "vat_number": getattr(org, "vat_number", None) or "",
+            "registration_number": getattr(org, "registration_number", None) or "",
             "address": getattr(org, "address", None) or "",
             "phone": getattr(org, "phone", None) or "",
             "email": org.email or "",
@@ -1711,7 +1713,15 @@ class OrganizationInvoiceTemplateView(APIView):
 
         profile_fields_requested = any(
             field in request.data or field in request.FILES
-            for field in ("logo", "pan_number", "vat_number", "address", "phone", "email")
+            for field in (
+                "logo",
+                "pan_number",
+                "vat_number",
+                "registration_number",
+                "address",
+                "phone",
+                "email",
+            )
         )
         if profile_fields_requested and role not in ("OWNER", "ADMIN"):
             return Response(
@@ -1747,6 +1757,7 @@ class OrganizationInvoiceTemplateView(APIView):
         for field_name, max_len in (
             ("pan_number", 50),
             ("vat_number", 50),
+            ("registration_number", 100),
             ("address", 255),
             ("phone", 50),
         ):

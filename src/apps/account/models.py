@@ -294,6 +294,7 @@ class Organization(models.Model):
     logo = models.TextField(null=True, blank=True)
     pan_number = models.CharField(max_length=50, null=True, blank=True)
     vat_number = models.CharField(max_length=50, null=True, blank=True)
+    registration_number = models.CharField(max_length=100, null=True, blank=True)
     address = models.CharField(max_length=255, null=True, blank=True)
     phone = models.CharField(max_length=50, null=True, blank=True)
     archive = models.BooleanField(default=False)

@@ -3501,6 +3501,7 @@ class OrganizationListCreateView(APIView):
                     "logo": getattr(p, "logo", None) or "",
                     "pan_number": getattr(p, "pan_number", None) or "",
                     "vat_number": getattr(p, "vat_number", None) or "",
+                    "registration_number": getattr(p, "registration_number", None) or "",
                     "address": getattr(p, "address", None) or "",
                     "phone": getattr(p, "phone", None) or "",
                 }
@@ -3562,6 +3563,7 @@ class OrganizationListCreateView(APIView):
                 logo=logo_data or None,
                 pan_number=(request.data.get("pan_number") or "")[:50] or None,
                 vat_number=(request.data.get("vat_number") or "")[:50] or None,
+                registration_number=(request.data.get("registration_number") or "")[:100] or None,
                 address=(request.data.get("address") or "")[:255] or None,
                 phone=(request.data.get("phone") or "")[:50] or None,
                 pin=None,
@@ -3694,6 +3696,7 @@ class OrganizationListCreateView(APIView):
         for field_name, max_len in (
             ("pan_number", 50),
             ("vat_number", 50),
+            ("registration_number", 100),
             ("address", 255),
             ("phone", 50),
         ):
@@ -3729,6 +3732,7 @@ class OrganizationListCreateView(APIView):
             "logo": getattr(org, "logo", None) or "",
             "pan_number": getattr(org, "pan_number", None) or "",
             "vat_number": getattr(org, "vat_number", None) or "",
+            "registration_number": getattr(org, "registration_number", None) or "",
             "address": getattr(org, "address", None) or "",
             "phone": getattr(org, "phone", None) or "",
         }, status=status.HTTP_200_OK)

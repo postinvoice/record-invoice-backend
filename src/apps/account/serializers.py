@@ -333,6 +333,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     organization_logo = serializers.SerializerMethodField()
     organization_pan_number = serializers.SerializerMethodField()
     organization_vat_number = serializers.SerializerMethodField()
+    organization_registration_number = serializers.SerializerMethodField()
     organization_address = serializers.SerializerMethodField()
     organization_phone = serializers.SerializerMethodField()
     organization_email = serializers.SerializerMethodField()
@@ -369,6 +370,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
             "organization_logo",
             "organization_pan_number",
             "organization_vat_number",
+            "organization_registration_number",
             "organization_address",
             "organization_phone",
             "address",
@@ -445,6 +447,10 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
     def get_organization_vat_number(self, obj):
         org = self._get_active_org(obj)
         return getattr(org, "vat_number", None) or "" if org else ""
+
+    def get_organization_registration_number(self, obj):
+        org = self._get_active_org(obj)
+        return getattr(org, "registration_number", None) or "" if org else ""
 
     def get_organization_address(self, obj):
         org = self._get_active_org(obj)
@@ -533,6 +539,7 @@ class UserProfileViewSerializer(serializers.ModelSerializer):
                 "logo": getattr(org, "logo", None) or "",
                 "pan_number": getattr(org, "pan_number", None) or "",
                 "vat_number": getattr(org, "vat_number", None) or "",
+                "registration_number": getattr(org, "registration_number", None) or "",
                 "address": getattr(org, "address", None) or "",
                 "phone": getattr(org, "phone", None) or "",
             })
