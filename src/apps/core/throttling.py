@@ -119,6 +119,10 @@ class DefaultUserTokenThrottle(RedisBaseThrottle):
     scope = "user"
 
 
+class AiBillScanThrottle(RedisBaseThrottle):
+    scope = "ai_bill_scan"
+
+
 class DefaultAnonThrottle(RedisBaseThrottle):
     scope = "anon"
 

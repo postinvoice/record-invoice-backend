@@ -35,6 +35,7 @@ from apps.core.throttling import (
     SendOtpRateThrottle,
     TokenRefreshRateThrottle,
     VerifyOtpRateThrottle,
+    AiBillScanThrottle,
 )
 from apps.account.models import (
     User,
@@ -1786,6 +1787,92 @@ class OrganizationInvoiceTemplateView(APIView):
         payload = self._serialize_org_invoice_settings(org)
         payload["message"] = "Default invoice template saved for your company."
         return Response(payload, status=status.HTTP_200_OK)
+
+
+class AiBillScanView(APIView):
+    """
+    AI-powered Bill / Receipt Scanner (BFF endpoint).
+    - mode="invoice": Matches scanned bill items/client to registered DB products & clients.
+    - mode="business_expense" | "family_expense" | "friend_expense":
+      Extracts amount, title, date, remarks and picks the best defined category
+      (defaulting to Others/Other), without ever suggesting product registration.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AiBillScanThrottle]
+
+    def post(self, request):
+        from apps.account.ai_bill_scanner import (
+            VALID_SCAN_MODES,
+            AiScannerConfigError,
+            AiScannerProviderError,
+            AiScannerValidationError,
+            build_expense_scan_prompt,
+            build_invoice_scan_prompt,
+            call_vision_ai,
+            decode_and_validate_scan_image,
+            postprocess_expense_scan,
+            postprocess_invoice_scan,
+        )
+
+        mode = str(request.data.get("mode") or "invoice").strip().lower()
+        if mode not in VALID_SCAN_MODES:
+            return Response(
+                {"error": "Invalid scan mode."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            raw_bytes, mime = decode_and_validate_scan_image(
+                image_file=request.FILES.get("image"),
+                image_data_url=request.data.get("image"),
+            )
+        except AiScannerValidationError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+        try:
+            if mode == "invoice":
+                from apps.organization.sales.models import Client, Product
+
+                org = get_active_organization(request.user, request=request)
+                if org:
+                    products_qs = Product.objects.filter(organization=org, status=True).order_by("-created_at")
+                    clients_qs = Client.objects.filter(organization=org).order_by("-created_at")
+                else:
+                    products_qs = Product.objects.filter(user=request.user, status=True).order_by("-created_at")
+                    clients_qs = Client.objects.filter(user=request.user).order_by("-created_at")
+
+                products = list(
+                    products_qs.values("id", "name", "brand", "size", "rate", "is_vatable", "vat_rate")[:250]
+                )
+                clients = list(
+                    clients_qs.values("id", "client_name", "pan_number", "vat_number", "contact_no", "address_line_1")[:200]
+                )
+
+                prompt = build_invoice_scan_prompt(products, clients)
+                ai_raw = call_vision_ai(raw_bytes, mime, prompt)
+                result = postprocess_invoice_scan(ai_raw, products, clients)
+                return Response(result, status=status.HTTP_200_OK)
+
+            # Expense modes: business_expense, family_expense, friend_expense
+            from apps.organization.expense.models import Category
+
+            categories = list(Category.objects.all().order_by("name").values("id", "name")[:150])
+            prompt = build_expense_scan_prompt(mode, categories)
+            ai_raw = call_vision_ai(raw_bytes, mime, prompt)
+            result = postprocess_expense_scan(mode, ai_raw, categories)
+            return Response(result, status=status.HTTP_200_OK)
+
+        except AiScannerConfigError as exc:
+            return Response(
+                {"error": str(exc), "code": "AI_KEY_MISSING"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except AiScannerProviderError as exc:
+            return Response(
+                {"error": str(exc)},
+                status=status.HTTP_502_BAD_GATEWAY,
+            )
 
 
 class CreateOrganizationView(APIView):

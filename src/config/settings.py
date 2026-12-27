@@ -31,13 +31,19 @@ ALLOWED_HOSTS = [h.strip() for h in os.environ.get("ALLOWED_HOSTS", "*").split("
 # See https://docs.djangoproject.com/en/3.2/howto/deployment/checklist/
 
 ENV_ROOT = Path(__file__).resolve().parent
-# Support both locations:
-# - project root (next to manage.py): BASE_DIR/.env  (recommended for container deploys)
-# - config folder: config/.env (current local setup)
-env_path = os.path.join(ENV_ROOT, ".env")
-if not os.path.exists(env_path):
-    env_path = os.path.join(BASE_DIR, ".env")
-load_dotenv(env_path, override=False)
+PROJECT_ROOT = BASE_DIR.parent
+# Load .env with priority:
+# 1. Repository root (next to docker-compose.yml): PROJECT_ROOT/.env  (primary)
+# 2. Django src root (next to manage.py): BASE_DIR/.env
+# 3. Legacy config folder: config/.env
+for _env_candidate in (
+    PROJECT_ROOT / ".env",
+    BASE_DIR / ".env",
+    ENV_ROOT / ".env",
+):
+    if _env_candidate.exists():
+        load_dotenv(_env_candidate, override=False)
+        break
 
 
 print("TEST from env:", os.environ.get("TEST"))
@@ -81,6 +87,13 @@ EMAIL_TIMEOUT = int(os.environ.get("EMAIL_TIMEOUT") or 30)
 ANYMAIL = {
     "RESEND_API_KEY": os.environ.get("RESEND_API_KEY"),
 }
+
+# AI Vision Bill Scanner API Keys (read from root .env next to docker-compose.yml — never hardcode!)
+GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "").strip()
+GEMINI_SCAN_MODEL = os.environ.get("GEMINI_SCAN_MODEL", "gemini-3.5-flash-lite").strip()
+GEMINI_PROJECT_NUMBER = os.environ.get("GEMINI_PROJECT_NUMBER", "").strip()
+OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "").strip()
+OPENAI_SCAN_MODEL = os.environ.get("OPENAI_SCAN_MODEL", "gpt-4o-mini").strip()
 
 FRONTEND_URL = os.environ.get("FRONTEND_URL", "http://localhost:9200")
 
@@ -176,6 +189,7 @@ REST_FRAMEWORK = {
         "public_qr_order_hourly": "15/hour",
         "public_qr_bill": "3/min",
         "public_qr_service_request": "5/min",
+        "ai_bill_scan": "20/min",
     },
     "DEFAULT_PAGINATION_CLASS": "apps.core.pagination.CustomCursorPagination",
     "PAGE_SIZE": 50,

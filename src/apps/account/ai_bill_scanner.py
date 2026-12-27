@@ -1,0 +1,689 @@
+"""
+Server-side AI Vision Bill / Receipt Scanner (BFF Layer).
+
+Keeps AI API keys (GEMINI_API_KEY / OPENAI_API_KEY) strictly on the server
+in root `.env` (next to `docker-compose.yml`), validates uploaded images via magic-byte inspection,
+enforces organization scoping (IDOR protection) when matching registered
+products/clients for invoices, and selects defined categories (defaulting to
+Others/Other) for business, family, and friends expenses without ever
+suggesting product or category registration.
+"""
+
+import base64
+import datetime
+import difflib
+import json
+import logging
+import re
+import urllib.error
+import urllib.request
+
+from django.conf import settings
+from django.utils import timezone
+
+logger = logging.getLogger(__name__)
+
+MAX_SCAN_IMAGE_BYTES = 4 * 1024 * 1024  # 4 MB decoded limit
+VALID_SCAN_MODES = {
+    "invoice",
+    "business_expense",
+    "family_expense",
+    "friend_expense",
+}
+
+
+class AiScannerConfigError(Exception):
+    """Raised when no AI Vision API key is configured on the backend."""
+
+
+class AiScannerValidationError(Exception):
+    """Raised when the uploaded bill image or scan mode is invalid."""
+
+
+class AiScannerProviderError(Exception):
+    """Raised when the upstream AI Vision API fails or returns invalid data."""
+
+
+def _detect_image_mime(raw_bytes: bytes) -> str | None:
+    """Strictly allow PNG, JPEG, and WebP images via magic-byte inspection."""
+    if not raw_bytes or len(raw_bytes) < 12:
+        return None
+    if raw_bytes[:8] == b"\x89PNG\r\n\x1a\n":
+        return "image/png"
+    if raw_bytes[:3] == b"\xff\xd8\xff":
+        return "image/jpeg"
+    if raw_bytes[:4] == b"RIFF" and raw_bytes[8:12] == b"WEBP":
+        return "image/webp"
+    return None
+
+
+def decode_and_validate_scan_image(image_file=None, image_data_url=None) -> tuple[bytes, str]:
+    """Validate an uploaded bill image (file or base64 data URL) and return (bytes, mime)."""
+    # TODO(security): Integrate antivirus/CDR scanning for user-uploaded images in production.
+    raw_bytes = b""
+
+    if image_file is not None:
+        if getattr(image_file, "size", 0) > MAX_SCAN_IMAGE_BYTES:
+            raise AiScannerValidationError("Bill image is too large. Please use an image under 4 MB.")
+        raw_bytes = image_file.read(MAX_SCAN_IMAGE_BYTES + 1)
+    elif image_data_url and isinstance(image_data_url, str):
+        val = image_data_url.strip()
+        allowed_prefixes = (
+            "data:image/jpeg;base64,",
+            "data:image/jpg;base64,",
+            "data:image/png;base64,",
+            "data:image/webp;base64,",
+        )
+        matched = next((p for p in allowed_prefixes if val.startswith(p)), None)
+        if not matched:
+            raise AiScannerValidationError(
+                "Unsupported image format. Please capture or upload a JPG, PNG, or WebP bill photo."
+            )
+        b64_part = val[len(matched) :]
+        if len(b64_part) > int(MAX_SCAN_IMAGE_BYTES * 1.4):
+            raise AiScannerValidationError("Bill image is too large. Please use an image under 4 MB.")
+        try:
+            raw_bytes = base64.b64decode(b64_part, validate=True)
+        except Exception as exc:
+            raise AiScannerValidationError("Uploaded image data is invalid or corrupted.") from exc
+    else:
+        raise AiScannerValidationError("Please attach or capture a bill photo to scan.")
+
+    if not raw_bytes:
+        raise AiScannerValidationError("Empty image uploaded. Please try capturing the bill again.")
+    if len(raw_bytes) > MAX_SCAN_IMAGE_BYTES:
+        raise AiScannerValidationError("Bill image exceeds the 4 MB size limit.")
+
+    mime = _detect_image_mime(raw_bytes)
+    if not mime:
+        raise AiScannerValidationError(
+            "Invalid or unsupported image file. Only JPG, PNG, and WebP photos are supported."
+        )
+    return raw_bytes, mime
+
+
+def _today_nepal_iso() -> str:
+    return timezone.localtime(timezone.now()).date().isoformat()
+
+
+def normalize_scanned_date(raw_date) -> str:
+    """
+    Normalize a scanned date string into AD YYYY-MM-DD.
+    Automatically converts Nepal BS dates (year >= 2070) via nepali_datetime.
+    Falls back to today's date in Nepal time if unparseable or missing.
+    """
+    if not raw_date:
+        return _today_nepal_iso()
+
+    cleaned = str(raw_date).strip().split("T")[0].split(" ")[0]
+    cleaned = cleaned.replace("/", "-").replace(".", "-")
+    parts = cleaned.split("-")
+    if len(parts) != 3:
+        return _today_nepal_iso()
+
+    try:
+        p0, p1, p2 = int(parts[0]), int(parts[1]), int(parts[2])
+        if p0 < 100 and p2 >= 1900:
+            # DD-MM-YYYY
+            year, month, day = p2, p1, p0
+        else:
+            year, month, day = p0, p1, p2
+
+        if 2070 <= year <= 2120:
+            import nepali_datetime
+
+            ad_date = nepali_datetime.date(year, month, day).to_datetime_date()
+            return ad_date.isoformat()
+
+        if 1990 <= year <= 2069:
+            return datetime.date(year, month, day).isoformat()
+    except Exception:
+        pass
+
+    return _today_nepal_iso()
+
+
+def _safe_float(val, default=0.0) -> float:
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, (int, float)):
+        return float(val) if val == val else default
+    cleaned = re.sub(r"[^0-9.\-]", "", str(val))
+    try:
+        num = float(cleaned)
+        return num if num == num else default
+    except ValueError:
+        return default
+
+
+def _safe_int(val, default=None):
+    if val is None or isinstance(val, bool):
+        return default
+    if isinstance(val, int):
+        return val
+    digits = re.sub(r"[^0-9]", "", str(val))
+    if not digits:
+        return default
+    try:
+        return int(digits)
+    except ValueError:
+        return default
+
+
+def _extract_json_object(raw_text: str) -> dict:
+    """Safely parse JSON from model output, tolerating optional markdown code fences."""
+    text = (raw_text or "").strip()
+    if text.startswith("```"):
+        text = re.sub(r"^```(?:json)?\s*", "", text, flags=re.IGNORECASE)
+        text = re.sub(r"\s*```$", "", text)
+    try:
+        parsed = json.loads(text)
+        if isinstance(parsed, dict):
+            return parsed
+    except json.JSONDecodeError:
+        pass
+
+    start = text.find("{")
+    end = text.rfind("}")
+    if start != -1 and end != -1 and end > start:
+        try:
+            parsed = json.loads(text[start : end + 1])
+            if isinstance(parsed, dict):
+                return parsed
+        except json.JSONDecodeError:
+            pass
+    raise AiScannerProviderError("AI returned an unreadable response. Please retake a clearer photo.")
+
+
+def _call_gemini_vision(raw_bytes: bytes, mime: str, prompt: str) -> dict:
+    api_key = getattr(settings, "GEMINI_API_KEY", "") or ""
+    configured_model = (
+        getattr(settings, "GEMINI_SCAN_MODEL", "gemini-3.5-flash-lite") or "gemini-3.5-flash-lite"
+    )
+    if not api_key:
+        raise AiScannerConfigError("GEMINI_API_KEY is not configured.")
+
+    # Build ordered candidate (url) list: configured model on Gemini Developer API first,
+    # with safe automatic fallback models if a model alias is deprecated/unavailable.
+    fallback_models = []
+    for m in (configured_model, "gemini-3.5-flash-lite", "gemini-flash-latest", "gemini-3.5-flash"):
+        if m and m not in fallback_models:
+            fallback_models.append(m)
+
+    candidate_urls = [
+        f"https://generativelanguage.googleapis.com/v1beta/models/{m}:generateContent"
+        for m in fallback_models
+    ]
+    # Also support Vertex AI Express Mode fallback if Developer API rejects the key
+    candidate_urls.append(
+        f"https://aiplatform.googleapis.com/v1/publishers/google/models/{configured_model}:generateContent"
+    )
+
+    payload = {
+        "contents": [
+            {
+                "role": "user",
+                "parts": [
+                    {"text": prompt},
+                    {
+                        "inlineData": {
+                            "mimeType": mime,
+                            "data": base64.b64encode(raw_bytes).decode("ascii"),
+                        }
+                    },
+                ],
+            }
+        ],
+        "generationConfig": {
+            "temperature": 0.1,
+            "responseMimeType": "application/json",
+        },
+    }
+    encoded_payload = json.dumps(payload).encode("utf-8")
+
+    body = None
+    last_http_code = None
+    last_exc = None
+
+    for idx, url in enumerate(candidate_urls):
+        # Pass API key via x-goog-api-key header to keep it out of URLs and server logs
+        req = urllib.request.Request(
+            url,
+            data=encoded_payload,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=30) as resp:
+                body = json.loads(resp.read().decode("utf-8"))
+                break
+        except urllib.error.HTTPError as exc:
+            last_http_code = exc.code
+            last_exc = exc
+            logger.warning("Gemini Vision HTTP error on endpoint #%s: status=%s", idx + 1, exc.code)
+            # Only retry secondary endpoint on auth/not-found mismatch (400/401/403/404)
+            if exc.code in (400, 401, 403, 404) and idx + 1 < len(candidate_urls):
+                continue
+            break
+        except Exception as exc:
+            last_exc = exc
+            logger.warning("Gemini Vision request failed: %s", type(exc).__name__)
+            break
+
+    if body is None:
+        if last_http_code in (401, 403):
+            raise AiScannerProviderError(
+                "AI API key is invalid or unauthorized. Please check GEMINI_API_KEY in backend .env."
+            ) from last_exc
+        if last_http_code == 429:
+            raise AiScannerProviderError(
+                "AI scan rate limit reached. Please wait a few seconds and try again."
+            ) from last_exc
+        if last_http_code is not None:
+            raise AiScannerProviderError(
+                "AI bill scanning service returned an error. Please try again."
+            ) from last_exc
+        raise AiScannerProviderError(
+            "Unable to reach AI scanning service. Please check internet connection."
+        ) from last_exc
+
+    candidates = body.get("candidates") or []
+    if not candidates:
+        raise AiScannerProviderError(
+            "Could not read bill details from this photo. Please take a clearer photo."
+        )
+    parts = (candidates[0].get("content") or {}).get("parts") or []
+    text = "".join(p.get("text", "") for p in parts if isinstance(p, dict))
+    return _extract_json_object(text)
+
+
+def _call_openai_vision(raw_bytes: bytes, mime: str, prompt: str) -> dict:
+    api_key = getattr(settings, "OPENAI_API_KEY", "") or ""
+    model = getattr(settings, "OPENAI_SCAN_MODEL", "gpt-4o-mini") or "gpt-4o-mini"
+    if not api_key:
+        raise AiScannerConfigError("OPENAI_API_KEY is not configured.")
+
+    data_uri = f"data:{mime};base64,{base64.b64encode(raw_bytes).decode('ascii')}"
+    payload = {
+        "model": model,
+        "temperature": 0.1,
+        "response_format": {"type": "json_object"},
+        "messages": [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": prompt},
+                    {"type": "image_url", "image_url": {"url": data_uri, "detail": "high"}},
+                ],
+            }
+        ],
+    }
+
+    req = urllib.request.Request(
+        "https://api.openai.com/v1/chat/completions",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Content-Type": "application/json",
+            "Authorization": f"Bearer {api_key}",
+        },
+        method="POST",
+    )
+
+    try:
+        with urllib.request.urlopen(req, timeout=30) as resp:
+            body = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        logger.warning("OpenAI Vision HTTP error: status=%s", exc.code)
+        if exc.code in (401, 403):
+            raise AiScannerProviderError("AI API key is invalid or unauthorized. Please check OPENAI_API_KEY in backend .env.") from exc
+        if exc.code == 429:
+            raise AiScannerProviderError("AI scan quota/rate limit reached. Please try again shortly.") from exc
+        raise AiScannerProviderError("AI bill scanning service returned an error. Please try again.") from exc
+    except Exception as exc:
+        logger.warning("OpenAI Vision request failed: %s", type(exc).__name__)
+        raise AiScannerProviderError("Unable to reach AI scanning service. Please check internet connection.") from exc
+
+    choices = body.get("choices") or []
+    if not choices:
+        raise AiScannerProviderError("Could not read bill details from this photo.")
+    text = (choices[0].get("message") or {}).get("content") or ""
+    return _extract_json_object(text)
+
+
+def call_vision_ai(raw_bytes: bytes, mime: str, prompt: str) -> dict:
+    """Invoke the configured Vision AI provider (Gemini preferred, OpenAI fallback)."""
+    if getattr(settings, "GEMINI_API_KEY", ""):
+        return _call_gemini_vision(raw_bytes, mime, prompt)
+    if getattr(settings, "OPENAI_API_KEY", ""):
+        return _call_openai_vision(raw_bytes, mime, prompt)
+    raise AiScannerConfigError(
+        "AI scanner is not configured yet. Add GEMINI_API_KEY to .env (next to docker-compose.yml) on the backend and restart the server."
+    )
+
+
+def _normalize_label(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^a-z0-9\s]", " ", (text or "").lower())).strip()
+
+
+def _match_score(query: str, target: str) -> float:
+    q = _normalize_label(query)
+    t = _normalize_label(target)
+    if not q or not t:
+        return 0.0
+    if q == t:
+        return 1.0
+    if q in t or t in q:
+        return 0.88
+    seq = difflib.SequenceMatcher(None, q, t).ratio()
+    q_tokens = set(q.split())
+    t_tokens = set(t.split())
+    overlap = len(q_tokens & t_tokens) / max(len(q_tokens), len(t_tokens), 1)
+    return max(seq, overlap * 0.92)
+
+
+def find_best_product_match(raw_name: str, products: list[dict], threshold: float = 0.52) -> dict | None:
+    if not raw_name or not products:
+        return None
+    best = None
+    best_score = 0.0
+    for prod in products:
+        full_label = " ".join(
+            part for part in (prod.get("name"), prod.get("brand"), prod.get("size")) if part
+        )
+        score = max(
+            _match_score(raw_name, prod.get("name") or ""),
+            _match_score(raw_name, full_label),
+        )
+        if score > best_score:
+            best_score = score
+            best = prod
+    return best if best_score >= threshold else None
+
+
+def find_best_client_match(raw_name: str, clients: list[dict], threshold: float = 0.6) -> dict | None:
+    if not raw_name or not clients:
+        return None
+    best = None
+    best_score = 0.0
+    for cli in clients:
+        score = _match_score(raw_name, cli.get("client_name") or "")
+        if score > best_score:
+            best_score = score
+            best = cli
+    return best if best_score >= threshold else None
+
+
+def resolve_defined_category(
+    ai_category_name: str,
+    categories: list[dict],
+) -> dict:
+    """
+    Match AI's suggested category to an existing defined category in the DB.
+    Defaults to 'Others' / 'Other' if no confident match exists.
+    Never suggests registering a new category.
+    """
+    others_cat = next(
+        (
+            c
+            for c in categories
+            if _normalize_label(c.get("name") or "") in ("others", "other", "miscellaneous", "misc")
+        ),
+        None,
+    )
+
+    if ai_category_name and categories:
+        norm_ai = _normalize_label(ai_category_name)
+        for cat in categories:
+            if _normalize_label(cat.get("name") or "") == norm_ai:
+                return {"id": cat.get("id"), "name": cat.get("name")}
+
+        best = None
+        best_score = 0.0
+        for cat in categories:
+            score = _match_score(ai_category_name, cat.get("name") or "")
+            if score > best_score:
+                best_score = score
+                best = cat
+        if best and best_score >= 0.58:
+            return {"id": best.get("id"), "name": best.get("name")}
+
+    if others_cat:
+        return {"id": others_cat.get("id"), "name": others_cat.get("name")}
+
+    # Fallback safely to the first available category only if no Others exists,
+    # otherwise return name "Others" for string-based category forms (Friends/Family).
+    return {
+        "id": categories[0].get("id") if categories else None,
+        "name": "Others",
+    }
+
+
+def build_invoice_scan_prompt(products: list[dict], clients: list[dict]) -> str:
+    compact_products = [
+        {
+            "id": p["id"],
+            "name": p["name"],
+            "brand": p.get("brand") or "",
+            "size": p.get("size") or "",
+            "rate": p.get("rate") or 0,
+        }
+        for p in products[:250]
+    ]
+    compact_clients = [
+        {
+            "id": c["id"],
+            "name": c["client_name"],
+            "pan": c.get("pan_number") or "",
+        }
+        for c in clients[:200]
+    ]
+
+    return (
+        "You are an expert Nepali and English invoice/bill OCR extraction assistant.\n"
+        "Carefully read the attached invoice/bill photo (printed or handwritten).\n"
+        "You MUST return ONLY a valid JSON object matching this exact schema:\n"
+        "{\n"
+        '  "bill_number": integer or null,\n'
+        '  "date": "YYYY-MM-DD" (AD or Nepali BS date as printed on the bill, or null),\n'
+        '  "client_type": "corporate" or "retailer",\n'
+        '  "client_id": integer from REGISTERED_CLIENTS or null,\n'
+        '  "client_name_raw": string,\n'
+        '  "retailer_name": string,\n'
+        '  "contact_no": string,\n'
+        '  "address_line_1": string,\n'
+        '  "payment_status": "PAID" or "DUE" or "PARTIALLY_PAID",\n'
+        '  "payment_method": string (e.g. "CASH", "BANK TRANSFER", "ESEWA", "KHALTI", ""),\n'
+        '  "discount_amount": number,\n'
+        '  "shipping_charge": number,\n'
+        '  "remarks": string,\n'
+        '  "items": [\n'
+        '    {"product_id": integer from REGISTERED_PRODUCTS or null, "raw_name": string, "quantity": number, "rate": number}\n'
+        "  ]\n"
+        "}\n"
+        "Rules:\n"
+        "1. Match each bill line item ONLY to the closest matching product in REGISTERED_PRODUCTS by setting product_id. "
+        "Match abbreviations, spelling variations, sizes, and brands accurately. If no product matches, set product_id to null.\n"
+        "2. Match the buyer/party to REGISTERED_CLIENTS by setting client_id and client_type='corporate'. "
+        "If no registered client matches and a buyer name is visible, set client_type='retailer' and fill retailer_name.\n"
+        "3. Use numeric values for quantity (default 1) and unit rate (if only line total is shown, compute rate = total / quantity).\n"
+        "4. Never invent items not visible on the bill.\n\n"
+        f"REGISTERED_PRODUCTS: {json.dumps(compact_products, ensure_ascii=False)}\n"
+        f"REGISTERED_CLIENTS: {json.dumps(compact_clients, ensure_ascii=False)}\n"
+    )
+
+
+def build_expense_scan_prompt(mode: str, categories: list[dict]) -> str:
+    category_names = [c["name"] for c in categories[:120] if c.get("name")]
+    if not any(_normalize_label(n) in ("others", "other") for n in category_names):
+        category_names.append("Others")
+
+    context_desc = {
+        "business_expense": "business expense receipt/bill",
+        "family_expense": "household/family expense receipt/bill",
+        "friend_expense": "shared friends outing/meal/travel expense receipt/bill",
+    }.get(mode, "expense receipt/bill")
+
+    return (
+        f"You are an expert Nepali and English receipt OCR assistant scanning a {context_desc}.\n"
+        "Return ONLY a valid JSON object matching this exact schema:\n"
+        "{\n"
+        '  "title": string (short clear expense title or merchant name, e.g. "Bhat-Bhateni Groceries" or "Dinner at Thamel"),\n'
+        '  "amount": number (grand total amount paid on the bill),\n'
+        '  "date": "YYYY-MM-DD" (AD or Nepali BS date from receipt, or null),\n'
+        '  "category_name": string (MUST be one exact name from DEFINED_CATEGORIES; choose "Others" or "Other" if uncertain),\n'
+        '  "remarks": string (brief 1-line summary of items/details from the bill),\n'
+        '  "items": [\n'
+        '    {"name": string, "amount": number, "category_name": string}\n'
+        "  ]\n"
+        "}\n"
+        "Rules:\n"
+        "1. Do NOT invent new categories and do NOT suggest registering products.\n"
+        "2. Pick the single best fitting category from DEFINED_CATEGORIES. If nothing clearly fits, pick 'Others' (or 'Other').\n"
+        "3. 'amount' MUST be the final payable/grand total on the receipt.\n"
+        "4. Keep 'title' concise (under 60 chars) and 'remarks' clean and brief.\n\n"
+        f"DEFINED_CATEGORIES: {json.dumps(category_names, ensure_ascii=False)}\n"
+    )
+
+
+def postprocess_invoice_scan(raw: dict, products: list[dict], clients: list[dict]) -> dict:
+    products_by_id = {p["id"]: p for p in products}
+    clients_by_id = {c["id"]: c for c in clients}
+
+    matched_client = None
+    ai_client_id = _safe_int(raw.get("client_id"))
+    if ai_client_id and ai_client_id in clients_by_id:
+        matched_client = clients_by_id[ai_client_id]
+    elif raw.get("client_name_raw") or raw.get("retailer_name"):
+        matched_client = find_best_client_match(
+            str(raw.get("client_name_raw") or raw.get("retailer_name") or ""),
+            clients,
+        )
+
+    client_type = "corporate" if matched_client else (
+        "retailer"
+        if str(raw.get("client_type") or "").lower() == "retailer" or raw.get("retailer_name")
+        else "corporate"
+    )
+
+    matched_items = []
+    unmatched_items = []
+    raw_items = raw.get("items") if isinstance(raw.get("items"), list) else []
+
+    for row in raw_items:
+        if not isinstance(row, dict):
+            continue
+        raw_name = str(row.get("raw_name") or row.get("name") or "").strip()
+        qty = _safe_float(row.get("quantity"), 1.0)
+        if qty <= 0:
+            qty = 1.0
+        rate = _safe_float(row.get("rate"), 0.0)
+        if rate < 0:
+            rate = 0.0
+
+        prod = None
+        ai_prod_id = _safe_int(row.get("product_id"))
+        if ai_prod_id and ai_prod_id in products_by_id:
+            prod = products_by_id[ai_prod_id]
+        elif raw_name:
+            prod = find_best_product_match(raw_name, products)
+
+        if prod:
+            resolved_rate = rate if rate > 0 else float(prod.get("rate") or 0.0)
+            matched_items.append(
+                {
+                    "product_id": prod["id"],
+                    "product_name": prod["name"],
+                    "raw_name": raw_name or prod["name"],
+                    "quantity": round(qty, 2) if qty % 1 else int(qty),
+                    "rate": round(resolved_rate, 2),
+                    "matched": True,
+                }
+            )
+        elif raw_name:
+            unmatched_items.append(
+                {
+                    "raw_name": raw_name,
+                    "quantity": round(qty, 2) if qty % 1 else int(qty),
+                    "rate": round(rate, 2),
+                }
+            )
+
+    payment_status = str(raw.get("payment_status") or "DUE").upper().strip()
+    if payment_status not in ("PAID", "DUE", "PARTIALLY_PAID"):
+        payment_status = "DUE"
+
+    return {
+        "mode": "invoice",
+        "bill_number": _safe_int(raw.get("bill_number")),
+        "date": normalize_scanned_date(raw.get("date")),
+        "client_type": client_type,
+        "client_id": matched_client["id"] if matched_client else None,
+        "client_name": matched_client["client_name"] if matched_client else str(raw.get("client_name_raw") or ""),
+        "retailer_name": "" if matched_client else str(raw.get("retailer_name") or raw.get("client_name_raw") or "")[:100],
+        "contact_no": str(raw.get("contact_no") or "")[:50],
+        "address_line_1": str(raw.get("address_line_1") or "")[:200],
+        "payment_status": payment_status,
+        "payment_method": str(raw.get("payment_method") or "")[:50],
+        "discount_amount": max(0.0, round(_safe_float(raw.get("discount_amount"), 0.0), 2)),
+        "shipping_charge": max(0.0, round(_safe_float(raw.get("shipping_charge"), 0.0), 2)),
+        "remarks": str(raw.get("remarks") or "")[:250],
+        "items": matched_items,
+        "unmatched_items": unmatched_items,
+    }
+
+
+def postprocess_expense_scan(mode: str, raw: dict, categories: list[dict]) -> dict:
+    resolved_cat = resolve_defined_category(str(raw.get("category_name") or ""), categories)
+    amount = max(0.0, round(_safe_float(raw.get("amount"), 0.0), 2))
+    title = str(raw.get("title") or "").strip()[:120]
+    remarks = str(raw.get("remarks") or "").strip()[:250]
+    clean_date = normalize_scanned_date(raw.get("date"))
+
+    raw_items = raw.get("items") if isinstance(raw.get("items"), list) else []
+    parsed_items = []
+    for row in raw_items[:20]:
+        if not isinstance(row, dict):
+            continue
+        item_amt = max(0.0, round(_safe_float(row.get("amount"), 0.0), 2))
+        item_name = str(row.get("name") or "").strip()[:120]
+        if not item_name and item_amt <= 0:
+            continue
+        item_cat = resolve_defined_category(
+            str(row.get("category_name") or raw.get("category_name") or ""),
+            categories,
+        )
+        parsed_items.append(
+            {
+                "name": item_name or title or item_cat["name"],
+                "amount": item_amt,
+                "category_id": item_cat["id"],
+                "category_name": item_cat["name"],
+            }
+        )
+
+    if amount <= 0 and parsed_items:
+        amount = round(sum(it["amount"] for it in parsed_items), 2)
+
+    if not parsed_items and (amount > 0 or title):
+        parsed_items = [
+            {
+                "name": title or resolved_cat["name"],
+                "amount": amount,
+                "category_id": resolved_cat["id"],
+                "category_name": resolved_cat["name"],
+            }
+        ]
+
+    return {
+        "mode": mode,
+        "title": title or resolved_cat["name"],
+        "amount": amount,
+        "date": clean_date,
+        "category_id": resolved_cat["id"],
+        "category_name": resolved_cat["name"],
+        "remarks": remarks,
+        "items": parsed_items,
+    }

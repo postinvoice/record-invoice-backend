@@ -572,3 +572,69 @@ class UserRegistrationAndAuthTests(TestCase):
             format="json",
         )
         self.assertEqual(vw_forbidden.status_code, status.HTTP_403_FORBIDDEN)
+
+    def test_ai_bill_scanner_matching_and_validation(self):
+        from apps.account.ai_bill_scanner import (
+            AiScannerValidationError,
+            decode_and_validate_scan_image,
+            normalize_scanned_date,
+            postprocess_expense_scan,
+            postprocess_invoice_scan,
+        )
+
+        # Reject SVG XSS payloads and spoofed PNG magic bytes
+        with self.assertRaises(AiScannerValidationError):
+            decode_and_validate_scan_image(
+                image_data_url="data:image/svg+xml;base64,PHN2Zz48L3N2Zz4="
+            )
+        with self.assertRaises(AiScannerValidationError):
+            decode_and_validate_scan_image(
+                image_data_url="data:image/png;base64,bm90YXBuZw=="
+            )
+
+        # Nepal BS -> AD conversion
+        self.assertEqual(normalize_scanned_date("2083-01-01"), "2026-04-14")
+
+        # Invoice matching enforces active org registered products & clients (blocks IDOR)
+        products = [
+            {"id": 10, "name": "Basmati Rice 25kg", "brand": "Thakali", "size": "25kg", "rate": 2500.0},
+            {"id": 11, "name": "Mustard Oil 1L", "brand": "Dhara", "size": "1L", "rate": 320.0},
+        ]
+        clients = [{"id": 5, "client_name": "Everest Mart Pvt Ltd", "pan_number": "601234567"}]
+        inv = postprocess_invoice_scan(
+            {
+                "bill_number": "INV-042",
+                "date": "2083-01-01",
+                "client_id": 999,
+                "client_name_raw": "Everest Mart",
+                "payment_status": "PAID",
+                "items": [
+                    {"product_id": 10, "raw_name": "Basmati Rice", "quantity": 2, "rate": 2450},
+                    {"product_id": 999, "raw_name": "Dhara Mustard Oil 1L", "quantity": 5, "rate": 0},
+                ],
+            },
+            products,
+            clients,
+        )
+        self.assertEqual(inv["bill_number"], 42)
+        self.assertEqual(inv["client_id"], 5)
+        self.assertEqual([i["product_id"] for i in inv["items"]], [10, 11])
+        self.assertEqual(inv["items"][1]["rate"], 320.0)
+
+        # Expenses choose defined category or default to Others without suggesting registration
+        cats = [{"id": 1, "name": "Food & Dining"}, {"id": 2, "name": "Fuel"}, {"id": 3, "name": "Others"}]
+        matched_exp = postprocess_expense_scan(
+            "business_expense",
+            {"title": "Petrol Pump", "amount": 1500, "date": "2026-04-14", "category_name": "Fuel"},
+            cats,
+        )
+        self.assertEqual(matched_exp["category_id"], 2)
+        self.assertEqual(matched_exp["category_name"], "Fuel")
+
+        fallback_exp = postprocess_expense_scan(
+            "family_expense",
+            {"title": "Misc Hardware", "amount": 600, "date": "2026-04-14", "category_name": "Unknown XYZ"},
+            cats,
+        )
+        self.assertEqual(fallback_exp["category_id"], 3)
+        self.assertEqual(fallback_exp["category_name"], "Others")

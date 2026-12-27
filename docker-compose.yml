@@ -20,7 +20,7 @@ services:
       - SQL_PASSWORD=macbookair
       - SQL_ENGINE=django.db.backends.postgresql
     env_file:
-      - ./src/config/.env
+      - ./.env
     container_name: rec_inv
 
   db:
@@ -62,7 +62,7 @@ services:
       - TZ=Asia/Kathmandu
       - RUN_MIGRATIONS=false
     env_file:
-      - ./src/config/.env
+      - ./.env
     container_name: celery_worker
 
   beat:
@@ -76,7 +76,7 @@ services:
       - TZ=Asia/Kathmandu
       - RUN_MIGRATIONS=false
     env_file:
-      - ./src/config/.env
+      - ./.env
     container_name: celery_beat
 
 volumes:
