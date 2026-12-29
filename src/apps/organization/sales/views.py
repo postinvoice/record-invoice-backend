@@ -18,7 +18,8 @@ from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.exceptions import APIException
 from rest_framework.decorators import action
-from rest_framework.permissions import IsAuthenticated
+from xml.sax.saxutils import escape as xml_escape
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.viewsets import ReadOnlyModelViewSet
 from rest_framework.exceptions import ValidationError
 
@@ -1799,6 +1800,120 @@ class QuotationApiView(APIView):
                 {"error": "Unexpected error", "detail": f"{e}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
+
+
+class PublicQuotationPdfView(APIView):
+    """
+    Public unauthenticated endpoint that generates a Price Quotation PDF
+    for guest users without saving anything to the database.
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    @staticmethod
+    def _safe_float(val, default=0.0):
+        try:
+            num = float(val)
+            return num if num >= 0 else default
+        except (TypeError, ValueError):
+            return default
+
+    @staticmethod
+    def _safe_text(val, max_len=240, default=""):
+        raw = str(val or default).strip()[:max_len]
+        return xml_escape(raw)
+
+    def post(self, request):
+        data = request.data if isinstance(request.data, dict) else {}
+        raw_items = data.get("items") or []
+        if not isinstance(raw_items, list):
+            return Response(
+                {"error": "items must be a list"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if len(raw_items) > 200:
+            return Response(
+                {"error": "Maximum 200 items allowed per quotation"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        items = []
+        subtotal = 0.0
+        for idx, item in enumerate(raw_items, start=1):
+            if not isinstance(item, dict):
+                continue
+            name = self._safe_text(
+                item.get("product_name") or item.get("name"),
+                max_len=160,
+                default=f"Item #{idx}",
+            )
+            qty = max(1, int(self._safe_float(item.get("quantity"), 1.0)))
+            rate = self._safe_float(item.get("rate"), 0.0)
+            discount_pct = min(100.0, self._safe_float(item.get("discount"), 0.0))
+            line_gross = qty * rate
+            line_net = round(line_gross * (1.0 - discount_pct / 100.0), 2)
+            row_total = (
+                round(self._safe_float(item.get("row_total"), line_net), 2)
+                if item.get("row_total") is not None
+                else line_net
+            )
+            subtotal += row_total
+            items.append(
+                {
+                    "product_name": name,
+                    "quantity": qty,
+                    "rate": rate,
+                    "row_total": row_total,
+                }
+            )
+
+        vat_rate = min(100.0, self._safe_float(data.get("vat_rate"), 0.0))
+        apply_vat = bool(data.get("apply_vat"))
+        taxable_amount = round(subtotal, 2) if (apply_vat or vat_rate > 0) else 0.0
+        vat_amount = (
+            round(self._safe_float(data.get("vat_amount"), 0.0), 2)
+            if data.get("vat_amount") is not None
+            else (round(taxable_amount * ((vat_rate or 13.0) / 100.0), 2) if apply_vat else 0.0)
+        )
+        shipping_charge = round(self._safe_float(data.get("shipping_charge"), 0.0), 2)
+        total_amount = round(subtotal + vat_amount, 2)
+
+        context = {
+            "sender_org": self._safe_text(
+                data.get("sender_org"), max_len=160, default="PRICE QUOTATION"
+            ),
+            "sender_name": self._safe_text(
+                data.get("sender_name"), max_len=120, default="Sales Team"
+            ),
+            "quotation_date": self._safe_text(
+                data.get("quotation_date"),
+                max_len=32,
+                default=datetime.now().strftime("%Y-%m-%d"),
+            ),
+            "receiver_name": self._safe_text(
+                data.get("receiver_name"), max_len=160, default="Valued Client"
+            ),
+            "receiver_org_email": self._safe_text(
+                data.get("receiver_org_email"), max_len=160, default=""
+            ),
+            "receiver_address": self._safe_text(
+                data.get("receiver_address"), max_len=240, default=""
+            ),
+            "items": items,
+            "shipping_charge": shipping_charge,
+            "taxable_amount": taxable_amount,
+            "vat_amount": vat_amount,
+            "total_amount": total_amount,
+            "remarks": self._safe_text(data.get("remarks"), max_len=1000, default=""),
+        }
+
+        from apps.organization.sales.utils.report_utils import generate_quotation_pdf
+
+        pdf_bytes = generate_quotation_pdf(context)
+        response = HttpResponse(pdf_bytes, content_type="application/pdf")
+        response["Content-Disposition"] = 'attachment; filename="Price_Quotation.pdf"'
+        return response
 
 
 class InvoicePaymentAPIView(APIView):
