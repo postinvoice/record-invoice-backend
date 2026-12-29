@@ -9,6 +9,7 @@ from django.utils.text import slugify
 from django.urls import reverse
 from django.conf import settings
 from django.utils import timezone
+import secrets
 from uuid import uuid4
 import nepali_datetime
 import datetime
@@ -101,6 +102,32 @@ class Product(models.Model):
         blank=True,
         help_text="Default selling price / rate per unit.",
     )
+    mrp = models.FloatField(
+        null=True,
+        blank=True,
+        help_text="Maximum Retail Price (MRP) displayed to customers.",
+    )
+    net_weight = models.CharField(
+        max_length=50,
+        null=True,
+        blank=True,
+        help_text="Net weight or volume (e.g. 500g, 1L).",
+    )
+    ingredients = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Ingredients, materials, or composition for customer label.",
+    )
+    description = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Customer-facing description explaining what the product is.",
+    )
+    where_to_buy = models.TextField(
+        null=True,
+        blank=True,
+        help_text="Where customers can purchase this product (outlets, stores, website).",
+    )
     is_vatable = models.BooleanField(
         default=False,
         help_text="Whether this product is subject to VAT (False = PAN-only / non-VAT).",
@@ -145,6 +172,82 @@ class Product(models.Model):
         self.updated_at = timezone.localtime(timezone.now())
 
         super(Product, self).save(*args, **kwargs)
+
+
+def generate_product_qr_token():
+    return secrets.token_urlsafe(24)
+
+
+class ProductQR(models.Model):
+    """
+    Immutable, versioned QR snapshot for a sales Product.
+    Once generated, a QR token and its printed product details are never mutated.
+    Creating a revised QR requires OTP verification and preserves all older QRs.
+    """
+
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="qr_codes",
+    )
+    organization = models.ForeignKey(
+        Organization,
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="product_qr_codes",
+    )
+    qr_token = models.CharField(
+        max_length=64,
+        unique=True,
+        db_index=True,
+        default=generate_product_qr_token,
+    )
+    version = models.PositiveIntegerField(default=1)
+    is_active = models.BooleanField(default=True)
+
+    # Frozen product snapshot at QR generation time
+    product_name = models.CharField(max_length=255)
+    brand = models.CharField(max_length=100, null=True, blank=True)
+    mrp = models.FloatField(null=True, blank=True)
+    rate = models.FloatField(null=True, blank=True)
+    size = models.CharField(max_length=50, null=True, blank=True)
+    color = models.CharField(max_length=100, null=True, blank=True)
+    net_weight = models.CharField(max_length=50, null=True, blank=True)
+    ingredients = models.TextField(null=True, blank=True)
+    description = models.TextField(null=True, blank=True)
+    where_to_buy = models.TextField(null=True, blank=True)
+    batch_note = models.CharField(max_length=255, null=True, blank=True)
+
+    # Frozen company / manufacturer snapshot at QR generation time
+    company_name = models.CharField(max_length=255, null=True, blank=True)
+    company_address = models.CharField(max_length=255, null=True, blank=True)
+    company_phone = models.CharField(max_length=50, null=True, blank=True)
+    company_email = models.EmailField(null=True, blank=True)
+    company_pan = models.CharField(max_length=50, null=True, blank=True)
+    company_registration_number = models.CharField(max_length=100, null=True, blank=True)
+
+    created_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="created_product_qrs",
+    )
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        managed = True
+        db_table = '"sales_data"."product_qr"'
+        ordering = ("-version", "-created_at")
+        constraints = [
+            models.UniqueConstraint(
+                fields=["product", "version"], name="unique_product_qr_version"
+            )
+        ]
+
+    def __str__(self):
+        return f"{self.product_name} QR v{self.version} ({self.qr_token[:8]})"
 
 
 class Client(models.Model):

@@ -1,4 +1,5 @@
 import base64
+import hmac
 import traceback
 from itertools import chain
 from apps.organization.sales.models import InvoiceProduct
@@ -42,6 +43,7 @@ from apps.core.cache import (
 from apps.organization.sales.models import (
     Client,
     Product,
+    ProductQR,
     Invoice,
     Payment,
     CreditNote,
@@ -57,6 +59,7 @@ from apps.organization.sales.serializers import (
     YTOSerializer,
     ClientSerializer,
     ProductSerializer,
+    ProductQRSerializer,
     InvoiceSerializer,
     PaymentSerializer,
     CreditNoteSerializer,
@@ -799,6 +802,307 @@ class ProductView(APIView):
             "Deleted",
             status=status.HTTP_200_OK,
         )
+
+
+def _get_scoped_product_or_404(request, pk):
+    active_org = get_active_organization(request.user, request=request)
+    try:
+        if active_org:
+            return Product.objects.get(id=pk, organization=active_org), active_org
+        return Product.objects.get(id=pk, user=request.user), None
+    except Product.DoesNotExist:
+        raise NotFound("Product Not Found")
+
+
+def _mask_email(email: str) -> str:
+    if not email or "@" not in email:
+        return "your registered email"
+    local, domain = email.split("@", 1)
+    prefix = local[:2] if len(local) >= 2 else local[:1]
+    return f"{prefix}***@{domain}"
+
+
+class ProductQRRequestOtpView(APIView):
+    """Send a 4-digit OTP to authorize creating a revised QR for a product."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        product, active_org = _get_scoped_product_or_404(request, pk)
+        target_email = (getattr(request.user, "email", None) or "").strip()
+        if not target_email and active_org:
+            target_email = (getattr(active_org, "email", None) or "").strip()
+
+        if not target_email:
+            return Response(
+                {
+                    "error": "No verified email found on your account. Add an email in Settings to receive OTP."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        from apps.account.email import send_otp
+        from apps.account.models import OTP
+
+        success, err = send_otp(target_email, request.user)
+        if not success:
+            return Response(
+                {"error": "Failed to send OTP email. Please try again.", "detail": str(err)},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        resp = {
+            "otp_sent": True,
+            "product_id": product.id,
+            "masked_email": _mask_email(target_email),
+            "message": f"OTP sent to {_mask_email(target_email)}",
+        }
+        if settings.DEBUG:
+            last_otp = OTP.objects.filter(user=request.user).order_by("-id").first()
+            if last_otp and last_otp.otp:
+                resp["dev_otp"] = str(last_otp.otp)
+        return Response(resp, status=status.HTTP_200_OK)
+
+
+class ProductQRView(APIView):
+    """
+    Manage immutable, versioned QR codes for a sales product.
+    - First QR (v1) can be generated directly.
+    - Any subsequent QR change requires a valid OTP and preserves all older QRs permanently.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    @staticmethod
+    def _clean_text(val, max_len=500):
+        if val is None:
+            return None
+        s = str(val).strip()
+        return s[:max_len] if s else None
+
+    @staticmethod
+    def _clean_float(val):
+        if val is None or val == "":
+            return None
+        try:
+            num = float(val)
+            return num if num >= 0 else None
+        except (TypeError, ValueError):
+            return None
+
+    def get(self, request, pk):
+        product, active_org = _get_scoped_product_or_404(request, pk)
+        qrs = list(ProductQR.objects.filter(product=product).order_by("-version"))
+        active_qr = next((q for q in qrs if q.is_active), qrs[0] if qrs else None)
+
+        org = active_org or product.organization
+        company_defaults = {
+            "company_name": getattr(org, "name", None) or getattr(request.user, "name", ""),
+            "company_address": getattr(org, "address", None) or "",
+            "company_phone": getattr(org, "phone", None) or "",
+            "company_email": getattr(org, "email", None) or getattr(request.user, "email", ""),
+            "company_pan": getattr(org, "pan_number", None) or "",
+            "company_registration_number": getattr(org, "registration_number", None) or "",
+        }
+        return Response(
+            {
+                "product": ProductSerializer(product).data,
+                "active_qr": ProductQRSerializer(active_qr).data if active_qr else None,
+                "qr_history": ProductQRSerializer(qrs, many=True).data,
+                "requires_otp_to_change": len(qrs) > 0,
+                "company_defaults": company_defaults,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def post(self, request, pk):
+        product, active_org = _get_scoped_product_or_404(request, pk)
+        data = request.data if isinstance(request.data, dict) else {}
+
+        existing_qrs = ProductQR.objects.filter(product=product).order_by("-version")
+        latest_existing = existing_qrs.first()
+
+        # Once a QR exists for this product, changing/re-issuing requires OTP verification
+        if latest_existing is not None:
+            supplied_otp = str(data.get("otp") or "").strip()
+            if not supplied_otp:
+                return Response(
+                    {
+                        "otp_required": True,
+                        "error": "This product already has a permanent QR. OTP verification is required to create a new QR version.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            from apps.account.models import OTP
+
+            last_otp = OTP.objects.filter(user=request.user).order_by("-id").first()
+            if not last_otp or not hmac.compare_digest(str(last_otp.otp), supplied_otp):
+                return Response(
+                    {"error": "Invalid or expired OTP. Please request a new OTP and try again."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # Consume OTP so it cannot be replayed
+            OTP.objects.filter(user=request.user).delete()
+
+        org = active_org or product.organization
+        next_version = (latest_existing.version + 1) if latest_existing else 1
+
+        # Resolve snapshot fields (use supplied values if provided, else current Product/Org fields)
+        mrp_val = self._clean_float(data.get("mrp")) if "mrp" in data else product.mrp
+        size_val = self._clean_text(data.get("size"), 50) if "size" in data else product.size
+        color_val = self._clean_text(data.get("color"), 100) if "color" in data else product.color
+        brand_val = self._clean_text(data.get("brand"), 100) if "brand" in data else product.brand
+        net_weight_val = (
+            self._clean_text(data.get("net_weight"), 50)
+            if "net_weight" in data
+            else product.net_weight
+        )
+        ingredients_val = (
+            self._clean_text(data.get("ingredients"), 2000)
+            if "ingredients" in data
+            else product.ingredients
+        )
+        description_val = (
+            self._clean_text(data.get("description"), 2000)
+            if "description" in data
+            else product.description
+        )
+        where_to_buy_val = (
+            self._clean_text(data.get("where_to_buy"), 1000)
+            if "where_to_buy" in data
+            else product.where_to_buy
+        )
+        batch_note_val = self._clean_text(data.get("batch_note"), 255)
+
+        company_name_val = (
+            self._clean_text(data.get("company_name"), 255)
+            or getattr(org, "name", None)
+            or getattr(request.user, "name", None)
+            or "Verified Manufacturer"
+        )
+        company_address_val = (
+            self._clean_text(data.get("company_address"), 255)
+            if "company_address" in data
+            else getattr(org, "address", None)
+        )
+        company_phone_val = (
+            self._clean_text(data.get("company_phone"), 50)
+            if "company_phone" in data
+            else getattr(org, "phone", None)
+        )
+        company_email_val = (
+            self._clean_text(data.get("company_email"), 254)
+            if "company_email" in data
+            else (getattr(org, "email", None) or getattr(request.user, "email", None))
+        )
+        company_pan_val = (
+            self._clean_text(data.get("company_pan"), 50)
+            if "company_pan" in data
+            else getattr(org, "pan_number", None)
+        )
+        company_reg_val = (
+            self._clean_text(data.get("company_registration_number"), 100)
+            if "company_registration_number" in data
+            else getattr(org, "registration_number", None)
+        )
+
+        with transaction.atomic():
+            # Preserve all older QR records intact — only flip is_active to False
+            if latest_existing is not None:
+                ProductQR.objects.filter(product=product, is_active=True).update(is_active=False)
+
+            new_qr = ProductQR.objects.create(
+                product=product,
+                organization=org,
+                version=next_version,
+                is_active=True,
+                product_name=product.name,
+                brand=brand_val,
+                mrp=mrp_val,
+                rate=product.rate,
+                size=size_val,
+                color=color_val,
+                net_weight=net_weight_val,
+                ingredients=ingredients_val,
+                description=description_val,
+                where_to_buy=where_to_buy_val,
+                batch_note=batch_note_val,
+                company_name=company_name_val,
+                company_address=company_address_val,
+                company_phone=company_phone_val,
+                company_email=company_email_val,
+                company_pan=company_pan_val,
+                company_registration_number=company_reg_val,
+                created_by=request.user,
+            )
+
+            # Sync updated customer-facing product fields back to Product record
+            update_fields = []
+            for field_name, field_val in [
+                ("mrp", mrp_val),
+                ("net_weight", net_weight_val),
+                ("ingredients", ingredients_val),
+                ("description", description_val),
+                ("where_to_buy", where_to_buy_val),
+            ]:
+                if field_name in data and getattr(product, field_name) != field_val:
+                    setattr(product, field_name, field_val)
+                    update_fields.append(field_name)
+            if update_fields:
+                product.save(update_fields=update_fields + ["updated_at"])
+
+        bump_cache_version("sales_products", get_org_or_user_scope(request.user, active_org))
+        all_qrs = list(ProductQR.objects.filter(product=product).order_by("-version"))
+        return Response(
+            {
+                "active_qr": ProductQRSerializer(new_qr).data,
+                "qr_history": ProductQRSerializer(all_qrs, many=True).data,
+                "requires_otp_to_change": True,
+                "message": (
+                    f"Permanent QR v{next_version} generated successfully."
+                    if next_version == 1
+                    else f"New QR v{next_version} generated. Previous QR v{next_version - 1} remains permanently preserved."
+                ),
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class PublicProductQRDetailView(APIView):
+    """
+    Public customer-facing endpoint when scanning any product QR (active or preserved older version).
+    """
+
+    permission_classes = [AllowAny]
+    authentication_classes = []
+
+    def get(self, request, qr_token):
+        token = str(qr_token or "").strip()
+        if not token or len(token) > 64:
+            raise NotFound("Product QR not found")
+
+        qr = (
+            ProductQR.objects.select_related("product", "organization")
+            .filter(qr_token=token)
+            .first()
+        )
+        if not qr:
+            raise NotFound("Product QR not found")
+
+        latest_active = (
+            ProductQR.objects.filter(product_id=qr.product_id, is_active=True)
+            .order_by("-version")
+            .first()
+        )
+        payload = ProductQRSerializer(qr).data
+        payload["latest_qr_token"] = (
+            latest_active.qr_token
+            if latest_active and latest_active.qr_token != qr.qr_token
+            else None
+        )
+        payload["latest_version"] = latest_active.version if latest_active else qr.version
+        return Response(payload, status=status.HTTP_200_OK)
 
 
 DEFAULT_NEPAL_VAT_RATE = 13.0

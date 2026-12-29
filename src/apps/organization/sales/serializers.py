@@ -19,6 +19,7 @@ class RoundingDecimalField(serializers.DecimalField):
 
 from .models import (
     Product,
+    ProductQR,
     Client,
     InvoiceProduct,
     Invoice,
@@ -32,10 +33,56 @@ from .models import (
 from django.db.models import Sum
 
 
+class ProductQRSerializer(serializers.ModelSerializer):
+    class Meta:
+        model = ProductQR
+        fields = [
+            "id",
+            "product",
+            "qr_token",
+            "version",
+            "is_active",
+            "product_name",
+            "brand",
+            "mrp",
+            "rate",
+            "size",
+            "color",
+            "net_weight",
+            "ingredients",
+            "description",
+            "where_to_buy",
+            "batch_note",
+            "company_name",
+            "company_address",
+            "company_phone",
+            "company_email",
+            "company_pan",
+            "company_registration_number",
+            "created_at",
+        ]
+        read_only_fields = fields
+
+
 class ProductSerializer(serializers.ModelSerializer):
+    active_qr_token = serializers.SerializerMethodField()
+    qr_count = serializers.SerializerMethodField()
+
     class Meta:
         model = Product
         fields = "__all__"
+
+    def get_active_qr_token(self, obj):
+        qr = obj.qr_codes.filter(is_active=True).order_by("-version").first()
+        return qr.qr_token if qr else None
+
+    def get_qr_count(self, obj):
+        return obj.qr_codes.count()
+
+    def validate_mrp(self, value):
+        if value is not None and value < 0:
+            raise serializers.ValidationError("MRP cannot be negative.")
+        return value
 
     def validate_vat_rate(self, value):
         if value is not None and (value < 0 or value > 100):

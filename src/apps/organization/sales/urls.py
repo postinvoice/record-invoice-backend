@@ -4,6 +4,9 @@ from apps.organization.sales.utils.views import get_nepal_fiscal_year_api
 from apps.organization.sales.views import (
     SalesProductView,
     ProductView,
+    ProductQRView,
+    ProductQRRequestOtpView,
+    PublicProductQRDetailView,
     ClientView,
     InvoiceAPIView,
     QuotationApiView,
@@ -42,6 +45,17 @@ urlpatterns = [
     path("", include(router.urls)),
     path("products/", ProductView.as_view()),
     path("products/<int:pk>/", ProductView.as_view()),
+    path("products/<int:pk>/qr/", ProductQRView.as_view(), name="product-qr"),
+    path(
+        "products/<int:pk>/qr/request-otp/",
+        ProductQRRequestOtpView.as_view(),
+        name="product-qr-request-otp",
+    ),
+    path(
+        "public/product-qr/<str:qr_token>/",
+        PublicProductQRDetailView.as_view(),
+        name="public-product-qr",
+    ),
     path("clients/", ClientView.as_view()),
     path("clients/<int:pk>/", ClientView.as_view()),
     path("products/<int:pk>", ProductView.as_view()),
