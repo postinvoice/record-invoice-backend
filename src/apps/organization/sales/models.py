@@ -281,18 +281,24 @@ class Client(models.Model):
     # Basic Fields
     client_name = models.CharField(max_length=255, null=False, blank=False)
     address_line_1 = models.CharField(max_length=200)
+    address_line_2 = models.CharField(max_length=200, null=True, blank=True)
     # client_logo = models.ImageField(
     #     default="default_logo.jpg", upload_to="company_logos"
     # )
     province = models.CharField(choices=PROVINCES, blank=True, max_length=100)
     postal_code = models.CharField(null=True, blank=True, max_length=100)
     slug = models.SlugField(null=True, blank=True, max_length=10)
+    contact_person = models.CharField(max_length=150, blank=True, null=True)
     contact_no = models.CharField(max_length=255, blank=True, null=True)
+    alternate_phone = models.CharField(max_length=50, blank=True, null=True)
     email_address = models.CharField(
         null=True, blank=True, max_length=100
     )  # Fixed typo: "email_addrress" -> "email_address"
+    website = models.CharField(max_length=255, blank=True, null=True)
     pan_number = models.CharField(max_length=255, blank=True, null=True)
     vat_number = models.CharField(max_length=255, blank=True, null=True)
+    credit_limit = models.FloatField(null=True, blank=True)
+    opening_balance = models.FloatField(default=0.0, null=True, blank=True)
     status = models.CharField(
         choices=(("Active", "Active"), ("Inactive", "Inactive")),
         max_length=255,

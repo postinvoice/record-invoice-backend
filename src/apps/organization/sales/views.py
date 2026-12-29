@@ -25,7 +25,9 @@ from rest_framework.viewsets import ReadOnlyModelViewSet
 from rest_framework.exceptions import ValidationError
 
 from apps.organization.sales.emails.email_invoice import send_email
-from apps.organization.sales.emails.email_quotation import send_email as send_quotation_email
+from apps.organization.sales.emails.email_quotation import (
+    send_email as send_quotation_email,
+)
 
 
 # from apps.organization.purchase.models import PurchaseOrder, Payment as PurchasePayment
@@ -77,10 +79,11 @@ def n_days_ago(n):
 
 
 class salesCount(ReadOnlyModelViewSet):
-
     def list(self, request):
         if not request.user or not request.user.is_authenticated:
-            return Response({"detail": "Authentication credentials were not provided."}, status=401)
+            return Response(
+                {"detail": "Authentication credentials were not provided."}, status=401
+            )
 
         client = request.query_params.get("client", None)
         from_date = request.query_params.get("from_date", None)
@@ -103,10 +106,12 @@ class salesCount(ReadOnlyModelViewSet):
             if client:
                 filter_kwargs_copy["invoice__client_id"] = client
 
-            pay_org_filter = Q(invoice__organization=active_org) if active_org else Q(invoice__user=request.user)
-            qs = Payment.objects.filter(
-                Q(**filter_kwargs_copy) & pay_org_filter
+            pay_org_filter = (
+                Q(invoice__organization=active_org)
+                if active_org
+                else Q(invoice__user=request.user)
             )
+            qs = Payment.objects.filter(Q(**filter_kwargs_copy) & pay_org_filter)
 
             return {
                 "receipts": qs.aggregate(Sum("amount_paid"))["amount_paid__sum"],
@@ -147,22 +152,24 @@ class salesCount(ReadOnlyModelViewSet):
         def get_nepali_this_month_bounds():
             import nepali_datetime
             from datetime import timedelta
+
             today_bs = nepali_datetime.date.today()
             start_bs = nepali_datetime.date(today_bs.year, today_bs.month, 1)
-            
+
             if today_bs.month == 12:
                 next_month = 1
                 next_year = today_bs.year + 1
             else:
                 next_month = today_bs.month + 1
                 next_year = today_bs.year
-                
+
             end_bs = nepali_datetime.date(next_year, next_month, 1) - timedelta(days=1)
             return start_bs.to_datetime_date(), end_bs.to_datetime_date()
 
         def get_nepali_fiscal_year_bounds():
             import nepali_datetime
             from datetime import date
+
             today_bs = nepali_datetime.date.today()
             fy_year = today_bs.year if today_bs.month >= 4 else today_bs.year - 1
             return nepali_datetime.date(fy_year, 4, 1).to_datetime_date(), date.today()
@@ -441,56 +448,61 @@ class salesCount(ReadOnlyModelViewSet):
                 ),
             },
         ]
-        
+
         if from_date and to_date:
             from_date_cleaned = from_date.replace("/", "-")
             to_date_cleaned = to_date.replace("/", "-")
             from apps.utils import parse_date_range_bs_to_ad
-            start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date_cleaned, to_date_cleaned)
-            
-            data.append({
-                "timeframe": "Selected Range",
-                **get_sales_data(
-                    client_date_and_fiscal_year_filter(
-                        {
-                            "date__gte": start_datetime,
-                            "date__lte": end_datetime,
-                        }
-                    )
-                ),
-                **get_expense_data(
-                    client_date_and_fiscal_year_filter(
-                        {
-                            "date__gte": start_datetime,
-                            "date__lte": end_datetime,
-                        }
-                    )
-                ),
-                **get_receipts_data(
-                    client_date_and_fiscal_year_filter(
-                        {
-                            "payment_date__gte": start_datetime,
-                            "payment_date__lte": end_datetime,
-                        }
-                    )
-                ),
-                **get_sales_dues_data(
-                    client_date_and_fiscal_year_filter(
-                        {
-                            "date__gte": start_datetime,
-                            "date__lte": end_datetime,
-                        }
-                    )
-                ),
-                **get_sales_over_dues_data(
-                    client_date_and_fiscal_year_filter(
-                        {
-                            "date__gte": start_datetime,
-                            "date__lte": end_datetime,
-                        }
-                    )
-                ),
-            })
+
+            start_datetime, end_datetime = parse_date_range_bs_to_ad(
+                from_date_cleaned, to_date_cleaned
+            )
+
+            data.append(
+                {
+                    "timeframe": "Selected Range",
+                    **get_sales_data(
+                        client_date_and_fiscal_year_filter(
+                            {
+                                "date__gte": start_datetime,
+                                "date__lte": end_datetime,
+                            }
+                        )
+                    ),
+                    **get_expense_data(
+                        client_date_and_fiscal_year_filter(
+                            {
+                                "date__gte": start_datetime,
+                                "date__lte": end_datetime,
+                            }
+                        )
+                    ),
+                    **get_receipts_data(
+                        client_date_and_fiscal_year_filter(
+                            {
+                                "payment_date__gte": start_datetime,
+                                "payment_date__lte": end_datetime,
+                            }
+                        )
+                    ),
+                    **get_sales_dues_data(
+                        client_date_and_fiscal_year_filter(
+                            {
+                                "date__gte": start_datetime,
+                                "date__lte": end_datetime,
+                            }
+                        )
+                    ),
+                    **get_sales_over_dues_data(
+                        client_date_and_fiscal_year_filter(
+                            {
+                                "date__gte": start_datetime,
+                                "date__lte": end_datetime,
+                            }
+                        )
+                    ),
+                }
+            )
 
         return Response(data)
 
@@ -756,7 +768,9 @@ class ProductView(APIView):
                 active_org = get_active_organization(request.user, request=request)
                 with transaction.atomic():
                     serializer.save(user=request.user, organization=active_org)
-                bump_cache_version("sales_products", get_org_or_user_scope(request.user, active_org))
+                bump_cache_version(
+                    "sales_products", get_org_or_user_scope(request.user, active_org)
+                )
                 return Response(serializer.data, status=status.HTTP_201_CREATED)
             except IntegrityError as e:
                 return Response(
@@ -780,7 +794,9 @@ class ProductView(APIView):
         serializer = ProductSerializer(product, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
         serializer.save(user=request.user)
-        bump_cache_version("sales_products", get_org_or_user_scope(request.user, active_org))
+        bump_cache_version(
+            "sales_products", get_org_or_user_scope(request.user, active_org)
+        )
 
         return Response(
             serializer.data,
@@ -797,7 +813,9 @@ class ProductView(APIView):
         else:
             product = Product.objects.get(id=pk, user=request.user)
         product.delete()
-        bump_cache_version("sales_products", get_org_or_user_scope(request.user, active_org))
+        bump_cache_version(
+            "sales_products", get_org_or_user_scope(request.user, active_org)
+        )
         return Response(
             "Deleted",
             status=status.HTTP_200_OK,
@@ -847,7 +865,10 @@ class ProductQRRequestOtpView(APIView):
         success, err = send_otp(target_email, request.user)
         if not success:
             return Response(
-                {"error": "Failed to send OTP email. Please try again.", "detail": str(err)},
+                {
+                    "error": "Failed to send OTP email. Please try again.",
+                    "detail": str(err),
+                },
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
@@ -897,12 +918,15 @@ class ProductQRView(APIView):
 
         org = active_org or product.organization
         company_defaults = {
-            "company_name": getattr(org, "name", None) or getattr(request.user, "name", ""),
+            "company_name": getattr(org, "name", None)
+            or getattr(request.user, "name", ""),
             "company_address": getattr(org, "address", None) or "",
             "company_phone": getattr(org, "phone", None) or "",
-            "company_email": getattr(org, "email", None) or getattr(request.user, "email", ""),
+            "company_email": getattr(org, "email", None)
+            or getattr(request.user, "email", ""),
             "company_pan": getattr(org, "pan_number", None) or "",
-            "company_registration_number": getattr(org, "registration_number", None) or "",
+            "company_registration_number": getattr(org, "registration_number", None)
+            or "",
         }
         return Response(
             {
@@ -939,7 +963,9 @@ class ProductQRView(APIView):
             last_otp = OTP.objects.filter(user=request.user).order_by("-id").first()
             if not last_otp or not hmac.compare_digest(str(last_otp.otp), supplied_otp):
                 return Response(
-                    {"error": "Invalid or expired OTP. Please request a new OTP and try again."},
+                    {
+                        "error": "Invalid or expired OTP. Please request a new OTP and try again."
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             # Consume OTP so it cannot be replayed
@@ -955,9 +981,19 @@ class ProductQRView(APIView):
             else None
         ) or product.name
         mrp_val = self._clean_float(data.get("mrp")) if "mrp" in data else product.mrp
-        size_val = self._clean_text(data.get("size"), 50) if "size" in data else product.size
-        color_val = self._clean_text(data.get("color"), 100) if "color" in data else product.color
-        brand_val = self._clean_text(data.get("brand"), 100) if "brand" in data else product.brand
+        size_val = (
+            self._clean_text(data.get("size"), 50) if "size" in data else product.size
+        )
+        color_val = (
+            self._clean_text(data.get("color"), 100)
+            if "color" in data
+            else product.color
+        )
+        brand_val = (
+            self._clean_text(data.get("brand"), 100)
+            if "brand" in data
+            else product.brand
+        )
         net_weight_val = (
             self._clean_text(data.get("net_weight"), 50)
             if "net_weight" in data
@@ -1027,7 +1063,9 @@ class ProductQRView(APIView):
         with transaction.atomic():
             # Preserve all older QR records intact — only flip is_active to False
             if latest_existing is not None:
-                ProductQR.objects.filter(product=product, is_active=True).update(is_active=False)
+                ProductQR.objects.filter(product=product, is_active=True).update(
+                    is_active=False
+                )
 
             new_qr = ProductQR.objects.create(
                 product=product,
@@ -1071,7 +1109,9 @@ class ProductQRView(APIView):
             if update_fields:
                 product.save(update_fields=update_fields + ["updated_at"])
 
-        bump_cache_version("sales_products", get_org_or_user_scope(request.user, active_org))
+        bump_cache_version(
+            "sales_products", get_org_or_user_scope(request.user, active_org)
+        )
         all_qrs = list(ProductQR.objects.filter(product=product).order_by("-version"))
         return Response(
             {
@@ -1120,7 +1160,9 @@ class PublicProductQRDetailView(APIView):
             if latest_active and latest_active.qr_token != qr.qr_token
             else None
         )
-        payload["latest_version"] = latest_active.version if latest_active else qr.version
+        payload["latest_version"] = (
+            latest_active.version if latest_active else qr.version
+        )
         return Response(payload, status=status.HTTP_200_OK)
 
 
@@ -1135,7 +1177,8 @@ def compute_invoice_vat_breakdown(products_data, product_map=None):
     """
     if product_map is None:
         product_ids = [
-            p.get("product") for p in products_data
+            p.get("product")
+            for p in products_data
             if isinstance(p, dict) and p.get("product") is not None
         ]
         product_map = Product.objects.in_bulk(product_ids)
@@ -1152,7 +1195,9 @@ def compute_invoice_vat_breakdown(products_data, product_map=None):
         qty = float(item_copy.get("quantity", 0) or 0)
         rate = float(item_copy.get("rate", 0) or 0)
         row_total = round(
-            float(item_copy["row_total"]) if item_copy.get("row_total") is not None else qty * rate,
+            float(item_copy["row_total"])
+            if item_copy.get("row_total") is not None
+            else qty * rate,
             2,
         )
         item_copy["row_total"] = row_total
@@ -1172,7 +1217,10 @@ def compute_invoice_vat_breakdown(products_data, product_map=None):
             if raw_rate not in (None, "", 0, 0.0):
                 vat_rate = float(raw_rate)
             else:
-                vat_rate = float(getattr(prod, "vat_rate", DEFAULT_NEPAL_VAT_RATE) or DEFAULT_NEPAL_VAT_RATE)
+                vat_rate = float(
+                    getattr(prod, "vat_rate", DEFAULT_NEPAL_VAT_RATE)
+                    or DEFAULT_NEPAL_VAT_RATE
+                )
             line_vat = round(row_total * vat_rate / 100.0, 2)
             taxable_amount += row_total
         else:
@@ -1203,7 +1251,9 @@ def compute_invoice_vat_breakdown(products_data, product_map=None):
     }
 
 
-def normalize_invoice_total_excluding_shipping(total_amount, shipping_charge, products_total, vat_amount=0.0):
+def normalize_invoice_total_excluding_shipping(
+    total_amount, shipping_charge, products_total, vat_amount=0.0
+):
     """Ensure invoice total includes VAT on vatable items and excludes delivery/shipping charge.
 
     If ``total_amount`` includes ``shipping_charge`` on top of ``products_total + vat_amount``,
@@ -1211,7 +1261,9 @@ def normalize_invoice_total_excluding_shipping(total_amount, shipping_charge, pr
     """
     shipping = float(shipping_charge or 0)
     vat = float(vat_amount or 0)
-    expected_base = round(float(products_total) + vat, 2) if products_total is not None else None
+    expected_base = (
+        round(float(products_total) + vat, 2) if products_total is not None else None
+    )
     if total_amount in (None, ""):
         return expected_base if expected_base is not None else 0.0
     total = float(total_amount)
@@ -1222,7 +1274,9 @@ def normalize_invoice_total_excluding_shipping(total_amount, shipping_charge, pr
         # upgrade total_amount to include the computed VAT.
         if vat > 0 and (
             abs(total - float(products_total)) <= 0.01
-            or (shipping > 0 and abs(total - (float(products_total) + shipping)) <= 0.01)
+            or (
+                shipping > 0 and abs(total - (float(products_total) + shipping)) <= 0.01
+            )
         ):
             return expected_base
     return round(total, 2)
@@ -1237,7 +1291,9 @@ def get_invoice_payable_total(invoice, products_total=None):
         return round(total, 2)
     if products_total is None:
         products_total = invoice.products.aggregate(total=Sum("row_total"))["total"]
-    return normalize_invoice_total_excluding_shipping(total, shipping, products_total, vat_amount=vat)
+    return normalize_invoice_total_excluding_shipping(
+        total, shipping, products_total, vat_amount=vat
+    )
 
 
 class InvoiceAPIView(APIView):
@@ -1283,11 +1339,13 @@ class InvoiceAPIView(APIView):
                 request_data["non_taxable_amount"] = vat_summary["non_taxable_amount"]
                 request_data["vat_amount"] = vat_summary["vat_amount"]
                 request_data["is_vat_invoice"] = vat_summary["is_vat_invoice"]
-                request_data["total_amount"] = normalize_invoice_total_excluding_shipping(
-                    request_data.get("total_amount"),
-                    request_data.get("shipping_charge"),
-                    vat_summary["sub_total"],
-                    vat_amount=vat_summary["vat_amount"],
+                request_data["total_amount"] = (
+                    normalize_invoice_total_excluding_shipping(
+                        request_data.get("total_amount"),
+                        request_data.get("shipping_charge"),
+                        vat_summary["sub_total"],
+                        vat_amount=vat_summary["vat_amount"],
+                    )
                 )
 
                 serializer = InvoiceSerializer(data=request_data)
@@ -1354,9 +1412,15 @@ class InvoiceAPIView(APIView):
                 if invoice.client_type == "corporate":
                     client_id_val = request_data["client"]
                     if active_org:
-                        client_instance = Client.objects.filter(id=client_id_val, organization=active_org).first() or Client.objects.get(id=client_id_val, user=request.user)
+                        client_instance = Client.objects.filter(
+                            id=client_id_val, organization=active_org
+                        ).first() or Client.objects.get(
+                            id=client_id_val, user=request.user
+                        )
                     else:
-                        client_instance = Client.objects.get(id=client_id_val, user=request.user)
+                        client_instance = Client.objects.get(
+                            id=client_id_val, user=request.user
+                        )
                     receiver_email = (
                         ClientSerializer(client_instance).data["email_address"],
                     )
@@ -1377,7 +1441,11 @@ class InvoiceAPIView(APIView):
                     product = Product.objects.get(id=item["product"])
                     items.append({**item, "product_name": product.name})
 
-                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
+                sender_org_name = (
+                    getattr(request.user, "active_organization", None).name
+                    if getattr(request.user, "active_organization", None)
+                    else request.user.name
+                )
                 context = {
                     "items": items,
                     "sender_org": sender_org_name,
@@ -1396,7 +1464,10 @@ class InvoiceAPIView(APIView):
                 if request_data.get("send_email"):
                     send_email(**context)
 
-                bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, active_org))
+                bump_cache_version(
+                    "sales_invoice_summary",
+                    get_org_or_user_scope(request.user, active_org),
+                )
 
                 return Response(
                     {
@@ -1450,16 +1521,17 @@ class InvoiceAPIView(APIView):
         to_date = request.query_params.get("to_date")
         if to_date:
             to_date = to_date.replace("/", "-")
-            
+
         start_datetime = None
         end_datetime = None
         if from_date and to_date:
             from apps.utils import parse_date_range_bs_to_ad
+
             start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date, to_date)
 
         if from_date and to_date is None:
             raise ValidationError({"detail": "From date and To date is required"})
-            
+
         active_org = get_active_organization(request.user, request=request)
         if pk is not None:
             filters = {"bill_number": pk}
@@ -1489,7 +1561,9 @@ class InvoiceAPIView(APIView):
             }
         else:
             client_id = request.query_params.get("client")
-            base_filters = {"organization": active_org} if active_org else {"user": request.user}
+            base_filters = (
+                {"organization": active_org} if active_org else {"user": request.user}
+            )
             if start_datetime and end_datetime:
                 invoices = Invoice.objects.filter(
                     **base_filters,
@@ -1498,34 +1572,37 @@ class InvoiceAPIView(APIView):
                 ).select_related("client")
             else:
                 fiscal_year = request.query_params.get("fiscal_year")
-                invoices = Invoice.objects.filter(**base_filters).select_related("client")
+                invoices = Invoice.objects.filter(**base_filters).select_related(
+                    "client"
+                )
                 if fiscal_year:
                     if fiscal_year.lower() != "all":
                         invoices = invoices.filter(fiscal_year=fiscal_year)
                 else:
                     from apps.organization.sales.models import get_nepal_fiscal_year
+
                     invoices = invoices.filter(fiscal_year=get_nepal_fiscal_year())
-                
+
             if client_id:
                 invoices = invoices.filter(client_id=client_id)
-                
+
             data = []
 
             # Bulk fetch products and payments
             invoice_ids = [inv.id for inv in invoices]
-            
+
             all_products = InvoiceProduct.objects.filter(
                 invoice_id__in=invoice_ids
             ).select_related("product")
-            
+
             products_by_invoice = {}
             for prod in all_products:
                 products_by_invoice.setdefault(prod.invoice_id, []).append(prod)
 
-            all_payments = Payment.objects.filter(
-                invoice_id__in=invoice_ids
-            ).order_by("payment_date", "id")
-            
+            all_payments = Payment.objects.filter(invoice_id__in=invoice_ids).order_by(
+                "payment_date", "id"
+            )
+
             payments_by_invoice = {}
             for pay in all_payments:
                 payments_by_invoice.setdefault(pay.invoice_id, []).append(pay)
@@ -1542,9 +1619,11 @@ class InvoiceAPIView(APIView):
                 invoice_product_serializer = InvoiceProductGetSerializer(
                     invoice_products, many=True
                 )
-                
+
                 invoice_payments = payments_by_invoice.get(invoice.id, [])
-                payment_date = invoice_payments[0].payment_date if invoice_payments else None
+                payment_date = (
+                    invoice_payments[0].payment_date if invoice_payments else None
+                )
                 client_type = invoice.client_type
 
                 if client_type == "corporate":
@@ -1556,7 +1635,9 @@ class InvoiceAPIView(APIView):
                     print(">>>>>>>>>>>>>>>>>>>>", e)
 
                 try:
-                    _client = client_instance if invoice.client_type == "corporate" else None
+                    _client = (
+                        client_instance if invoice.client_type == "corporate" else None
+                    )
                     _contact_no = (
                         getattr(_client, "contact_no", None)
                         if _client
@@ -1586,7 +1667,13 @@ class InvoiceAPIView(APIView):
                     _payment_method = None
                     if _latest_payment:
                         _pm = _latest_payment.payment_method
-                        _payment_method = _pm.value if hasattr(_pm, "value") else str(_pm) if _pm else None
+                        _payment_method = (
+                            _pm.value
+                            if hasattr(_pm, "value")
+                            else str(_pm)
+                            if _pm
+                            else None
+                        )
 
                     _inv_products_total = (
                         sum(float(p.row_total or 0) for p in invoice_products)
@@ -1605,7 +1692,11 @@ class InvoiceAPIView(APIView):
                         else max(round(_payable_total - _amount_paid, 2), 0.0)
                     )
                     _effective_status = invoice.invoice_status
-                    if _effective_status != "PAID" and _amount_paid > 0 and _effective_due <= 0.01:
+                    if (
+                        _effective_status != "PAID"
+                        and _amount_paid > 0
+                        and _effective_due <= 0.01
+                    ):
                         _effective_due = 0.0
                         _effective_status = "PAID"
                         Invoice.objects.filter(pk=invoice.pk).update(
@@ -1614,20 +1705,26 @@ class InvoiceAPIView(APIView):
                             invoice_status="PAID",
                         )
 
-                    _vat_amount = round(float(getattr(invoice, "vat_amount", 0.0) or 0.0), 2)
+                    _vat_amount = round(
+                        float(getattr(invoice, "vat_amount", 0.0) or 0.0), 2
+                    )
                     _sub_total = round(
                         float(getattr(invoice, "sub_total", 0.0) or 0.0)
                         or round(_payable_total - _vat_amount, 2),
                         2,
                     )
-                    _taxable_amount = round(float(getattr(invoice, "taxable_amount", 0.0) or 0.0), 2)
+                    _taxable_amount = round(
+                        float(getattr(invoice, "taxable_amount", 0.0) or 0.0), 2
+                    )
                     _non_taxable_amount = round(
                         float(getattr(invoice, "non_taxable_amount", 0.0) or 0.0)
                         if (_taxable_amount > 0 or _vat_amount > 0)
                         else _sub_total,
                         2,
                     )
-                    _is_vat_invoice = bool(getattr(invoice, "is_vat_invoice", False) or _vat_amount > 0)
+                    _is_vat_invoice = bool(
+                        getattr(invoice, "is_vat_invoice", False) or _vat_amount > 0
+                    )
 
                     data.append(
                         {
@@ -1664,8 +1761,10 @@ class InvoiceAPIView(APIView):
                             "vat_amount": _vat_amount,
                             "is_vat_invoice": _is_vat_invoice,
                             "total_amount": _payable_total,
-                            "shipping_charge": getattr(invoice, "shipping_charge", 0.0) or 0.0,
-                            "delivered_by": getattr(invoice, "delivered_by", "SELF") or "SELF",
+                            "shipping_charge": getattr(invoice, "shipping_charge", 0.0)
+                            or 0.0,
+                            "delivered_by": getattr(invoice, "delivered_by", "SELF")
+                            or "SELF",
                             "products": invoice_product_serializer.data,
                         }
                     )
@@ -1677,7 +1776,9 @@ class InvoiceAPIView(APIView):
 
         if isinstance(data, list):
             total_sales = sum(float(item.get("total_amount") or 0) for item in data)
-            total_vat = round(sum(float(item.get("vat_amount") or 0) for item in data), 2)
+            total_vat = round(
+                sum(float(item.get("vat_amount") or 0) for item in data), 2
+            )
             total_due = sum(float(item.get("due_amount") or 0) for item in data)
             total_received = sum(float(item.get("amount_paid") or 0) for item in data)
             total_paid = total_received
@@ -1703,17 +1804,19 @@ class InvoiceAPIView(APIView):
                 "total_delivery_other": total_delivery_other,
             }
 
-            return Response({
-                "data": data,
-                "summary": summary,
-                "total_sales": total_sales,
-                "total_vat": total_vat,
-                "total_due": total_due,
-                "total_paid": total_paid,
-                "total_received": total_received,
-                "total_delivery_self": total_delivery_self,
-                "total_delivery_other": total_delivery_other,
-            })
+            return Response(
+                {
+                    "data": data,
+                    "summary": summary,
+                    "total_sales": total_sales,
+                    "total_vat": total_vat,
+                    "total_due": total_due,
+                    "total_paid": total_paid,
+                    "total_received": total_received,
+                    "total_delivery_self": total_delivery_self,
+                    "total_delivery_other": total_delivery_other,
+                }
+            )
 
         return Response(data)
 
@@ -1760,17 +1863,21 @@ class InvoiceAPIView(APIView):
                 enriched_products, vat_summary = compute_invoice_vat_breakdown(
                     request.data["products"]
                 )
-                shipping_val = request_data.get("shipping_charge", invoice.shipping_charge)
+                shipping_val = request_data.get(
+                    "shipping_charge", invoice.shipping_charge
+                )
                 request_data["sub_total"] = vat_summary["sub_total"]
                 request_data["taxable_amount"] = vat_summary["taxable_amount"]
                 request_data["non_taxable_amount"] = vat_summary["non_taxable_amount"]
                 request_data["vat_amount"] = vat_summary["vat_amount"]
                 request_data["is_vat_invoice"] = vat_summary["is_vat_invoice"]
-                request_data["total_amount"] = normalize_invoice_total_excluding_shipping(
-                    request_data.get("total_amount"),
-                    shipping_val,
-                    vat_summary["sub_total"],
-                    vat_amount=vat_summary["vat_amount"],
+                request_data["total_amount"] = (
+                    normalize_invoice_total_excluding_shipping(
+                        request_data.get("total_amount"),
+                        shipping_val,
+                        vat_summary["sub_total"],
+                        vat_amount=vat_summary["vat_amount"],
+                    )
                 )
                 serializer = InvoiceSerializer(invoice, data=request_data, partial=True)
                 try:
@@ -1888,7 +1995,9 @@ class InvoiceAPIView(APIView):
                 ) or 0
                 payable_total = get_invoice_payable_total(invoice)
                 invoice.total_amount = payable_total
-                invoice.due_amount = max(round(payable_total - float(total_amount_paid), 2), 0.0)
+                invoice.due_amount = max(
+                    round(payable_total - float(total_amount_paid), 2), 0.0
+                )
                 if invoice.due_amount <= 0.01:
                     invoice.due_amount = 0.0
                     invoice.invoice_status = "PAID"
@@ -1899,9 +2008,15 @@ class InvoiceAPIView(APIView):
                 if invoice.client_type == "corporate":
                     client_id_val = request_data["client"]
                     if active_org:
-                        client_instance = Client.objects.filter(id=client_id_val, organization=active_org).first() or Client.objects.get(id=client_id_val, user=request.user)
+                        client_instance = Client.objects.filter(
+                            id=client_id_val, organization=active_org
+                        ).first() or Client.objects.get(
+                            id=client_id_val, user=request.user
+                        )
                     else:
-                        client_instance = Client.objects.get(id=client_id_val, user=request.user)
+                        client_instance = Client.objects.get(
+                            id=client_id_val, user=request.user
+                        )
                     receiver_email = (
                         ClientSerializer(client_instance).data["email_address"],
                     )
@@ -1922,7 +2037,11 @@ class InvoiceAPIView(APIView):
                     product = Product.objects.get(id=item["product"])
                     items.append({**item, "product_name": product.name})
 
-                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
+                sender_org_name = (
+                    getattr(request.user, "active_organization", None).name
+                    if getattr(request.user, "active_organization", None)
+                    else request.user.name
+                )
                 context = {
                     "items": items,
                     "sender_org": sender_org_name,
@@ -1995,19 +2114,18 @@ class InvoiceAPIView(APIView):
                 invoice = Invoice.objects.get(id=pk, user=request.user)
             invoice.delete()
             return Response("Deleted", status=status.HTTP_200_OK)
-        
+
         except Invoice.DoesNotExist:
             return Response(
                 {"error": "Invoice not found"},
                 status=status.HTTP_404_NOT_FOUND,
             )
-        
+
         except Exception as e:
             return Response(
                 {"error": f"Failed to delete invoice: {str(e)}"},
                 status=status.HTTP_400_BAD_REQUEST,
             )
-
 
 
 class QuotationApiView(APIView):
@@ -2047,9 +2165,15 @@ class QuotationApiView(APIView):
                     active_org = get_active_organization(request.user, request=request)
                     client_id_val = request_data["client"]
                     if active_org:
-                        client_instance = Client.objects.filter(id=client_id_val, organization=active_org).first() or Client.objects.get(id=client_id_val, user=request.user)
+                        client_instance = Client.objects.filter(
+                            id=client_id_val, organization=active_org
+                        ).first() or Client.objects.get(
+                            id=client_id_val, user=request.user
+                        )
                     else:
-                        client_instance = Client.objects.get(id=client_id_val, user=request.user)
+                        client_instance = Client.objects.get(
+                            id=client_id_val, user=request.user
+                        )
                     receiver_email = (
                         ClientSerializer(client_instance).data["email_address"],
                     )
@@ -2070,7 +2194,11 @@ class QuotationApiView(APIView):
                     product = Product.objects.get(id=item["product"])
                     items.append({**item, "product_name": product.name})
 
-                sender_org_name = getattr(request.user, "active_organization", None).name if getattr(request.user, "active_organization", None) else request.user.name
+                sender_org_name = (
+                    getattr(request.user, "active_organization", None).name
+                    if getattr(request.user, "active_organization", None)
+                    else request.user.name
+                )
                 context = {
                     "items": items,
                     "sender_org": sender_org_name,
@@ -2088,18 +2216,30 @@ class QuotationApiView(APIView):
                 if request_data.get("send_email"):
                     send_quotation_email(**context)
 
-                from apps.organization.sales.utils.report_utils import generate_quotation_pdf
+                from apps.organization.sales.utils.report_utils import (
+                    generate_quotation_pdf,
+                )
+
                 pdf_bytes = generate_quotation_pdf(context)
 
-                export_format = (request.query_params.get("export") or request_data.get("export") or "pdf").lower()
+                export_format = (
+                    request.query_params.get("export")
+                    or request_data.get("export")
+                    or "pdf"
+                ).lower()
                 if export_format == "json":
                     return Response(
-                        {"message": "Quotation created successfully.", "context": context},
+                        {
+                            "message": "Quotation created successfully.",
+                            "context": context,
+                        },
                         status=status.HTTP_200_OK,
                     )
 
                 response = HttpResponse(pdf_bytes, content_type="application/pdf")
-                response["Content-Disposition"] = 'attachment; filename="Price_Quotation.pdf"'
+                response["Content-Disposition"] = (
+                    'attachment; filename="Price_Quotation.pdf"'
+                )
                 return response
 
         except IntegrityError as e:
@@ -2197,7 +2337,11 @@ class PublicQuotationPdfView(APIView):
         vat_amount = (
             round(self._safe_float(data.get("vat_amount"), 0.0), 2)
             if data.get("vat_amount") is not None
-            else (round(taxable_amount * ((vat_rate or 13.0) / 100.0), 2) if apply_vat else 0.0)
+            else (
+                round(taxable_amount * ((vat_rate or 13.0) / 100.0), 2)
+                if apply_vat
+                else 0.0
+            )
         )
         shipping_charge = round(self._safe_float(data.get("shipping_charge"), 0.0), 2)
         total_amount = round(subtotal + vat_amount, 2)
@@ -2269,7 +2413,10 @@ class InvoicePaymentAPIView(APIView):
         already_paid = float(invoice.total_paid_amount or 0)
         current_due = max(round(payable_total - already_paid, 2), 0.0)
 
-        if invoice.invoice_status in ["DUE", "OVERDUE"] and amount_paid > current_due + 0.01:
+        if (
+            invoice.invoice_status in ["DUE", "OVERDUE"]
+            and amount_paid > current_due + 0.01
+        ):
             raise ValidationError("Amount Paid is more than Due Amount")
 
         complete_payment = abs(current_due - amount_paid) <= 0.01
@@ -2372,7 +2519,10 @@ class InvoicePaymentAPIView(APIView):
         invoice.total_amount = payable_total
         invoice.due_amount = max(round(due_amount, 2), 0.0)
         invoice.save()
-        bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, invoice.organization))
+        bump_cache_version(
+            "sales_invoice_summary",
+            get_org_or_user_scope(request.user, invoice.organization),
+        )
 
         # Response
         data = {
@@ -2390,16 +2540,23 @@ class InvoicePaymentAPIView(APIView):
         if not pk:
             pk = request.data.get("payment_id")
         if not pk:
-            return Response({"detail": "Payment ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"detail": "Payment ID is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             payment = Payment.objects.select_related("invoice").get(id=pk)
         except Payment.DoesNotExist:
-            return Response({"detail": "Payment not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Payment not found."}, status=status.HTTP_404_NOT_FOUND
+            )
 
         invoice = payment.invoice
         if invoice.user != request.user:
-            return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN
+            )
 
         if "amount_paid" in request.data:
             payment.amount_paid = float(request.data["amount_paid"])
@@ -2413,6 +2570,7 @@ class InvoicePaymentAPIView(APIView):
 
         # Re-sync invoice status (excluding delivery/shipping charge)
         from django.db.models import Sum
+
         total_paid = invoice.payment.aggregate(total=Sum("amount_paid"))["total"] or 0
         payable_total = get_invoice_payable_total(invoice)
         invoice.total_amount = payable_total
@@ -2425,7 +2583,10 @@ class InvoicePaymentAPIView(APIView):
         else:
             invoice.invoice_status = "DUE"
         invoice.save()
-        bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, invoice.organization))
+        bump_cache_version(
+            "sales_invoice_summary",
+            get_org_or_user_scope(request.user, invoice.organization),
+        )
 
         return Response(PaymentSerializer(payment).data, status=status.HTTP_200_OK)
 
@@ -2434,20 +2595,28 @@ class InvoicePaymentAPIView(APIView):
         if not pk:
             pk = request.query_params.get("payment_id")
         if not pk:
-            return Response({"detail": "Payment ID is required."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"detail": "Payment ID is required."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             payment = Payment.objects.select_related("invoice").get(id=pk)
         except Payment.DoesNotExist:
-            return Response({"detail": "Payment not found."}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"detail": "Payment not found."}, status=status.HTTP_404_NOT_FOUND
+            )
 
         invoice = payment.invoice
         if invoice.user != request.user:
-            return Response({"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {"detail": "Permission denied."}, status=status.HTTP_403_FORBIDDEN
+            )
 
         payment.delete()
 
         from django.db.models import Sum
+
         total_paid = invoice.payment.aggregate(total=Sum("amount_paid"))["total"] or 0
         payable_total = get_invoice_payable_total(invoice)
         invoice.total_amount = payable_total
@@ -2458,7 +2627,10 @@ class InvoicePaymentAPIView(APIView):
         else:
             invoice.invoice_status = "DUE"
         invoice.save()
-        bump_cache_version("sales_invoice_summary", get_org_or_user_scope(request.user, invoice.organization))
+        bump_cache_version(
+            "sales_invoice_summary",
+            get_org_or_user_scope(request.user, invoice.organization),
+        )
 
         return Response(
             {
@@ -2486,9 +2658,15 @@ class SalesPurchaseChartViewSet(ReadOnlyModelViewSet):
         client = request.query_params.get("client")
 
         active_org = get_active_organization(request.user, request=request)
-        invoice_filters = {"organization": active_org} if active_org else {"user": request.user}
-        purchase_filters = {"organization": active_org} if active_org else {"user": request.user}
-        expense_filters = {"organization": active_org} if active_org else {"user": request.user}
+        invoice_filters = (
+            {"organization": active_org} if active_org else {"user": request.user}
+        )
+        purchase_filters = (
+            {"organization": active_org} if active_org else {"user": request.user}
+        )
+        expense_filters = (
+            {"organization": active_org} if active_org else {"user": request.user}
+        )
 
         if client:
             invoice_filters["client"] = client
@@ -2536,32 +2714,56 @@ class LedgerViewSet(ReadOnlyModelViewSet):
         active_org = get_active_organization(request.user, request=request)
 
         if client_id:
-            org_filter_inv = {"organization": active_org} if active_org else {"user": request.user}
+            org_filter_inv = (
+                {"organization": active_org} if active_org else {"user": request.user}
+            )
             invoice_qs = Invoice.objects.filter(
                 client_id=client_id, date__range=[from_date, to_date], **org_filter_inv
             )
-            pay_org_filter = {"invoice__organization": active_org} if active_org else {"invoice__user": request.user}
+            pay_org_filter = (
+                {"invoice__organization": active_org}
+                if active_org
+                else {"invoice__user": request.user}
+            )
             payment_qs = Payment.objects.filter(
-                invoice__client_id=client_id, payment_date__range=[from_date, to_date], **pay_org_filter
+                invoice__client_id=client_id,
+                payment_date__range=[from_date, to_date],
+                **pay_org_filter,
             )
             credit_note_qs = CreditNote.objects.filter(
-                client_id=client_id, date_issued__range=[from_date, to_date], **org_filter_inv
+                client_id=client_id,
+                date_issued__range=[from_date, to_date],
+                **org_filter_inv,
             )
 
             client_obj = Client.objects.filter(id=client_id).first()
             if client_obj:
-                org_filter_liab = {"organization": active_org} if active_org else {"user": request.user}
-                liability_qs = Liability.objects.filter(
-                    Q(party__name=client_obj.client_name) | Q(lender_name=client_obj.client_name),
-                    **org_filter_liab
-                ).filter(
-                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                org_filter_liab = (
+                    {"organization": active_org}
+                    if active_org
+                    else {"user": request.user}
                 )
-                pay_liab_org_filter = {"liability__organization": active_org} if active_org else {"liability__user": request.user}
+                liability_qs = Liability.objects.filter(
+                    Q(party__name=client_obj.client_name)
+                    | Q(lender_name=client_obj.client_name),
+                    **org_filter_liab,
+                ).filter(
+                    Q(start_date__range=[from_date, to_date])
+                    | Q(
+                        start_date__isnull=True,
+                        created_at__date__range=[from_date, to_date],
+                    )
+                )
+                pay_liab_org_filter = (
+                    {"liability__organization": active_org}
+                    if active_org
+                    else {"liability__user": request.user}
+                )
                 liability_payment_qs = LiabilityPayment.objects.filter(
-                    Q(liability__party__name=client_obj.client_name) | Q(liability__lender_name=client_obj.client_name),
+                    Q(liability__party__name=client_obj.client_name)
+                    | Q(liability__lender_name=client_obj.client_name),
                     payment_date__range=[from_date, to_date],
-                    **pay_liab_org_filter
+                    **pay_liab_org_filter,
                 )
             else:
                 liability_qs = Liability.objects.none()
@@ -2578,10 +2780,12 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 credit_note_qs = CreditNote.objects.filter(
                     organization=active_org, date_issued__range=[from_date, to_date]
                 )
-                liability_qs = Liability.objects.filter(
-                    organization=active_org
-                ).filter(
-                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                liability_qs = Liability.objects.filter(organization=active_org).filter(
+                    Q(start_date__range=[from_date, to_date])
+                    | Q(
+                        start_date__isnull=True,
+                        created_at__date__range=[from_date, to_date],
+                    )
                 )
                 liability_payment_qs = LiabilityPayment.objects.filter(
                     liability__organization=active_org,
@@ -2598,10 +2802,12 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 credit_note_qs = CreditNote.objects.filter(
                     user=request.user, date_issued__range=[from_date, to_date]
                 )
-                liability_qs = Liability.objects.filter(
-                    user=request.user
-                ).filter(
-                    Q(start_date__range=[from_date, to_date]) | Q(start_date__isnull=True, created_at__date__range=[from_date, to_date])
+                liability_qs = Liability.objects.filter(user=request.user).filter(
+                    Q(start_date__range=[from_date, to_date])
+                    | Q(
+                        start_date__isnull=True,
+                        created_at__date__range=[from_date, to_date],
+                    )
                 )
                 liability_payment_qs = LiabilityPayment.objects.filter(
                     liability__user=request.user,
@@ -2637,7 +2843,13 @@ class LedgerViewSet(ReadOnlyModelViewSet):
             return datetime(dt.year, dt.month, dt.day)
 
         combined_qs = sorted(
-            chain(invoice_qs, payment_qs, credit_note_qs, liability_qs, liability_payment_qs),
+            chain(
+                invoice_qs,
+                payment_qs,
+                credit_note_qs,
+                liability_qs,
+                liability_payment_qs,
+            ),
             key=get_naive_datetime,
         )
 
@@ -2678,7 +2890,11 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 data["client_name"] = (
                     obj.invoice.retailer_name
                     if obj.invoice and obj.invoice.client_type == "retailer"
-                    else (obj.invoice.client.client_name if obj.invoice and obj.invoice.client else "UNKNOWN")
+                    else (
+                        obj.invoice.client.client_name
+                        if obj.invoice and obj.invoice.client
+                        else "UNKNOWN"
+                    )
                 )
                 data["payment_status"] = obj.payment_status
                 if obj.payment_method == "CREDIT_NOTE":
@@ -2694,7 +2910,9 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                 data = serializer.data
                 data["transaction_type"] = "credit"
                 data["transaction_date"] = obj.date_issued
-                data["amount_paid"] = float(obj.total_amount) if obj.total_amount else 0.0
+                data["amount_paid"] = (
+                    float(obj.total_amount) if obj.total_amount else 0.0
+                )
                 data["bill_number"] = (
                     obj.invoice.bill_number if obj.invoice else obj.credit_note_no
                 )
@@ -2705,18 +2923,32 @@ class LedgerViewSet(ReadOnlyModelViewSet):
                     data["client_name"] = (
                         obj.invoice.retailer_name
                         if obj.invoice.client_type == "retailer"
-                        else (obj.invoice.client.client_name if obj.invoice.client else "UNKNOWN")
+                        else (
+                            obj.invoice.client.client_name
+                            if obj.invoice.client
+                            else "UNKNOWN"
+                        )
                     )
                 else:
-                    data["client_name"] = obj.client.client_name if obj.client else "UNKNOWN"
+                    data["client_name"] = (
+                        obj.client.client_name if obj.client else "UNKNOWN"
+                    )
                 data["payment_status"] = "CREDIT_NOTE"
-                data["description"] = f"Credit Note: {obj.reason}" if obj.reason else "Credit Note / Sales Return"
+                data["description"] = (
+                    f"Credit Note: {obj.reason}"
+                    if obj.reason
+                    else "Credit Note / Sales Return"
+                )
                 ledger.append(data)
 
             elif isinstance(obj, Liability):
-                tx_date = obj.start_date or (obj.created_at.date() if obj.created_at else date.today())
+                tx_date = obj.start_date or (
+                    obj.created_at.date() if obj.created_at else date.today()
+                )
                 fiscal_year = get_nepal_fiscal_year_from_ad(tx_date)
-                client_name = obj.lender_name or (obj.party.name if obj.party else "Liability")
+                client_name = obj.lender_name or (
+                    obj.party.name if obj.party else "Liability"
+                )
                 data = {
                     "id": obj.id,
                     "bill_number": f"LIAB-{obj.id}",
@@ -2734,7 +2966,9 @@ class LedgerViewSet(ReadOnlyModelViewSet):
             elif isinstance(obj, LiabilityPayment):
                 tx_date = obj.payment_date
                 fiscal_year = get_nepal_fiscal_year_from_ad(tx_date)
-                client_name = obj.liability.lender_name or (obj.liability.party.name if obj.liability.party else "Liability")
+                client_name = obj.liability.lender_name or (
+                    obj.liability.party.name if obj.liability.party else "Liability"
+                )
                 data = {
                     "id": obj.id,
                     "bill_number": f"LPAY-{obj.id}",
@@ -2761,12 +2995,14 @@ class LedgerViewSet(ReadOnlyModelViewSet):
 
         ledger_data = response.data
         if not ledger_data or not isinstance(ledger_data, list):
-            return Response({"detail": "No ledger entries to export."}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"detail": "No ledger entries to export."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         # Re-sort chronologically oldest first to calculate running balance correctly
         sorted_entries = sorted(
-            ledger_data,
-            key=lambda x: str(x.get("transaction_date") or "")
+            ledger_data, key=lambda x: str(x.get("transaction_date") or "")
         )
 
         balance = 0.0
@@ -2777,18 +3013,22 @@ class LedgerViewSet(ReadOnlyModelViewSet):
         for entry in sorted_entries:
             tx_type = entry.get("transaction_type")
             debit = float(entry.get("total_amount") or 0) if tx_type == "debit" else 0.0
-            credit = float(entry.get("amount_paid") or 0) if tx_type == "credit" else 0.0
+            credit = (
+                float(entry.get("amount_paid") or 0) if tx_type == "credit" else 0.0
+            )
 
             tot_debit += debit
             tot_credit += credit
-            balance += (debit - credit)
+            balance += debit - credit
 
             entry_copy = dict(entry)
             entry_copy["balance"] = balance
             computed_entries.append(entry_copy)
 
         # Re-sort descending (newest first) for document display
-        computed_entries.sort(key=lambda x: str(x.get("transaction_date") or ""), reverse=True)
+        computed_entries.sort(
+            key=lambda x: str(x.get("transaction_date") or ""), reverse=True
+        )
 
         client_id = request.query_params.get("client_id", None)
         active_org = get_active_organization(request.user, request=request)
@@ -2825,13 +3065,14 @@ class LedgerViewSet(ReadOnlyModelViewSet):
 
         org_name = active_org.organization_name if active_org else "My Business"
 
-        pdf_bytes = generate_ledger_pdf(computed_entries, client_info, date_range, summary, org_name)
+        pdf_bytes = generate_ledger_pdf(
+            computed_entries, client_info, date_range, summary, org_name
+        )
 
         resp = HttpResponse(pdf_bytes, content_type="application/pdf")
         filename = f"Statement_of_Account_{date_range['from_date']}_to_{date_range['to_date']}.pdf"
         resp["Content-Disposition"] = f'attachment; filename="{filename}"'
         return resp
-
 
 
 class SalesProductView(APIView):
@@ -2907,9 +3148,13 @@ class InvoiceStatusSummaryView(APIView):
             if cached is not None:
                 return Response(cached, status=status.HTTP_200_OK)
 
-            org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
+            org_filter = (
+                Q(organization=active_org) if active_org else Q(user=request.user)
+            )
 
-            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(
+                from_date_str, to_date_str
+            )
 
             qs = Invoice.objects.filter(org_filter)
             if client and str(client).isdigit():
@@ -2990,6 +3235,7 @@ class InvoiceStatusSummaryView(APIView):
             return Response(payload, status=status.HTTP_200_OK)
         except Exception:
             import traceback
+
             traceback.print_exc()
             return Response(
                 {"error": "Unexpected error"},
@@ -3029,9 +3275,13 @@ class RecentPaymentsView(APIView):
             except (TypeError, ValueError):
                 limit = 8
 
-            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(
+                from_date_str, to_date_str
+            )
 
-            qs = Payment.objects.filter(pay_org_filter).select_related("invoice__client")
+            qs = Payment.objects.filter(pay_org_filter).select_related(
+                "invoice__client"
+            )
             if client and str(client).isdigit():
                 qs = qs.filter(invoice__client_id=int(client))
             if from_datetime:
@@ -3066,6 +3316,7 @@ class RecentPaymentsView(APIView):
             return Response(data, status=status.HTTP_200_OK)
         except Exception:
             import traceback
+
             traceback.print_exc()
             return Response(
                 {"error": "Unexpected error"},
@@ -3122,10 +3373,9 @@ class CreditNoteAPIView(APIView):
                 )
 
                 request_data = request.data.copy()
-                if (
-                    "total_amount" not in request_data
-                    or request_data["total_amount"] in (None, "")
-                ):
+                if "total_amount" not in request_data or request_data[
+                    "total_amount"
+                ] in (None, ""):
                     request_data["total_amount"] = calc_total
 
                 if "date" in request_data:
@@ -3135,14 +3385,24 @@ class CreditNoteAPIView(APIView):
 
                 active_org = get_active_organization(request.user, request=request)
                 if not request_data.get("credit_note_no"):
-                    last_credit_note = CreditNote.objects.filter(organization=active_org).order_by('id').last()
+                    last_credit_note = (
+                        CreditNote.objects.filter(organization=active_org)
+                        .order_by("id")
+                        .last()
+                    )
                     if last_credit_note and last_credit_note.credit_note_no:
                         import re
-                        match = re.search(r'\d+$', last_credit_note.credit_note_no)
+
+                        match = re.search(r"\d+$", last_credit_note.credit_note_no)
                         if match:
                             new_num = int(match.group()) + 1
                         else:
-                            new_num = CreditNote.objects.filter(organization=active_org).count() + 1
+                            new_num = (
+                                CreditNote.objects.filter(
+                                    organization=active_org
+                                ).count()
+                                + 1
+                            )
                     else:
                         new_num = 1
                     request_data["credit_note_no"] = f"CN-{new_num}"
@@ -3153,13 +3413,16 @@ class CreditNoteAPIView(APIView):
                 serializer.is_valid(raise_exception=True)
 
                 active_org = get_active_organization(request.user, request=request)
-                credit_note = serializer.save(user=request.user, organization=active_org)
+                credit_note = serializer.save(
+                    user=request.user, organization=active_org
+                )
 
                 for product_data in request.data["products"]:
                     product_data["credit_note"] = credit_note.id
                     if "row_total" not in product_data:
                         product_data["row_total"] = round(
-                            float(product_data.get("quantity", 0)) * float(product_data.get("price", 0)),
+                            float(product_data.get("quantity", 0))
+                            * float(product_data.get("price", 0)),
                             2,
                         )
                     product_serializer = CreditNoteProductSerializer(
@@ -3174,9 +3437,7 @@ class CreditNoteAPIView(APIView):
                     credit_amount = float(credit_note.total_amount)
 
                     if float(invoice.due_amount) > credit_amount:
-                        invoice.due_amount = (
-                            float(invoice.due_amount) - credit_amount
-                        )
+                        invoice.due_amount = float(invoice.due_amount) - credit_amount
                         invoice.invoice_status = "PARTIALLY_PAID"
                     else:
                         invoice.due_amount = 0.0
@@ -3204,17 +3465,19 @@ class CreditNoteAPIView(APIView):
                 raise ValidationError(
                     "Credit note with thie Credit Note Number already exists."
                 )
-            
+
             error_msg = e.detail
             if isinstance(error_msg, dict):
                 if "non_field_errors" in error_msg:
                     error_msg = error_msg["non_field_errors"][0]
                 else:
                     key, val = next(iter(error_msg.items()))
-                    error_msg = f"{key}: {val[0]}" if isinstance(val, list) else f"{key}: {val}"
+                    error_msg = (
+                        f"{key}: {val[0]}" if isinstance(val, list) else f"{key}: {val}"
+                    )
             elif isinstance(error_msg, list):
                 error_msg = error_msg[0]
-                
+
             return Response(
                 {"error": error_msg, "detail": e.detail},
                 status=status.HTTP_400_BAD_REQUEST,
@@ -3227,8 +3490,6 @@ class CreditNoteAPIView(APIView):
                 {"error": "Unexpected error", "detail": f"{e}"},
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
-
-
 
 
 class CreditNoteDetailAPIView(APIView):
@@ -3246,30 +3507,41 @@ class CreditNoteDetailAPIView(APIView):
             serializer = CreditNoteSerializer(credit_note, context={"request": request})
             return Response(serializer.data, status=status.HTTP_200_OK)
         except CreditNote.DoesNotExist:
-            return Response({"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND
+            )
 
     def put(self, request, pk):
         try:
             credit_note = self.get_object(pk, request)
         except CreditNote.DoesNotExist:
-            return Response({"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND
+            )
 
         products = request.data.get("products", [])
         if products and isinstance(products, list):
             for product_data in products:
-                if float(product_data.get("price", 0)) <= 0 or int(product_data.get("quantity", 0)) <= 0:
+                if (
+                    float(product_data.get("price", 0)) <= 0
+                    or int(product_data.get("quantity", 0)) <= 0
+                ):
                     return Response(
                         {"message": "Quantity and price must be greater than zero."},
                         status=status.HTTP_400_BAD_REQUEST,
                     )
             calc_total = round(
                 sum(
-                    float(p.get("quantity", 0)) * float(p.get("price", 0)) for p in products
+                    float(p.get("quantity", 0)) * float(p.get("price", 0))
+                    for p in products
                 ),
                 2,
             )
             request_data = request.data.copy()
-            if "total_amount" not in request_data or request_data["total_amount"] in (None, ""):
+            if "total_amount" not in request_data or request_data["total_amount"] in (
+                None,
+                "",
+            ):
                 request_data["total_amount"] = calc_total
         else:
             request_data = request.data.copy()
@@ -3282,19 +3554,25 @@ class CreditNoteDetailAPIView(APIView):
         try:
             with transaction.atomic():
                 serializer = CreditNoteSerializer(
-                    credit_note, data=request_data, partial=True, context={"request": request}
+                    credit_note,
+                    data=request_data,
+                    partial=True,
+                    context={"request": request},
                 )
                 serializer.is_valid(raise_exception=True)
                 updated_credit_note = serializer.save()
 
                 if "products" in request.data and isinstance(products, list):
-                    CreditNoteProduct.objects.filter(credit_note=updated_credit_note).delete()
+                    CreditNoteProduct.objects.filter(
+                        credit_note=updated_credit_note
+                    ).delete()
                     for product_data in products:
                         p_data = product_data.copy()
                         p_data["credit_note"] = updated_credit_note.id
                         if "row_total" not in p_data:
                             p_data["row_total"] = round(
-                                float(p_data.get("quantity", 0)) * float(p_data.get("price", 0)),
+                                float(p_data.get("quantity", 0))
+                                * float(p_data.get("price", 0)),
                                 2,
                             )
                         product_serializer = CreditNoteProductSerializer(
@@ -3304,19 +3582,29 @@ class CreditNoteDetailAPIView(APIView):
                         product_serializer.save(user=request.user)
 
                 return Response(
-                    {"message": "Credit note has been updated", "credit_note_id": updated_credit_note.pk},
+                    {
+                        "message": "Credit note has been updated",
+                        "credit_note_id": updated_credit_note.pk,
+                    },
                     status=status.HTTP_200_OK,
                 )
         except ValidationError as e:
-            return Response({"error": getattr(e, 'detail', str(e))}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": getattr(e, "detail", str(e))},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response(
+                {"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
     def delete(self, request, pk):
         try:
             credit_note = self.get_object(pk, request)
         except CreditNote.DoesNotExist:
-            return Response({"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"error": "Credit note not found"}, status=status.HTTP_404_NOT_FOUND
+            )
 
         try:
             with transaction.atomic():
@@ -3327,7 +3615,9 @@ class CreditNoteDetailAPIView(APIView):
                     status=status.HTTP_200_OK,
                 )
         except Exception as e:
-            return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+            return Response(
+                {"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR
+            )
 
 
 class YtoClaimAPIView(APIView):
@@ -3352,7 +3642,9 @@ class ClientSupprtAPIView(APIView):
         return Response(serializer.data, status=status.HTTP_200_OK)
 
 
-def get_top_clients(user_id, organization_id, fiscal_year=None, from_date=None, to_date=None):
+def get_top_clients(
+    user_id, organization_id, fiscal_year=None, from_date=None, to_date=None
+):
     if from_date or to_date:
         query = """
             SELECT NULL::text AS fiscal_year,
@@ -3406,12 +3698,17 @@ class TopClientsApiView(APIView):
         to_date = None
         if from_date_str or to_date_str:
             from apps.utils import parse_date_range_bs_to_ad
-            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(
+                from_date_str, to_date_str
+            )
             from_date = from_datetime.date() if from_datetime else None
             to_date = to_datetime.date() if to_datetime else None
         active_org = get_active_organization(request.user, request=request)
         org_id = active_org.id if active_org else None
-        clients = get_top_clients(request.user.id, org_id, fiscal_year, from_date, to_date)
+        clients = get_top_clients(
+            request.user.id, org_id, fiscal_year, from_date, to_date
+        )
         return Response(clients, status=status.HTTP_200_OK)
 
 
@@ -3477,7 +3774,9 @@ class MonthlySalesDuesOverDues(APIView):
             result = [dict(zip(columns, row)) for row in cursor.fetchall()]
         return result
 
-    def monthly_sales_dues_overdues_client_wise(self, fiscal_year, user_id, client_id, organization_id=None):
+    def monthly_sales_dues_overdues_client_wise(
+        self, fiscal_year, user_id, client_id, organization_id=None
+    ):
         where_cond = "i.organization_id = %s" if organization_id else "i.user_id = %s"
         target_id = organization_id if organization_id else user_id
         query = f"""
@@ -3544,8 +3843,11 @@ class MonthlySalesDuesOverDues(APIView):
             from_date_cleaned = from_date.replace("/", "-")
             to_date_cleaned = to_date.replace("/", "-")
             from apps.utils import parse_date_range_bs_to_ad
-            start_datetime, end_datetime = parse_date_range_bs_to_ad(from_date_cleaned, to_date_cleaned)
-            
+
+            start_datetime, end_datetime = parse_date_range_bs_to_ad(
+                from_date_cleaned, to_date_cleaned
+            )
+
             where_cond = "i.organization_id = %s" if org_id else "i.user_id = %s"
             target_id = org_id if org_id else request.user.id
             query = f"""
@@ -3584,9 +3886,9 @@ class MonthlySalesDuesOverDues(APIView):
             if client_id:
                 query += " AND i.client_id = %s"
                 params.append(client_id)
-                
+
             query += " GROUP BY i.fiscal_year, i.user_id, nepali_month ORDER BY MIN(EXTRACT(MONTH FROM i.date))"
-            
+
             with connection.cursor() as cursor:
                 cursor.execute(query, params)
                 columns = [col[0] for col in cursor.description]
@@ -3599,7 +3901,9 @@ class MonthlySalesDuesOverDues(APIView):
                 fiscal_year, request.user.id, client_id, org_id
             )
         else:
-            result = self.monthly_sales_dues_overdues(fiscal_year, request.user.id, org_id)
+            result = self.monthly_sales_dues_overdues(
+                fiscal_year, request.user.id, org_id
+            )
 
         print("HERE I AM ARE RESULT")
         return Response(result, status=status.HTTP_200_OK)
@@ -3675,19 +3979,21 @@ class MonthlyProductSales(ReadOnlyModelViewSet):
         to_date = None
         if from_date_str or to_date_str:
             from apps.utils import parse_date_range_bs_to_ad
-            from_datetime, to_datetime = parse_date_range_bs_to_ad(from_date_str, to_date_str)
+
+            from_datetime, to_datetime = parse_date_range_bs_to_ad(
+                from_date_str, to_date_str
+            )
             from_date = from_datetime.date() if from_datetime else None
             to_date = to_datetime.date() if to_datetime else None
         try:
             active_org = get_active_organization(request.user, request=request)
             org_id = active_org.id if active_org else None
-            data = self.sales_product_monthly(user_id, client, org_id, from_date, to_date)
+            data = self.sales_product_monthly(
+                user_id, client, org_id, from_date, to_date
+            )
             return Response(data)
         except Exception as e:
             raise APIException(f"Failed to fetch monthly product sales: {str(e)}")
-
-
-
 
 
 class OrganizationSwitchView(APIView):
@@ -3697,15 +4003,22 @@ class OrganizationSwitchView(APIView):
         try:
             from apps.account.models import Organization
             from django.db.models import Q
-            organization = Organization.objects.filter(id=pk, archive=False).filter(
-                Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user)
-            ).distinct().first()
+
+            organization = (
+                Organization.objects.filter(id=pk, archive=False)
+                .filter(
+                    Q(user=request.user)
+                    | Q(created_by=request.user)
+                    | Q(members__user=request.user)
+                )
+                .distinct()
+                .first()
+            )
             if not organization:
                 raise Organization.DoesNotExist
         except Organization.DoesNotExist:
             return Response(
-                {"error": "Organization not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         if request.user.active_organization_id == organization.id:
@@ -3720,30 +4033,39 @@ class OrganizationSwitchView(APIView):
                 status=status.HTTP_200_OK,
             )
 
-        if getattr(organization, 'require_otp_for_switch', False):
+        if getattr(organization, "require_otp_for_switch", False):
             # OTP is required for switching organizations
             from apps.account.models import get_organization_associated_emails
+
             target_emails = get_organization_associated_emails(organization)
-    
+
             # Fallback to current user's email if no other associated emails found
-            if not target_emails and request.user.email and "@" in str(request.user.email):
+            if (
+                not target_emails
+                and request.user.email
+                and "@" in str(request.user.email)
+            ):
                 target_emails = [str(request.user.email).strip()]
-    
+
             if not target_emails:
                 return Response(
                     {"error": "No valid email address found for OTP verification."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
-    
+
             emails_str = ", ".join(target_emails)
             otp = request.data.get("otp")
             if not otp:
                 # Trigger OTP send to all associated emails automatically
                 from apps.account.email import send_otp
+
                 success, error = send_otp(target_emails, request.user)
                 if error:
                     return Response(
-                        {"error": f"Failed to send verification code to {emails_str}", "detail": str(error)},
+                        {
+                            "error": f"Failed to send verification code to {emails_str}",
+                            "detail": str(error),
+                        },
                         status=status.HTTP_503_SERVICE_UNAVAILABLE,
                     )
                 return Response(
@@ -3761,15 +4083,30 @@ class OrganizationSwitchView(APIView):
                 from apps.account.models import OTP
                 from django.utils import timezone
                 from datetime import timedelta
-                user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
-                if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+
+                user_otp = (
+                    OTP.objects.filter(user=request.user).order_by("created_at").last()
+                )
+                if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(
+                    minutes=5
+                ):
                     return Response(
-                        {"error": "OTP expired. Please request a new code.", "otp_required": True, "email": emails_str, "emails": target_emails},
+                        {
+                            "error": "OTP expired. Please request a new code.",
+                            "otp_required": True,
+                            "email": emails_str,
+                            "emails": target_emails,
+                        },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 if str(user_otp.otp) != str(otp):
                     return Response(
-                        {"error": "Invalid OTP code", "otp_required": True, "email": emails_str, "emails": target_emails},
+                        {
+                            "error": "Invalid OTP code",
+                            "otp_required": True,
+                            "email": emails_str,
+                            "emails": target_emails,
+                        },
                         status=status.HTTP_400_BAD_REQUEST,
                     )
                 user_otp.delete()
@@ -3781,8 +4118,15 @@ class OrganizationSwitchView(APIView):
                 organization.save(update_fields=["is_default"])
             request.user.active_organization = organization
         from apps.account.models import OrganizationMember
-        member = OrganizationMember.objects.filter(organization=organization, user=request.user).first()
-        role = member.role if member else ("OWNER" if organization.user_id == request.user.id else "MEMBER")
+
+        member = OrganizationMember.objects.filter(
+            organization=organization, user=request.user
+        ).first()
+        role = (
+            member.role
+            if member
+            else ("OWNER" if organization.user_id == request.user.id else "MEMBER")
+        )
 
         return Response(
             {
@@ -3795,7 +4139,7 @@ class OrganizationSwitchView(APIView):
                 "role": role,
                 "prompt_pin_creation": False,
             },
-            status=status.HTTP_200_OK
+            status=status.HTTP_200_OK,
         )
 
 
@@ -3806,21 +4150,28 @@ class OrganizationArchiveView(APIView):
         try:
             from apps.account.models import Organization
             from django.db.models import Q
-            organization = Organization.objects.filter(id=pk, archive=False).filter(
-                Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user)
-            ).distinct().first()
+
+            organization = (
+                Organization.objects.filter(id=pk, archive=False)
+                .filter(
+                    Q(user=request.user)
+                    | Q(created_by=request.user)
+                    | Q(members__user=request.user)
+                )
+                .distinct()
+                .first()
+            )
             if not organization:
                 raise Organization.DoesNotExist
         except Organization.DoesNotExist:
             return Response(
-                {"error": "Organization not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         if organization.is_initial_default and organization.user_id == request.user.id:
             return Response(
                 {"error": "Cannot archive the initial default organization"},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         email = organization.email or request.user.email
@@ -3828,10 +4179,14 @@ class OrganizationArchiveView(APIView):
 
         if not otp:
             from apps.account.email import send_otp
+
             success, error = send_otp(email, request.user)
             if error:
                 return Response(
-                    {"error": "Failed to send verification code. Please check email.", "detail": str(error)},
+                    {
+                        "error": "Failed to send verification code. Please check email.",
+                        "detail": str(error),
+                    },
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
             return Response(
@@ -3840,22 +4195,30 @@ class OrganizationArchiveView(APIView):
                     "otp_required": True,
                     "email": email,
                 },
-                status=status.HTTP_200_OK
+                status=status.HTTP_200_OK,
             )
         else:
             from apps.account.models import OTP
             from django.utils import timezone
             from datetime import timedelta
-            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
-            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+
+            user_otp = (
+                OTP.objects.filter(user=request.user).order_by("created_at").last()
+            )
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(
+                minutes=5
+            ):
                 return Response(
-                    {"error": "OTP expired. Please request a new code.", "otp_required": True},
-                    status=status.HTTP_400_BAD_REQUEST
+                    {
+                        "error": "OTP expired. Please request a new code.",
+                        "otp_required": True,
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
             if str(user_otp.otp) != str(otp):
                 return Response(
                     {"error": "Invalid OTP code", "otp_required": True},
-                    status=status.HTTP_400_BAD_REQUEST
+                    status=status.HTTP_400_BAD_REQUEST,
                 )
 
             with transaction.atomic():
@@ -3865,11 +4228,18 @@ class OrganizationArchiveView(APIView):
                 if organization.is_default:
                     organization.is_default = False
                     organization.save(update_fields=["is_default"])
-                    
-                next_org = Organization.objects.filter(
-                    Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user),
-                    archive=False
-                ).exclude(id=organization.id).distinct().first()
+
+                next_org = (
+                    Organization.objects.filter(
+                        Q(user=request.user)
+                        | Q(created_by=request.user)
+                        | Q(members__user=request.user),
+                        archive=False,
+                    )
+                    .exclude(id=organization.id)
+                    .distinct()
+                    .first()
+                )
 
                 if next_org:
                     if next_org.user_id == request.user.id:
@@ -3886,7 +4256,7 @@ class OrganizationArchiveView(APIView):
                     "organization_archived": True,
                     "next_organization_id": request.user.active_organization_id,
                 },
-                status=status.HTTP_200_OK
+                status=status.HTTP_200_OK,
             )
 
 
@@ -3905,16 +4275,24 @@ class OrganizationListCreateView(APIView):
             )
 
         # Get all memberships
-        memberships = OrganizationMember.objects.filter(user=user).select_related("organization")
+        memberships = OrganizationMember.objects.filter(user=user).select_related(
+            "organization"
+        )
         active_memberships = [m for m in memberships if not m.organization.archive]
 
         data = []
-        active_org_id = user.active_organization_id or (user.active_organization.id if getattr(user, "active_organization", None) else None)
+        active_org_id = user.active_organization_id or (
+            user.active_organization.id
+            if getattr(user, "active_organization", None)
+            else None
+        )
         for m in memberships:
             p = m.organization
             if p.archive:
                 continue
-            is_verified = bool(getattr(p, "is_varified", False) or getattr(p, "is_verified", False))
+            is_verified = bool(
+                getattr(p, "is_varified", False) or getattr(p, "is_verified", False)
+            )
             is_active_org = bool(active_org_id == p.id)
             data.append(
                 {
@@ -3922,11 +4300,15 @@ class OrganizationListCreateView(APIView):
                     "name": p.name,
                     "organization_name": p.organization_name or p.name,
                     "business_category": p.business_category or "",
-                    "system_type": getattr(p, "system_type", None) or "PRODUCTION_SALES",
+                    "system_type": getattr(p, "system_type", None)
+                    or "PRODUCTION_SALES",
                     "email": p.email,
                     "country": getattr(p, "country", "Nepal") or "Nepal",
-                    "fiscal_year_start_month": getattr(p, "fiscal_year_start_month", 4) or 4,
-                    "require_otp_for_switch": bool(getattr(p, "require_otp_for_switch", False)),
+                    "fiscal_year_start_month": getattr(p, "fiscal_year_start_month", 4)
+                    or 4,
+                    "require_otp_for_switch": bool(
+                        getattr(p, "require_otp_for_switch", False)
+                    ),
                     "is_varified": is_verified,
                     "is_verified": is_verified,
                     "is_active": is_active_org,
@@ -3935,11 +4317,13 @@ class OrganizationListCreateView(APIView):
                     "has_pin": bool(p.pin),
                     "role": m.role,
                     "is_owner": m.role == "OWNER",
-                    "invoice_template": getattr(p, "invoice_template", None) or "ird_classic",
+                    "invoice_template": getattr(p, "invoice_template", None)
+                    or "ird_classic",
                     "logo": getattr(p, "logo", None) or "",
                     "pan_number": getattr(p, "pan_number", None) or "",
                     "vat_number": getattr(p, "vat_number", None) or "",
-                    "registration_number": getattr(p, "registration_number", None) or "",
+                    "registration_number": getattr(p, "registration_number", None)
+                    or "",
                     "address": getattr(p, "address", None) or "",
                     "phone": getattr(p, "phone", None) or "",
                 }
@@ -3954,6 +4338,7 @@ class OrganizationListCreateView(APIView):
         country = request.data.get("country", "Nepal")
         fiscal_year_start_month = request.data.get("fiscal_year_start_month", 4)
         from apps.account.models import normalize_system_type
+
         system_type = normalize_system_type(request.data.get("system_type"))
 
         if not name:
@@ -3982,7 +4367,9 @@ class OrganizationListCreateView(APIView):
             except ValueError as exc:
                 return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-        invoice_template = normalize_invoice_template(request.data.get("invoice_template"))
+        invoice_template = normalize_invoice_template(
+            request.data.get("invoice_template")
+        )
 
         with transaction.atomic():
             is_first = not Organization.objects.filter(user=request.user).exists()
@@ -4001,7 +4388,10 @@ class OrganizationListCreateView(APIView):
                 logo=logo_data or None,
                 pan_number=(request.data.get("pan_number") or "")[:50] or None,
                 vat_number=(request.data.get("vat_number") or "")[:50] or None,
-                registration_number=(request.data.get("registration_number") or "")[:100] or None,
+                registration_number=(request.data.get("registration_number") or "")[
+                    :100
+                ]
+                or None,
                 address=(request.data.get("address") or "")[:255] or None,
                 phone=(request.data.get("phone") or "")[:50] or None,
                 pin=None,
@@ -4009,43 +4399,93 @@ class OrganizationListCreateView(APIView):
                 is_initial_default=is_first,
                 is_varified=False,
             )
-            OrganizationMember.objects.create(organization=org, user=request.user, role="OWNER")
+            OrganizationMember.objects.create(
+                organization=org, user=request.user, role="OWNER"
+            )
             if not getattr(request.user, "active_organization", None) or is_first:
                 request.user.active_organization = org
                 request.user.save(update_fields=["active_organization"])
 
             # Account app models
             from apps.account.models import Draft
-            Draft.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+            Draft.objects.filter(user=request.user, organization__isnull=True).update(
+                organization=org
+            )
 
             # Expense app models
             from apps.organization.expense.models import Expense
-            Expense.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+            Expense.objects.filter(user=request.user, organization__isnull=True).update(
+                organization=org
+            )
 
             # Finance app models
             from apps.organization.finance.models import Party, Liability
-            Party.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            Liability.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+            Party.objects.filter(user=request.user, organization__isnull=True).update(
+                organization=org
+            )
+            Liability.objects.filter(
+                user=request.user, organization__isnull=True
+            ).update(organization=org)
 
             # Order management app models
             from apps.organization.order_management.models import Order
-            Order.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+
+            Order.objects.filter(user=request.user, organization__isnull=True).update(
+                organization=org
+            )
 
             # Purchase app models
-            from apps.organization.purchase.models import Product as PurchaseProduct, Supplier, PurchaseOrder, PurchaseOrderProduct, Payment as PurchasePayment
-            PurchaseProduct.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            Supplier.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            PurchaseOrder.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            PurchaseOrderProduct.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            PurchasePayment.objects.filter(purchase__user=request.user, organization__isnull=True).update(organization=org)
+            from apps.organization.purchase.models import (
+                Product as PurchaseProduct,
+                Supplier,
+                PurchaseOrder,
+                PurchaseOrderProduct,
+                Payment as PurchasePayment,
+            )
+
+            PurchaseProduct.objects.filter(
+                user=request.user, organization__isnull=True
+            ).update(organization=org)
+            Supplier.objects.filter(
+                user=request.user, organization__isnull=True
+            ).update(organization=org)
+            PurchaseOrder.objects.filter(
+                user=request.user, organization__isnull=True
+            ).update(organization=org)
+            PurchaseOrderProduct.objects.filter(
+                user=request.user, organization__isnull=True
+            ).update(organization=org)
+            PurchasePayment.objects.filter(
+                purchase__user=request.user, organization__isnull=True
+            ).update(organization=org)
 
             # Sales app models
-            from apps.organization.sales.models import Product as SalesProduct, Client, Invoice, InvoiceProduct, CreditNote
-            SalesProduct.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            Client.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            Invoice.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            InvoiceProduct.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
-            CreditNote.objects.filter(user=request.user, organization__isnull=True).update(organization=org)
+            from apps.organization.sales.models import (
+                Product as SalesProduct,
+                Client,
+                Invoice,
+                InvoiceProduct,
+                CreditNote,
+            )
+
+            SalesProduct.objects.filter(
+                user=request.user, organization__isnull=True
+            ).update(organization=org)
+            Client.objects.filter(user=request.user, organization__isnull=True).update(
+                organization=org
+            )
+            Invoice.objects.filter(user=request.user, organization__isnull=True).update(
+                organization=org
+            )
+            InvoiceProduct.objects.filter(
+                user=request.user, organization__isnull=True
+            ).update(organization=org)
+            CreditNote.objects.filter(
+                user=request.user, organization__isnull=True
+            ).update(organization=org)
 
         return Response(
             {
@@ -4055,7 +4495,9 @@ class OrganizationListCreateView(APIView):
                 "business_category": org.business_category,
                 "system_type": org.system_type,
                 "email": org.email,
-                "require_otp_for_switch": bool(getattr(org, "require_otp_for_switch", False)),
+                "require_otp_for_switch": bool(
+                    getattr(org, "require_otp_for_switch", False)
+                ),
                 "is_varified": org.is_varified,
                 "is_verified": org.is_varified,
                 "is_default": org.is_default,
@@ -4067,18 +4509,29 @@ class OrganizationListCreateView(APIView):
 
     def patch(self, request, pk=None):
         from apps.account.models import Organization, OrganizationMember
+
         org_id = pk or request.data.get("id") or request.data.get("organization_id")
         if not org_id:
-            return Response({"error": "Organization ID is required"}, status=status.HTTP_400_BAD_REQUEST)
+            return Response(
+                {"error": "Organization ID is required"},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
 
         try:
             org = Organization.objects.get(id=org_id, archive=False)
         except Organization.DoesNotExist:
-            return Response({"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND)
+            return Response(
+                {"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND
+            )
 
-        membership = OrganizationMember.objects.filter(organization=org, user=request.user).first()
+        membership = OrganizationMember.objects.filter(
+            organization=org, user=request.user
+        ).first()
         if not membership or membership.role != "OWNER":
-            return Response({"error": "You do not have permission to edit this organization"}, status=status.HTTP_403_FORBIDDEN)
+            return Response(
+                {"error": "You do not have permission to edit this organization"},
+                status=status.HTTP_403_FORBIDDEN,
+            )
 
         update_fields = []
         if "name" in request.data:
@@ -4092,6 +4545,7 @@ class OrganizationListCreateView(APIView):
             update_fields.append("business_category")
         if "system_type" in request.data:
             from apps.account.models import normalize_system_type
+
             org.system_type = normalize_system_type(request.data["system_type"])
             update_fields.append("system_type")
         if "country" in request.data:
@@ -4099,26 +4553,37 @@ class OrganizationListCreateView(APIView):
             update_fields.append("country")
         if "fiscal_year_start_month" in request.data:
             try:
-                org.fiscal_year_start_month = int(request.data["fiscal_year_start_month"])
+                org.fiscal_year_start_month = int(
+                    request.data["fiscal_year_start_month"]
+                )
                 update_fields.append("fiscal_year_start_month")
             except (ValueError, TypeError):
                 pass
         if "require_otp_for_switch" in request.data:
             raw_otp = request.data["require_otp_for_switch"]
             if isinstance(raw_otp, str):
-                org.require_otp_for_switch = raw_otp.strip().lower() in ("true", "1", "yes")
+                org.require_otp_for_switch = raw_otp.strip().lower() in (
+                    "true",
+                    "1",
+                    "yes",
+                )
             else:
                 org.require_otp_for_switch = bool(raw_otp)
             update_fields.append("require_otp_for_switch")
         if "invoice_template" in request.data:
             from apps.account.models import is_valid_invoice_template
+
             raw_tpl = request.data.get("invoice_template")
             if not is_valid_invoice_template(raw_tpl):
-                return Response({"error": "Invalid invoice template"}, status=status.HTTP_400_BAD_REQUEST)
+                return Response(
+                    {"error": "Invalid invoice template"},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
             org.invoice_template = str(raw_tpl).strip()
             update_fields.append("invoice_template")
         if "logo" in request.FILES:
             from apps.account.models import uploaded_logo_file_to_data_url
+
             try:
                 org.logo = uploaded_logo_file_to_data_url(request.FILES.get("logo"))
                 update_fields.append("logo")
@@ -4126,6 +4591,7 @@ class OrganizationListCreateView(APIView):
                 return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
         elif "logo" in request.data:
             from apps.account.models import validate_organization_logo_data
+
             try:
                 org.logo = validate_organization_logo_data(request.data.get("logo"))
                 update_fields.append("logo")
@@ -4137,6 +4603,7 @@ class OrganizationListCreateView(APIView):
             ("registration_number", 100),
             ("address", 255),
             ("phone", 50),
+            ("currency", 10),
         ):
             if field_name in request.data:
                 raw_val = request.data.get(field_name)
@@ -4149,8 +4616,11 @@ class OrganizationListCreateView(APIView):
             org.save(update_fields=update_fields)
             try:
                 from apps.account.views import _invalidate_user_caches
+
                 member_ids = list(
-                    OrganizationMember.objects.filter(organization=org).values_list("user_id", flat=True)
+                    OrganizationMember.objects.filter(organization=org).values_list(
+                        "user_id", flat=True
+                    )
                 )
                 for uid in member_ids:
                     _invalidate_user_caches(uid)
@@ -4165,6 +4635,7 @@ class OrganizationListCreateView(APIView):
             "business_category": org.business_category,
             "system_type": org.system_type,
             "country": org.country,
+            "currency": getattr(org, "currency", None) or "NPR",
             "fiscal_year_start_month": org.fiscal_year_start_month,
             "invoice_template": getattr(org, "invoice_template", None) or "ird_classic",
             "logo": getattr(org, "logo", None) or "",
@@ -4183,30 +4654,36 @@ class OrganizationSetPinView(APIView):
         try:
             from apps.account.models import Organization
             from django.db.models import Q
-            organization = Organization.objects.filter(id=pk, archive=False).filter(
-                Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user)
-            ).distinct().first()
+
+            organization = (
+                Organization.objects.filter(id=pk, archive=False)
+                .filter(
+                    Q(user=request.user)
+                    | Q(created_by=request.user)
+                    | Q(members__user=request.user)
+                )
+                .distinct()
+                .first()
+            )
             if not organization:
                 raise Organization.DoesNotExist
         except Organization.DoesNotExist:
             return Response(
-                {"error": "Organization not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"error": "Organization not found"}, status=status.HTTP_404_NOT_FOUND
             )
 
         pin = request.data.get("pin")
         if not pin or not str(pin).isdigit() or len(str(pin)) != 4:
             return Response(
                 {"error": "PIN must be a 4-digit number"},
-                status=status.HTTP_400_BAD_REQUEST
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
         organization.pin = str(pin)
         organization.save(update_fields=["pin"])
 
         return Response(
-            {"message": "PIN updated successfully"},
-            status=status.HTTP_200_OK
+            {"message": "PIN updated successfully"}, status=status.HTTP_200_OK
         )
 
 
@@ -4217,9 +4694,17 @@ class OrganizationEmailUpdateView(APIView):
         try:
             from apps.account.models import Organization
             from django.db.models import Q
-            organization = Organization.objects.filter(id=pk, archive=False).filter(
-                Q(user=request.user) | Q(created_by=request.user) | Q(members__user=request.user)
-            ).distinct().first()
+
+            organization = (
+                Organization.objects.filter(id=pk, archive=False)
+                .filter(
+                    Q(user=request.user)
+                    | Q(created_by=request.user)
+                    | Q(members__user=request.user)
+                )
+                .distinct()
+                .first()
+            )
             if not organization:
                 raise Organization.DoesNotExist
         except Organization.DoesNotExist:
@@ -4242,13 +4727,17 @@ class OrganizationEmailUpdateView(APIView):
         # OTP is always required for updating organization email
         if not otp:
             target_email = new_email
-            
+
             from apps.account.serializers import EmailValidationSerializer
-            serializer = EmailValidationSerializer(data={"email": target_email}, context={"user": request.user})
+
+            serializer = EmailValidationSerializer(
+                data={"email": target_email}, context={"user": request.user}
+            )
             if not serializer.is_valid():
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
-                
+
             from apps.account.email import send_otp
+
             success, error = send_otp(target_email, request.user)
             if error:
                 return Response(
@@ -4268,10 +4757,18 @@ class OrganizationEmailUpdateView(APIView):
             from apps.account.models import OTP
             from django.utils import timezone
             from datetime import timedelta
-            user_otp = OTP.objects.filter(user=request.user).order_by("created_at").last()
-            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(minutes=5):
+
+            user_otp = (
+                OTP.objects.filter(user=request.user).order_by("created_at").last()
+            )
+            if not user_otp or (timezone.now() - user_otp.created_at) > timedelta(
+                minutes=5
+            ):
                 return Response(
-                    {"error": "OTP expired. Please request a new code.", "otp_required": True},
+                    {
+                        "error": "OTP expired. Please request a new code.",
+                        "otp_required": True,
+                    },
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             if str(user_otp.otp) != str(otp):
@@ -4285,12 +4782,21 @@ class OrganizationEmailUpdateView(APIView):
 
             if organization.is_default and not request.user.email:
                 from apps.account.models import User
-                if not User.objects.filter(email__iexact=new_email).exclude(id=request.user.id).exists():
+
+                if (
+                    not User.objects.filter(email__iexact=new_email)
+                    .exclude(id=request.user.id)
+                    .exists()
+                ):
                     request.user.email = new_email
                     request.user.save(update_fields=["email"])
 
             return Response(
-                {"message": "Email verified and updated successfully", "is_verified": True, "email": new_email},
+                {
+                    "message": "Email verified and updated successfully",
+                    "is_verified": True,
+                    "email": new_email,
+                },
                 status=status.HTTP_200_OK,
             )
 
@@ -4304,10 +4810,16 @@ class ClientReportAPIView(APIView):
             generate_client_report_pdf,
         )
 
-        client_id = request.query_params.get("client") or request.query_params.get("client_id")
+        client_id = request.query_params.get("client") or request.query_params.get(
+            "client_id"
+        )
         start_date = request.query_params.get("start_date")
         end_date = request.query_params.get("end_date")
-        export_format = (request.query_params.get("export") or request.query_params.get("format") or "json").lower()
+        export_format = (
+            request.query_params.get("export")
+            or request.query_params.get("format")
+            or "json"
+        ).lower()
 
         active_org = get_active_organization(request.user, request=request)
         org_filter = Q(organization=active_org) if active_org else Q(user=request.user)
@@ -4378,46 +4890,64 @@ class ClientReportAPIView(APIView):
 
             products = []
             for p in inv.products.all():
-                products.append({
-                    "product_name": p.product.name if p.product else "N/A",
-                    "quantity": p.quantity,
-                    "rate": p.rate,
-                    "row_total": p.row_total,
-                })
+                products.append(
+                    {
+                        "product_name": p.product.name if p.product else "N/A",
+                        "quantity": p.quantity,
+                        "rate": p.rate,
+                        "row_total": p.row_total,
+                    }
+                )
 
-            invoices_data.append({
-                "id": inv.id,
-                "bill_number": inv.bill_number,
-                "date": inv_date_str,
-                "bs_date": str(inv.bs_date or ""),
-                "client_name": inv.client.client_name if inv.client else (inv.retailer_name or "N/A"),
-                "total_amount": tot,
-                "total_paid_amount": paid,
-                "due_amount": due,
-                "payment_terms": inv.payment_terms or "-",
-                "invoice_status": inv.invoice_status or "-",
-                "products": products,
-            })
+            invoices_data.append(
+                {
+                    "id": inv.id,
+                    "bill_number": inv.bill_number,
+                    "date": inv_date_str,
+                    "bs_date": str(inv.bs_date or ""),
+                    "client_name": inv.client.client_name
+                    if inv.client
+                    else (inv.retailer_name or "N/A"),
+                    "total_amount": tot,
+                    "total_paid_amount": paid,
+                    "due_amount": due,
+                    "payment_terms": inv.payment_terms or "-",
+                    "invoice_status": inv.invoice_status or "-",
+                    "products": products,
+                }
+            )
 
         # Fetch payments associated with filtered invoices
         invoice_ids = [inv["id"] for inv in invoices_data]
-        payments_qs = Payment.objects.filter(invoice_id__in=invoice_ids).select_related("invoice").order_by("-payment_date")
+        payments_qs = (
+            Payment.objects.filter(invoice_id__in=invoice_ids)
+            .select_related("invoice")
+            .order_by("-payment_date")
+        )
 
         payments_data = []
         for pay in payments_qs:
-            p_date = pay.payment_date.strftime("%Y-%m-%d %H:%M") if pay.payment_date else ""
-            payments_data.append({
-                "id": pay.id,
-                "invoice_bill_number": pay.invoice.bill_number if pay.invoice else "-",
-                "payment_date": p_date,
-                "amount_paid": float(pay.amount_paid or 0.0),
-                "payment_method": pay.payment_method or "-",
-                "payment_status": pay.payment_status or "-",
-                "remarks": pay.remarks or "",
-            })
+            p_date = (
+                pay.payment_date.strftime("%Y-%m-%d %H:%M") if pay.payment_date else ""
+            )
+            payments_data.append(
+                {
+                    "id": pay.id,
+                    "invoice_bill_number": pay.invoice.bill_number
+                    if pay.invoice
+                    else "-",
+                    "payment_date": p_date,
+                    "amount_paid": float(pay.amount_paid or 0.0),
+                    "payment_method": pay.payment_method or "-",
+                    "payment_status": pay.payment_status or "-",
+                    "remarks": pay.remarks or "",
+                }
+            )
 
         # Fetch Credit Notes (Sales Returns)
-        credit_notes_qs = CreditNote.objects.filter(org_filter).select_related("client", "invoice")
+        credit_notes_qs = CreditNote.objects.filter(org_filter).select_related(
+            "client", "invoice"
+        )
         if client_id and str(client_id).lower() not in ["all", "null", "undefined", ""]:
             credit_notes_qs = credit_notes_qs.filter(client_id=client_id)
 
@@ -4445,16 +4975,20 @@ class ClientReportAPIView(APIView):
                 total_credit_notes += cn_amt
 
             cn_date_str = cn.date_issued.strftime("%Y-%m-%d") if cn.date_issued else ""
-            credit_notes_data.append({
-                "id": cn.id,
-                "credit_note_no": cn.credit_note_no,
-                "date_issued": cn_date_str,
-                "invoice_bill_number": cn.invoice.bill_number if cn.invoice else "-",
-                "client_name": cn.client.client_name if cn.client else "N/A",
-                "total_amount": cn_amt,
-                "reason": cn.reason or "",
-                "status": cn.status or "issued",
-            })
+            credit_notes_data.append(
+                {
+                    "id": cn.id,
+                    "credit_note_no": cn.credit_note_no,
+                    "date_issued": cn_date_str,
+                    "invoice_bill_number": cn.invoice.bill_number
+                    if cn.invoice
+                    else "-",
+                    "client_name": cn.client.client_name if cn.client else "N/A",
+                    "total_amount": cn_amt,
+                    "reason": cn.reason or "",
+                    "status": cn.status or "issued",
+                }
+            )
 
         net_sales = total_sales - total_credit_notes
         org_name = active_org.organization_name if active_org else "My Business"
@@ -4484,14 +5018,17 @@ class ClientReportAPIView(APIView):
                 excel_bytes,
                 content_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
             )
-            response["Content-Disposition"] = f'attachment; filename="Client_Report_{start_date or "all"}_to_{end_date or "all"}.xlsx"'
+            response["Content-Disposition"] = (
+                f'attachment; filename="Client_Report_{start_date or "all"}_to_{end_date or "all"}.xlsx"'
+            )
             return response
 
         elif export_format == "pdf":
             pdf_bytes = generate_client_report_pdf(report_data)
             response = HttpResponse(pdf_bytes, content_type="application/pdf")
-            response["Content-Disposition"] = f'attachment; filename="Client_Report_{start_date or "all"}_to_{end_date or "all"}.pdf"'
+            response["Content-Disposition"] = (
+                f'attachment; filename="Client_Report_{start_date or "all"}_to_{end_date or "all"}.pdf"'
+            )
             return response
 
         return Response(report_data, status=status.HTTP_200_OK)
-

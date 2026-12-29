@@ -1813,6 +1813,12 @@ class AiBillScanView(APIView):
     throttle_classes = [AiBillScanThrottle]
 
     def post(self, request):
+        if not (request.user.is_active and (request.user.is_staff or request.user.is_superuser)):
+            return Response(
+                {"error": "AI bill scanning is restricted to admin users."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
         from apps.account.ai_bill_scanner import (
             VALID_SCAN_MODES,
             AiScannerConfigError,
@@ -1826,6 +1832,7 @@ class AiBillScanView(APIView):
             postprocess_expense_scan,
             postprocess_invoice_scan,
             postprocess_purchase_scan,
+            validate_image_magic_bytes,
         )
 
         mode = str(request.data.get("mode") or "invoice").strip().lower()
@@ -1840,6 +1847,7 @@ class AiBillScanView(APIView):
                 image_file=request.FILES.get("image"),
                 image_data_url=request.data.get("image"),
             )
+            validate_image_magic_bytes(raw_bytes)
         except AiScannerValidationError as exc:
             return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
@@ -1908,6 +1916,265 @@ class AiBillScanView(APIView):
             return Response(
                 {"error": str(exc)},
                 status=status.HTTP_502_BAD_GATEWAY,
+            )
+
+
+class AiAssistantView(APIView):
+    """
+    Admin-only AI Assistant endpoint for Dashboard & Mobile Nav AI Bot.
+    - Optimized single-pass Vision call for bill/receipt classification + extraction (2x faster).
+    - Short-TTL response cache for repeated text questions.
+    - Defense-in-depth: strict admin check, magic-byte image validation, prompt-injection delimiters,
+      route allow-list, audit logging, and generic client error responses.
+    """
+
+    permission_classes = [IsAuthenticated]
+    throttle_classes = [AiBillScanThrottle]
+
+    def post(self, request):
+        if not (request.user.is_active and (request.user.is_staff or request.user.is_superuser)):
+            return Response(
+                {"error": "AI Assistant is restricted to admin users."},
+                status=status.HTTP_403_FORBIDDEN,
+            )
+
+        import logging
+        import re
+        import time
+
+        from apps.account.ai_bill_scanner import (
+            AiScannerConfigError,
+            AiScannerProviderError,
+            AiScannerValidationError,
+            build_assistant_chat_prompt,
+            build_unified_assistant_scan_prompt,
+            call_text_ai,
+            call_vision_ai,
+            decode_and_validate_scan_image,
+            make_ai_chat_cache_key,
+            postprocess_expense_scan,
+            postprocess_invoice_scan,
+            postprocess_purchase_scan,
+            sanitize_user_prompt_text,
+            validate_image_magic_bytes,
+        )
+        from apps.core.cache import safe_cache_get, safe_cache_set
+
+        ai_logger = logging.getLogger("apps.account.ai")
+        started_at = time.monotonic()
+
+        message = sanitize_user_prompt_text(request.data.get("message") or "", max_len=800)
+        app_mode = str(request.data.get("app_mode") or "BUSINESS").strip().upper()
+        if app_mode not in ("BUSINESS", "RESTAURANT", "FAMILY", "FRIEND", "TOURISM"):
+            app_mode = "BUSINESS"
+        has_image = bool(request.FILES.get("image") or request.data.get("image"))
+
+        if not message and not has_image:
+            return Response(
+                {"error": "Please enter a message or attach a bill/receipt image."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            # 1. Single-pass Vision classification + extraction (1 Gemini call instead of 2)
+            if has_image:
+                raw_bytes, mime = decode_and_validate_scan_image(
+                    image_file=request.FILES.get("image"),
+                    image_data_url=request.data.get("image"),
+                )
+                validate_image_magic_bytes(raw_bytes)
+
+                org = get_active_organization(request.user, request=request)
+                from apps.organization.expense.models import Category
+                from apps.organization.purchase.models import Product as PurchaseProduct, Supplier
+                from apps.organization.sales.models import Client, Product
+
+                products = list(
+                    (
+                        Product.objects.filter(organization=org, status=True)
+                        if org
+                        else Product.objects.filter(user=request.user, status=True)
+                    )
+                    .order_by("-created_at")
+                    .values("id", "name", "brand", "size", "rate", "is_vatable", "vat_rate")[:120]
+                )
+                clients = list(
+                    (
+                        Client.objects.filter(organization=org)
+                        if org
+                        else Client.objects.filter(user=request.user)
+                    )
+                    .order_by("-created_at")
+                    .values("id", "client_name", "pan_number", "vat_number", "contact_no", "address_line_1")[:80]
+                )
+                suppliers = list(
+                    (
+                        Supplier.objects.filter(organization=org)
+                        if org
+                        else Supplier.objects.filter(user=request.user)
+                    )
+                    .order_by("-created_at")
+                    .values("id", "supplier_name")[:80]
+                )
+                p_products = list(
+                    (
+                        PurchaseProduct.objects.filter(organization=org)
+                        if org
+                        else PurchaseProduct.objects.filter(user=request.user)
+                    )
+                    .order_by("-id")
+                    .values("id", "name", "brand", "size", "rate")[:120]
+                )
+                categories = list(Category.objects.all().order_by("name").values("id", "name")[:60])
+
+                prompt = build_unified_assistant_scan_prompt(
+                    products=products,
+                    clients=clients,
+                    suppliers=suppliers,
+                    categories=categories,
+                )
+                ai_raw = call_vision_ai(raw_bytes, mime, prompt)
+                detected_type = str(ai_raw.get("detected_type") or "invoice").strip().lower()
+                if detected_type not in ("invoice", "business_expense", "purchase"):
+                    detected_type = "invoice"
+
+                if detected_type == "invoice":
+                    scan_result = postprocess_invoice_scan(
+                        ai_raw, products, clients, mode_label="invoice"
+                    )
+                    default_question = (
+                        "This looks like a Sales Invoice bill. Is this an Invoice? "
+                        "Everything is extracted and ready to create!"
+                    )
+                elif detected_type == "purchase":
+                    scan_result = postprocess_purchase_scan(ai_raw, p_products, suppliers)
+                    default_question = (
+                        "This looks like a Supplier Purchase bill. Would you like to record it as a Purchase?"
+                    )
+                else:
+                    scan_result = postprocess_expense_scan("business_expense", ai_raw, categories)
+                    default_question = (
+                        "This looks like an Expense receipt. Should I add it as an Expense for you?"
+                    )
+
+                summary = sanitize_user_prompt_text(ai_raw.get("summary") or "", max_len=240)
+                question = sanitize_user_prompt_text(
+                    ai_raw.get("question") or default_question, max_len=260
+                )
+                reply_text = f"{summary}\n{question}" if summary else question
+
+                ai_logger.info(
+                    "ai_assistant_scan user_id=%s org_id=%s type=%s ms=%d",
+                    request.user.id,
+                    getattr(org, "id", None),
+                    detected_type,
+                    int((time.monotonic() - started_at) * 1000),
+                )
+                return Response(
+                    {
+                        "reply": reply_text,
+                        "detected_type": detected_type,
+                        "scan_result": scan_result,
+                        "suggested_actions": [],
+                    },
+                    status=status.HTTP_200_OK,
+                )
+
+            # 2. Cached Text Chat
+            cache_key = make_ai_chat_cache_key(app_mode, message)
+            cached = safe_cache_get(cache_key)
+            if isinstance(cached, dict):
+                return Response(cached, status=status.HTTP_200_OK)
+
+            ai_json = call_text_ai(build_assistant_chat_prompt(message, app_mode=app_mode))
+            reply = sanitize_user_prompt_text(
+                ai_json.get("reply") or "I'm here to help you navigate Record Invoice!",
+                max_len=600,
+            )
+            raw_actions = ai_json.get("suggested_actions") or []
+            allowed_routes = {
+                "/sales/create",
+                "/sales/list",
+                "/sales/products",
+                "/sales/createProduct",
+                "/sales/clients",
+                "/sales/createClient",
+                "/orders/create",
+                "/purchase/create",
+                "/expense/create",
+                "/expense/list",
+                "/quotation/create/",
+                "/finance/cash-flow",
+                "/settings",
+            }
+            safe_actions = []
+            if isinstance(raw_actions, list):
+                for act in raw_actions[:4]:
+                    if isinstance(act, dict) and act.get("route") in allowed_routes:
+                        safe_actions.append(
+                            {
+                                "label": sanitize_user_prompt_text(act.get("label") or "Open", 40),
+                                "route": str(act["route"]),
+                                "icon": re.sub(
+                                    r"[^a-z0-9_]", "", str(act.get("icon") or "arrow_forward")
+                                )[:30]
+                                or "arrow_forward",
+                            }
+                        )
+
+            quick_expense = ai_json.get("quick_expense")
+            if isinstance(quick_expense, dict) and quick_expense.get("amount"):
+                try:
+                    amt = float(quick_expense.get("amount"))
+                    quick_expense = (
+                        {
+                            "title": sanitize_user_prompt_text(quick_expense.get("title") or "Expense", 120),
+                            "amount": round(amt, 2),
+                            "category_name": sanitize_user_prompt_text(
+                                quick_expense.get("category_name") or "Others", 60
+                            ),
+                            "remarks": sanitize_user_prompt_text(quick_expense.get("remarks") or "", 240),
+                        }
+                        if amt > 0
+                        else None
+                    )
+                except (TypeError, ValueError):
+                    quick_expense = None
+            else:
+                quick_expense = None
+
+            response_payload = {
+                "reply": reply,
+                "detected_type": "business_expense" if quick_expense else None,
+                "quick_expense": quick_expense,
+                "suggested_actions": safe_actions,
+            }
+            # Cache pure Q&A responses for 5 minutes
+            if quick_expense is None:
+                safe_cache_set(cache_key, response_payload, timeout=300)
+
+            ai_logger.info(
+                "ai_assistant_chat user_id=%s mode=%s ms=%d",
+                request.user.id,
+                app_mode,
+                int((time.monotonic() - started_at) * 1000),
+            )
+            return Response(response_payload, status=status.HTTP_200_OK)
+
+        except AiScannerValidationError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        except AiScannerConfigError as exc:
+            return Response(
+                {"error": str(exc), "code": "AI_KEY_MISSING"},
+                status=status.HTTP_503_SERVICE_UNAVAILABLE,
+            )
+        except AiScannerProviderError as exc:
+            return Response({"error": str(exc)}, status=status.HTTP_502_BAD_GATEWAY)
+        except Exception:
+            ai_logger.exception("Unhandled AI Assistant error for user_id=%s", request.user.id)
+            return Response(
+                {"error": "Unable to process AI request right now. Please try again."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
 
