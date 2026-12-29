@@ -949,6 +949,11 @@ class ProductQRView(APIView):
         next_version = (latest_existing.version + 1) if latest_existing else 1
 
         # Resolve snapshot fields (use supplied values if provided, else current Product/Org fields)
+        product_name_val = (
+            self._clean_text(data.get("product_name"), 255)
+            if "product_name" in data
+            else None
+        ) or product.name
         mrp_val = self._clean_float(data.get("mrp")) if "mrp" in data else product.mrp
         size_val = self._clean_text(data.get("size"), 50) if "size" in data else product.size
         color_val = self._clean_text(data.get("color"), 100) if "color" in data else product.color
@@ -1029,7 +1034,7 @@ class ProductQRView(APIView):
                 organization=org,
                 version=next_version,
                 is_active=True,
-                product_name=product.name,
+                product_name=product_name_val,
                 brand=brand_val,
                 mrp=mrp_val,
                 rate=product.rate,
