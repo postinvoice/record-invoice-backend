@@ -52,6 +52,7 @@ class ProductQRSerializer(serializers.ModelSerializer):
             "ingredients",
             "description",
             "where_to_buy",
+            "extra_attributes",
             "batch_note",
             "company_name",
             "company_address",
@@ -83,6 +84,23 @@ class ProductSerializer(serializers.ModelSerializer):
         if value is not None and value < 0:
             raise serializers.ValidationError("MRP cannot be negative.")
         return value
+
+    def validate_extra_attributes(self, value):
+        if value is None:
+            return {}
+        if not isinstance(value, dict):
+            raise serializers.ValidationError("extra_attributes must be an object.")
+        if len(value) > 30:
+            raise serializers.ValidationError("Maximum 30 custom attributes allowed.")
+        cleaned = {}
+        for k, v in value.items():
+            key = str(k).strip()[:64]
+            if not key or v is None:
+                continue
+            val_str = str(v).strip()[:300]
+            if val_str:
+                cleaned[key] = val_str
+        return cleaned
 
     def validate_vat_rate(self, value):
         if value is not None and (value < 0 or value > 100):

@@ -95,6 +95,8 @@ class User(AbstractBaseUser):
         ("Clothing", "Clothing"),
         ("Food/Grains", "Food / Grains"),
         ("Clothing/Dress", "Clothing / Dress"),
+        ("Electronics / Gadgets", "Electronics / Gadgets"),
+        ("Cosmetics / Pharmacy", "Cosmetics / Pharmacy"),
         ("General Retail", "General Retail"),
         ("Services", "Services"),
         ("Other", "Other"),

@@ -973,6 +973,18 @@ class ProductQRView(APIView):
             if "where_to_buy" in data
             else product.where_to_buy
         )
+        raw_extra = (
+            data.get("extra_attributes")
+            if "extra_attributes" in data
+            else (product.extra_attributes or {})
+        )
+        extra_attrs_val = {}
+        if isinstance(raw_extra, dict):
+            for k, v in list(raw_extra.items())[:30]:
+                key = str(k).strip()[:64]
+                val_str = str(v or "").strip()[:300]
+                if key and val_str:
+                    extra_attrs_val[key] = val_str
         batch_note_val = self._clean_text(data.get("batch_note"), 255)
 
         company_name_val = (
@@ -1027,6 +1039,7 @@ class ProductQRView(APIView):
                 ingredients=ingredients_val,
                 description=description_val,
                 where_to_buy=where_to_buy_val,
+                extra_attributes=extra_attrs_val,
                 batch_note=batch_note_val,
                 company_name=company_name_val,
                 company_address=company_address_val,
@@ -1045,6 +1058,7 @@ class ProductQRView(APIView):
                 ("ingredients", ingredients_val),
                 ("description", description_val),
                 ("where_to_buy", where_to_buy_val),
+                ("extra_attributes", extra_attrs_val),
             ]:
                 if field_name in data and getattr(product, field_name) != field_val:
                     setattr(product, field_name, field_val)

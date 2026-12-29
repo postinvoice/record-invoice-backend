@@ -93,8 +93,8 @@ class Product(models.Model):
     )
     # Slave Model
     name = models.CharField(max_length=255)
-    brand = models.CharField(max_length=25, null=True, blank=True)
-    size = models.CharField(max_length=10, null=True, blank=True)
+    brand = models.CharField(max_length=100, null=True, blank=True)
+    size = models.CharField(max_length=60, null=True, blank=True)
     color = models.CharField(max_length=100, null=True, blank=True)
     rate = models.FloatField(
         default=0.0,
@@ -127,6 +127,11 @@ class Product(models.Model):
         null=True,
         blank=True,
         help_text="Where customers can purchase this product (outlets, stores, website).",
+    )
+    extra_attributes = models.JSONField(
+        default=dict,
+        blank=True,
+        help_text="Category-specific product attributes (e.g. fabric, battery, warranty, allergens).",
     )
     is_vatable = models.BooleanField(
         default=False,
@@ -211,12 +216,13 @@ class ProductQR(models.Model):
     brand = models.CharField(max_length=100, null=True, blank=True)
     mrp = models.FloatField(null=True, blank=True)
     rate = models.FloatField(null=True, blank=True)
-    size = models.CharField(max_length=50, null=True, blank=True)
+    size = models.CharField(max_length=60, null=True, blank=True)
     color = models.CharField(max_length=100, null=True, blank=True)
     net_weight = models.CharField(max_length=50, null=True, blank=True)
     ingredients = models.TextField(null=True, blank=True)
     description = models.TextField(null=True, blank=True)
     where_to_buy = models.TextField(null=True, blank=True)
+    extra_attributes = models.JSONField(default=dict, blank=True)
     batch_note = models.CharField(max_length=255, null=True, blank=True)
 
     # Frozen company / manufacturer snapshot at QR generation time
