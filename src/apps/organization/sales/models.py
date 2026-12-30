@@ -102,6 +102,12 @@ class Product(models.Model):
         blank=True,
         help_text="Default selling price / rate per unit.",
     )
+    purchase_rate = models.FloatField(
+        default=0.0,
+        null=True,
+        blank=True,
+        help_text="Default purchase / cost price per unit (used in Department Store unified catalog).",
+    )
     mrp = models.FloatField(
         null=True,
         blank=True,
@@ -789,3 +795,153 @@ class Support(models.Model):
     class Meta:
         db_table = '"sales_data"."support"'
         verbose_name = "Support Client"
+
+
+# ---------------------------------------------------------------------------
+# Warehouse & Stall QR Inventory Tracking System
+# ---------------------------------------------------------------------------
+
+
+class WarehouseStall(models.Model):
+    """Physical stall / rack / bay / store shelf where manufactured or purchased products are stored."""
+
+    LOCATION_TYPE_CHOICES = [
+        ("WAREHOUSE", "Warehouse"),
+        ("STORE", "Store / Showroom"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="warehouse_stalls",
+    )
+    organization = models.ForeignKey(
+        "account.Organization",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="warehouse_stalls",
+    )
+    name = models.CharField(max_length=120)
+    code = models.CharField(max_length=40, blank=True, default="")
+    zone = models.CharField(max_length=80, blank=True, default="")
+    location_type = models.CharField(
+        max_length=20, choices=LOCATION_TYPE_CHOICES, default="WAREHOUSE"
+    )
+    capacity = models.PositiveIntegerField(null=True, blank=True)
+    notes = models.TextField(blank=True, default="")
+    is_active = models.BooleanField(default=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"sales_data"."warehouse_stall"'
+        ordering = ["location_type", "name"]
+        verbose_name = "Warehouse Stall"
+
+    def __str__(self):
+        return f"{self.name} ({self.code or self.location_type})"
+
+
+class InventoryStock(models.Model):
+    """Live stock count of a product inside a specific warehouse/store stall."""
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.CASCADE,
+        related_name="inventory_stocks",
+    )
+    organization = models.ForeignKey(
+        "account.Organization",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="inventory_stocks",
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="inventory_stocks",
+    )
+    stall = models.ForeignKey(
+        WarehouseStall,
+        on_delete=models.CASCADE,
+        related_name="stocks",
+    )
+    quantity = models.DecimalField(max_digits=12, decimal_places=2, default=0)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        db_table = '"sales_data"."inventory_stock"'
+        constraints = [
+            models.UniqueConstraint(
+                fields=["organization", "product", "stall"],
+                name="unique_org_product_stall_stock",
+            )
+        ]
+        ordering = ["-updated_at"]
+
+    def __str__(self):
+        return f"{self.product.name} @ {self.stall.name}: {self.quantity}"
+
+
+class InventoryMovement(models.Model):
+    """Immutable QR scan / manual audit log of every stock IN, OUT, or TRANSFER event."""
+
+    MOVEMENT_TYPE_CHOICES = [
+        ("IN", "Stock In"),
+        ("OUT", "Stock Out"),
+        ("TRANSFER", "Transfer"),
+    ]
+    SOURCE_CHOICES = [
+        ("QR_SCAN", "QR Scanner"),
+        ("MANUAL", "Manual Entry"),
+    ]
+
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="inventory_movements",
+    )
+    organization = models.ForeignKey(
+        "account.Organization",
+        on_delete=models.CASCADE,
+        null=True,
+        blank=True,
+        related_name="inventory_movements",
+    )
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name="inventory_movements",
+    )
+    stall = models.ForeignKey(
+        WarehouseStall,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="movements",
+    )
+    to_stall = models.ForeignKey(
+        WarehouseStall,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="incoming_transfers",
+    )
+    movement_type = models.CharField(max_length=16, choices=MOVEMENT_TYPE_CHOICES)
+    quantity = models.DecimalField(max_digits=12, decimal_places=2, default=1)
+    scanned_qr_code = models.CharField(max_length=200, blank=True, default="")
+    source = models.CharField(max_length=20, choices=SOURCE_CHOICES, default="QR_SCAN")
+    reference = models.CharField(max_length=120, blank=True, default="")
+    remarks = models.CharField(max_length=255, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = '"sales_data"."inventory_movement"'
+        ordering = ["-created_at", "-id"]
+
+    def __str__(self):
+        return f"{self.movement_type} {self.quantity} x {self.product.name}"

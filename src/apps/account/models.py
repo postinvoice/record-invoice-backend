@@ -86,6 +86,7 @@ class OTP(models.Model):
 class User(AbstractBaseUser):
     BUSINESS_CATEGORY_CHOICES = [
         ("Manufacturing / Production", "Manufacturing / Production"),
+        ("Department Store", "Department Store"),
         ("Wholesale / Distribution", "Wholesale / Distribution"),
         ("Restaurant / Cafe", "Restaurant / Cafe"),
         ("Hotel / Lodge", "Hotel / Lodge"),

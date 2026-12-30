@@ -30,6 +30,10 @@ from apps.organization.sales.views import (
     OrganizationSetPinView,
     OrganizationEmailUpdateView,
     ClientReportAPIView,
+    WarehouseStallView,
+    InventorySummaryView,
+    InventoryScanView,
+    InventoryMovementsView,
 )
 
 router = DefaultRouter()
@@ -87,4 +91,11 @@ urlpatterns = [
     path("organization/<int:pk>/delete/", OrganizationArchiveView.as_view()),
     path("organization/<int:pk>/set-pin/", OrganizationSetPinView.as_view()),
     path("organization/<int:pk>/email/", OrganizationEmailUpdateView.as_view()),
+
+    # Warehouse & Stall QR Inventory Tracking
+    path("inventory/summary/", InventorySummaryView.as_view(), name="inventory-summary"),
+    path("inventory/stalls/", WarehouseStallView.as_view(), name="inventory-stalls"),
+    path("inventory/stalls/<int:pk>/", WarehouseStallView.as_view(), name="inventory-stall-detail"),
+    path("inventory/scan/", InventoryScanView.as_view(), name="inventory-scan"),
+    path("inventory/movements/", InventoryMovementsView.as_view(), name="inventory-movements"),
 ]

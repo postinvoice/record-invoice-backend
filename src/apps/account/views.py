@@ -1822,9 +1822,9 @@ class AiBillScanView(APIView):
     throttle_classes = [AiBillScanThrottle]
 
     def post(self, request):
-        if not (request.user.is_active and (request.user.is_staff or request.user.is_superuser)):
+        if not request.user.is_active:
             return Response(
-                {"error": "AI bill scanning is restricted to admin users."},
+                {"error": "Your account is inactive."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -2043,29 +2043,43 @@ class AiAssistantView(APIView):
                     clients=clients,
                     suppliers=suppliers,
                     categories=categories,
+                    app_mode=app_mode,
                 )
                 ai_raw = call_vision_ai(raw_bytes, mime, prompt)
-                detected_type = str(ai_raw.get("detected_type") or "invoice").strip().lower()
-                if detected_type not in ("invoice", "business_expense", "purchase"):
-                    detected_type = "invoice"
+                detected_type = str(ai_raw.get("detected_type") or "").strip().lower()
+                if app_mode == "FAMILY":
+                    detected_type = "family_expense"
+                elif app_mode == "FRIEND":
+                    detected_type = "friend_expense"
+                elif detected_type not in ("invoice", "business_expense", "purchase"):
+                    detected_type = "business_expense"
 
                 if detected_type == "invoice":
                     scan_result = postprocess_invoice_scan(
                         ai_raw, products, clients, mode_label="invoice"
                     )
                     default_question = (
-                        "This looks like a Sales Invoice bill. Is this an Invoice? "
-                        "Everything is extracted and ready to create!"
+                        "This looks like a Sales Invoice bill. Review and create this Invoice?"
                     )
                 elif detected_type == "purchase":
                     scan_result = postprocess_purchase_scan(ai_raw, p_products, suppliers)
                     default_question = (
-                        "This looks like a Supplier Purchase bill. Would you like to record it as a Purchase?"
+                        "This looks like a Supplier Purchase bill. Review and record this Purchase?"
+                    )
+                elif detected_type == "family_expense":
+                    scan_result = postprocess_expense_scan("family_expense", ai_raw, categories)
+                    default_question = (
+                        "Family expense details are ready from your screenshot/receipt. Review & submit?"
+                    )
+                elif detected_type == "friend_expense":
+                    scan_result = postprocess_expense_scan("friend_expense", ai_raw, categories)
+                    default_question = (
+                        "Friends expense details are ready from your screenshot/receipt. Review & submit?"
                     )
                 else:
                     scan_result = postprocess_expense_scan("business_expense", ai_raw, categories)
                     default_question = (
-                        "This looks like an Expense receipt. Should I add it as an Expense for you?"
+                        "Expense details are ready from your screenshot/receipt. Review & submit?"
                     )
 
                 summary = sanitize_user_prompt_text(ai_raw.get("summary") or "", max_len=240)

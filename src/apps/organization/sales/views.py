@@ -761,13 +761,60 @@ class ProductView(APIView):
                 # Raised NotFound exception when the product does not exist
                 raise NotFound("Product Not Found")
 
+    def _sync_department_store_purchase_products(self, products, user, active_org):
+        """
+        In Department Store mode, Purchase Products and Sales Products share the same
+        catalog with different purchase_rate (cost price) and rate (selling price).
+        Auto-sync each saved sales.Product into purchase.Product using purchase_rate.
+        """
+        if not active_org or (active_org.business_category or "").strip() != "Department Store":
+            return
+        try:
+            from apps.organization.purchase.models import Product as PurchaseProduct
+
+            for sp in products:
+                purchase_price = float(sp.purchase_rate or 0.0)
+                existing = PurchaseProduct.objects.filter(
+                    organization=active_org, name__iexact=sp.name
+                ).first()
+                if existing:
+                    existing.brand = sp.brand
+                    existing.size = (sp.size or "")[:50] or None
+                    existing.color = sp.color
+                    existing.rate = purchase_price
+                    existing.description = sp.description
+                    existing.is_vatable = bool(sp.is_vatable)
+                    existing.vat_rate = float(sp.vat_rate or 13.0)
+                    existing.save()
+                else:
+                    PurchaseProduct.objects.create(
+                        user=user,
+                        organization=active_org,
+                        name=sp.name[:200],
+                        brand=sp.brand,
+                        size=(sp.size or "")[:50] or None,
+                        color=sp.color,
+                        rate=purchase_price,
+                        description=sp.description,
+                        is_vatable=bool(sp.is_vatable),
+                        vat_rate=float(sp.vat_rate or 13.0),
+                    )
+            bump_cache_version(
+                "purchase_products", get_org_or_user_scope(user, active_org)
+            )
+        except Exception:
+            pass
+
     def post(self, request):
         serializer = ProductSerializer(data=request.data, many=True)
         if serializer.is_valid():
             try:
                 active_org = get_active_organization(request.user, request=request)
                 with transaction.atomic():
-                    serializer.save(user=request.user, organization=active_org)
+                    saved_products = serializer.save(user=request.user, organization=active_org)
+                    self._sync_department_store_purchase_products(
+                        saved_products, request.user, active_org
+                    )
                 bump_cache_version(
                     "sales_products", get_org_or_user_scope(request.user, active_org)
                 )
@@ -793,7 +840,10 @@ class ProductView(APIView):
             product = Product.objects.get(id=pk, user=request.user)
         serializer = ProductSerializer(product, data=request.data, partial=True)
         serializer.is_valid(raise_exception=True)
-        serializer.save(user=request.user)
+        updated_product = serializer.save(user=request.user)
+        self._sync_department_store_purchase_products(
+            [updated_product], request.user, active_org
+        )
         bump_cache_version(
             "sales_products", get_org_or_user_scope(request.user, active_org)
         )
@@ -5051,3 +5101,571 @@ class ClientReportAPIView(APIView):
             return response
 
         return Response(report_data, status=status.HTTP_200_OK)
+
+
+# ---------------------------------------------------------------------------
+# Warehouse & Stall QR Inventory Tracking Views
+# ---------------------------------------------------------------------------
+
+
+def _extract_qr_token_from_scan(raw_code: str) -> str:
+    """Extract clean qr_token from either a full product QR URL (.../p/<token>) or raw token."""
+    cleaned = str(raw_code or "").strip()
+    if not cleaned:
+        return ""
+    if "/p/" in cleaned:
+        token = cleaned.split("/p/")[-1].split("?")[0].split("#")[0].strip("/")
+        return token
+    return cleaned
+
+
+class WarehouseStallView(APIView):
+    """GET/POST/PATCH/DELETE warehouse & store stalls for the active organization."""
+
+    permission_classes = [IsAuthenticated]
+
+    def _scope_qs(self, request):
+        from apps.organization.sales.models import WarehouseStall
+
+        active_org = get_active_organization(request.user, request=request)
+        qs = (
+            WarehouseStall.objects.filter(organization=active_org)
+            if active_org
+            else WarehouseStall.objects.filter(user=request.user)
+        )
+        return qs, active_org
+
+    def get(self, request, pk=None):
+        from django.db.models import Count, Q, Sum
+
+        qs, _ = self._scope_qs(request)
+        if pk:
+            stall = qs.filter(pk=pk).first()
+            if not stall:
+                return Response({"error": "Stall not found."}, status=status.HTTP_404_NOT_FOUND)
+            stocks = list(
+                stall.stocks.filter(quantity__gt=0)
+                .select_related("product")
+                .values(
+                    "id",
+                    "product_id",
+                    "product__name",
+                    "product__brand",
+                    "product__size",
+                    "quantity",
+                    "updated_at",
+                )
+            )
+            return Response(
+                {
+                    "id": stall.id,
+                    "name": stall.name,
+                    "code": stall.code,
+                    "zone": stall.zone,
+                    "location_type": stall.location_type,
+                    "capacity": stall.capacity,
+                    "notes": stall.notes,
+                    "is_active": stall.is_active,
+                    "stocks": stocks,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        stalls = qs.annotate(
+            total_units=Sum("stocks__quantity"),
+            product_count=Count("stocks", filter=Q(stocks__quantity__gt=0)),
+        )
+        data = [
+            {
+                "id": s.id,
+                "name": s.name,
+                "code": s.code,
+                "zone": s.zone,
+                "location_type": s.location_type,
+                "capacity": s.capacity,
+                "notes": s.notes,
+                "is_active": s.is_active,
+                "total_units": float(s.total_units or 0),
+                "product_count": int(s.product_count or 0),
+                "created_at": s.created_at.isoformat(),
+            }
+            for s in stalls
+        ]
+        return Response(data, status=status.HTTP_200_OK)
+
+    def post(self, request):
+        from apps.organization.sales.models import WarehouseStall
+
+        _, active_org = self._scope_qs(request)
+        name = str(request.data.get("name") or "").strip()[:120]
+        if not name:
+            return Response({"error": "Stall name is required."}, status=status.HTTP_400_BAD_REQUEST)
+        code = str(request.data.get("code") or "").strip().upper()[:40]
+        zone = str(request.data.get("zone") or "").strip()[:80]
+        loc_type = str(request.data.get("location_type") or "WAREHOUSE").strip().upper()
+        if loc_type not in ("WAREHOUSE", "STORE"):
+            loc_type = "WAREHOUSE"
+        raw_cap = request.data.get("capacity")
+        capacity = None
+        if raw_cap not in (None, ""):
+            try:
+                capacity = max(0, int(raw_cap))
+            except (TypeError, ValueError):
+                return Response({"error": "Capacity must be a positive integer."}, status=status.HTTP_400_BAD_REQUEST)
+
+        stall = WarehouseStall.objects.create(
+            user=request.user,
+            organization=active_org,
+            name=name,
+            code=code,
+            zone=zone,
+            location_type=loc_type,
+            capacity=capacity,
+            notes=str(request.data.get("notes") or "").strip()[:500],
+        )
+        return Response(
+            {
+                "id": stall.id,
+                "name": stall.name,
+                "code": stall.code,
+                "zone": stall.zone,
+                "location_type": stall.location_type,
+                "capacity": stall.capacity,
+                "notes": stall.notes,
+                "is_active": stall.is_active,
+                "total_units": 0,
+                "product_count": 0,
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+    def patch(self, request, pk):
+        qs, _ = self._scope_qs(request)
+        stall = qs.filter(pk=pk).first()
+        if not stall:
+            return Response({"error": "Stall not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        if "name" in request.data and str(request.data.get("name") or "").strip():
+            stall.name = str(request.data["name"]).strip()[:120]
+        if "code" in request.data:
+            stall.code = str(request.data.get("code") or "").strip().upper()[:40]
+        if "zone" in request.data:
+            stall.zone = str(request.data.get("zone") or "").strip()[:80]
+        if "location_type" in request.data:
+            lt = str(request.data.get("location_type") or "WAREHOUSE").strip().upper()
+            if lt in ("WAREHOUSE", "STORE"):
+                stall.location_type = lt
+        if "capacity" in request.data:
+            raw_cap = request.data.get("capacity")
+            stall.capacity = int(raw_cap) if raw_cap not in (None, "") else None
+        if "notes" in request.data:
+            stall.notes = str(request.data.get("notes") or "").strip()[:500]
+        if "is_active" in request.data:
+            stall.is_active = bool(request.data.get("is_active"))
+        stall.save()
+        return Response(
+            {
+                "id": stall.id,
+                "name": stall.name,
+                "code": stall.code,
+                "zone": stall.zone,
+                "location_type": stall.location_type,
+                "capacity": stall.capacity,
+                "notes": stall.notes,
+                "is_active": stall.is_active,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+    def delete(self, request, pk):
+        qs, _ = self._scope_qs(request)
+        stall = qs.filter(pk=pk).first()
+        if not stall:
+            return Response({"error": "Stall not found."}, status=status.HTTP_404_NOT_FOUND)
+        if stall.stocks.filter(quantity__gt=0).exists():
+            return Response(
+                {"error": "Cannot delete a stall that still has stock. Move or scan items out first."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        stall.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class InventorySummaryView(APIView):
+    """GET /sales/inventory/summary/ — Live warehouse & store KPIs and per-product stall breakdown."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from django.db.models import Sum
+        from apps.organization.sales.models import (
+            InventoryMovement,
+            InventoryStock,
+            Product,
+            ProductQR,
+            WarehouseStall,
+        )
+
+        active_org = get_active_organization(request.user, request=request)
+        stocks_qs = (
+            InventoryStock.objects.filter(organization=active_org)
+            if active_org
+            else InventoryStock.objects.filter(user=request.user)
+        ).select_related("product", "stall")
+        stalls_qs = (
+            WarehouseStall.objects.filter(organization=active_org, is_active=True)
+            if active_org
+            else WarehouseStall.objects.filter(user=request.user, is_active=True)
+        )
+        movements_qs = (
+            InventoryMovement.objects.filter(organization=active_org)
+            if active_org
+            else InventoryMovement.objects.filter(user=request.user)
+        )
+        products_qs = (
+            Product.objects.filter(organization=active_org, status=True)
+            if active_org
+            else Product.objects.filter(user=request.user, status=True)
+        )
+
+        today = timezone.localdate()
+        today_in = float(
+            movements_qs.filter(movement_type="IN", created_at__date=today).aggregate(
+                total=Sum("quantity")
+            )["total"]
+            or 0
+        )
+        today_out = float(
+            movements_qs.filter(movement_type="OUT", created_at__date=today).aggregate(
+                total=Sum("quantity")
+            )["total"]
+            or 0
+        )
+
+        # Active QR token map per product
+        active_qr_map = {}
+        for qr in ProductQR.objects.filter(
+            product__in=products_qs, is_active=True
+        ).values("product_id", "qr_token"):
+            active_qr_map[qr["product_id"]] = qr["qr_token"]
+
+        product_map = {}
+        for p in products_qs.order_by("name").values("id", "name", "brand", "size", "rate"):
+            product_map[p["id"]] = {
+                "product_id": p["id"],
+                "product_name": p["name"],
+                "brand": p.get("brand") or "",
+                "size": p.get("size") or "",
+                "rate": float(p.get("rate") or 0),
+                "qr_token": active_qr_map.get(p["id"], ""),
+                "warehouse_qty": 0.0,
+                "store_qty": 0.0,
+                "total_qty": 0.0,
+                "stalls": [],
+            }
+
+        total_warehouse = 0.0
+        total_store = 0.0
+        stocked_product_ids = set()
+
+        for st in stocks_qs.filter(quantity__gt=0):
+            qty = float(st.quantity)
+            if st.product_id not in product_map:
+                product_map[st.product_id] = {
+                    "product_id": st.product_id,
+                    "product_name": st.product.name,
+                    "brand": st.product.brand or "",
+                    "size": st.product.size or "",
+                    "rate": float(st.product.rate or 0),
+                    "qr_token": active_qr_map.get(st.product_id, ""),
+                    "warehouse_qty": 0.0,
+                    "store_qty": 0.0,
+                    "total_qty": 0.0,
+                    "stalls": [],
+                }
+            entry = product_map[st.product_id]
+            if st.stall.location_type == "STORE":
+                entry["store_qty"] = round(entry["store_qty"] + qty, 2)
+                total_store += qty
+            else:
+                entry["warehouse_qty"] = round(entry["warehouse_qty"] + qty, 2)
+                total_warehouse += qty
+            entry["total_qty"] = round(entry["total_qty"] + qty, 2)
+            entry["stalls"].append(
+                {
+                    "stall_id": st.stall_id,
+                    "stall_name": st.stall.name,
+                    "stall_code": st.stall.code,
+                    "location_type": st.stall.location_type,
+                    "quantity": round(qty, 2),
+                }
+            )
+            stocked_product_ids.add(st.product_id)
+
+        products_list = sorted(
+            product_map.values(),
+            key=lambda x: (-x["total_qty"], x["product_name"].lower()),
+        )
+
+        return Response(
+            {
+                "summary": {
+                    "total_units_in_warehouse": round(total_warehouse, 2),
+                    "total_units_in_store": round(total_store, 2),
+                    "total_units": round(total_warehouse + total_store, 2),
+                    "distinct_products_stocked": len(stocked_product_ids),
+                    "total_stalls": stalls_qs.count(),
+                    "today_in": round(today_in, 2),
+                    "today_out": round(today_out, 2),
+                },
+                "products": products_list,
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
+class InventoryScanView(APIView):
+    """
+    POST /sales/inventory/scan/
+    Hardware QR scanner or manual stock IN / OUT / TRANSFER endpoint.
+    Resolves scanned QR token (or product_id), updates InventoryStock atomically,
+    and writes an immutable InventoryMovement audit record.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request):
+        from decimal import Decimal, InvalidOperation
+        from django.db import transaction
+        from apps.organization.sales.models import (
+            InventoryMovement,
+            InventoryStock,
+            Product,
+            ProductQR,
+            WarehouseStall,
+        )
+
+        active_org = get_active_organization(request.user, request=request)
+        movement_type = str(request.data.get("movement_type") or "IN").strip().upper()
+        if movement_type not in ("IN", "OUT", "TRANSFER"):
+            return Response(
+                {"error": "movement_type must be IN, OUT, or TRANSFER."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        try:
+            qty = Decimal(str(request.data.get("quantity") or 1))
+        except (InvalidOperation, TypeError, ValueError):
+            return Response({"error": "Invalid quantity."}, status=status.HTTP_400_BAD_REQUEST)
+        if qty <= 0:
+            return Response(
+                {"error": "Quantity must be greater than 0."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        raw_qr = str(request.data.get("qr_code") or "").strip()
+        product_id = request.data.get("product_id")
+        stall_id = request.data.get("stall_id")
+        to_stall_id = request.data.get("to_stall_id")
+        source = "QR_SCAN" if raw_qr else "MANUAL"
+
+        # 1. Resolve Product (org-scoped)
+        products_qs = (
+            Product.objects.filter(organization=active_org)
+            if active_org
+            else Product.objects.filter(user=request.user)
+        )
+        product = None
+        if raw_qr:
+            token = _extract_qr_token_from_scan(raw_qr)
+            qr_obj = (
+                ProductQR.objects.select_related("product")
+                .filter(qr_token=token, product__in=products_qs)
+                .first()
+            )
+            if qr_obj:
+                product = qr_obj.product
+            elif token.isdigit():
+                product = products_qs.filter(pk=int(token)).first()
+            if not product:
+                product = products_qs.filter(name__iexact=token).first()
+            if not product:
+                return Response(
+                    {"error": f"No product found matching scanned QR '{token[:60]}'."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+        elif product_id:
+            product = products_qs.filter(pk=product_id).first()
+            if not product:
+                return Response({"error": "Product not found."}, status=status.HTTP_404_NOT_FOUND)
+        else:
+            return Response(
+                {"error": "Please scan a product QR code or select a product."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # 2. Resolve Stall(s) (org-scoped)
+        stalls_qs = (
+            WarehouseStall.objects.filter(organization=active_org)
+            if active_org
+            else WarehouseStall.objects.filter(user=request.user)
+        )
+        stall = stalls_qs.filter(pk=stall_id).first() if stall_id else None
+        if not stall:
+            return Response(
+                {"error": "Please select a valid warehouse/store stall."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        to_stall = None
+        if movement_type == "TRANSFER":
+            to_stall = stalls_qs.filter(pk=to_stall_id).first() if to_stall_id else None
+            if not to_stall:
+                return Response(
+                    {"error": "Please select a destination stall for transfer."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if to_stall.id == stall.id:
+                return Response(
+                    {"error": "Destination stall must be different from source stall."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+        # 3. Atomic Stock Update + Audit Log
+        with transaction.atomic():
+            stock, _ = InventoryStock.objects.select_for_update().get_or_create(
+                organization=active_org,
+                product=product,
+                stall=stall,
+                defaults={"user": request.user, "quantity": Decimal("0")},
+            )
+
+            if movement_type == "IN":
+                stock.quantity = stock.quantity + qty
+                stock.save(update_fields=["quantity", "updated_at"])
+                new_qty = stock.quantity
+            elif movement_type == "OUT":
+                if stock.quantity < qty:
+                    return Response(
+                        {
+                            "error": f"Insufficient stock in {stall.name}. Available: {float(stock.quantity):g}, requested OUT: {float(qty):g}."
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                stock.quantity = stock.quantity - qty
+                stock.save(update_fields=["quantity", "updated_at"])
+                new_qty = stock.quantity
+            else:  # TRANSFER
+                if stock.quantity < qty:
+                    return Response(
+                        {
+                            "error": f"Insufficient stock in {stall.name} to transfer. Available: {float(stock.quantity):g}."
+                        },
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+                stock.quantity = stock.quantity - qty
+                stock.save(update_fields=["quantity", "updated_at"])
+                dest_stock, _ = InventoryStock.objects.select_for_update().get_or_create(
+                    organization=active_org,
+                    product=product,
+                    stall=to_stall,
+                    defaults={"user": request.user, "quantity": Decimal("0")},
+                )
+                dest_stock.quantity = dest_stock.quantity + qty
+                dest_stock.save(update_fields=["quantity", "updated_at"])
+                new_qty = dest_stock.quantity
+
+            mv = InventoryMovement.objects.create(
+                user=request.user,
+                organization=active_org,
+                product=product,
+                stall=stall,
+                to_stall=to_stall,
+                movement_type=movement_type,
+                quantity=qty,
+                scanned_qr_code=raw_qr[:200],
+                source=source,
+                reference=str(request.data.get("reference") or "").strip()[:120],
+                remarks=str(request.data.get("remarks") or "").strip()[:255],
+            )
+
+        return Response(
+            {
+                "message": f"{movement_type}: {float(qty):g} × {product.name} ({stall.name}"
+                + (f" → {to_stall.name})" if to_stall else ")"),
+                "movement": {
+                    "id": mv.id,
+                    "movement_type": mv.movement_type,
+                    "product_id": product.id,
+                    "product_name": product.name,
+                    "stall_id": stall.id,
+                    "stall_name": stall.name,
+                    "to_stall_id": to_stall.id if to_stall else None,
+                    "to_stall_name": to_stall.name if to_stall else None,
+                    "quantity": float(qty),
+                    "new_stall_quantity": float(new_qty),
+                    "source": mv.source,
+                    "created_at": mv.created_at.isoformat(),
+                },
+            },
+            status=status.HTTP_201_CREATED,
+        )
+
+
+class InventoryMovementsView(APIView):
+    """GET /sales/inventory/movements/ — Filterable QR scan & stock movement history."""
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from django.db.models import Q
+        from apps.organization.sales.models import InventoryMovement
+
+        active_org = get_active_organization(request.user, request=request)
+        qs = (
+            InventoryMovement.objects.filter(organization=active_org)
+            if active_org
+            else InventoryMovement.objects.filter(user=request.user)
+        ).select_related("product", "stall", "to_stall", "user")
+
+        m_type = str(request.query_params.get("movement_type") or "").strip().upper()
+        if m_type in ("IN", "OUT", "TRANSFER"):
+            qs = qs.filter(movement_type=m_type)
+        stall_id = request.query_params.get("stall_id")
+        if stall_id:
+            qs = qs.filter(Q(stall_id=stall_id) | Q(to_stall_id=stall_id))
+        product_id = request.query_params.get("product_id")
+        if product_id:
+            qs = qs.filter(product_id=product_id)
+        search = str(request.query_params.get("search") or "").strip()
+        if search:
+            qs = qs.filter(
+                Q(product__name__icontains=search)
+                | Q(stall__name__icontains=search)
+                | Q(scanned_qr_code__icontains=search)
+                | Q(reference__icontains=search)
+                | Q(remarks__icontains=search)
+            )
+
+        data = [
+            {
+                "id": m.id,
+                "movement_type": m.movement_type,
+                "product_id": m.product_id,
+                "product_name": m.product.name,
+                "stall_id": m.stall_id,
+                "stall_name": m.stall.name if m.stall else "",
+                "stall_location": m.stall.location_type if m.stall else "",
+                "to_stall_id": m.to_stall_id,
+                "to_stall_name": m.to_stall.name if m.to_stall else "",
+                "quantity": float(m.quantity),
+                "scanned_qr_code": m.scanned_qr_code,
+                "source": m.source,
+                "reference": m.reference,
+                "remarks": m.remarks,
+                "user_name": (m.user.name or m.user.username) if m.user else "",
+                "created_at": m.created_at.isoformat(),
+            }
+            for m in qs[:150]
+        ]
+        return Response(data, status=status.HTTP_200_OK)
