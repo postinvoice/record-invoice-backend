@@ -639,6 +639,61 @@ def get_organization_associated_emails(organization):
     return unique_emails
 
 
+def get_organization_admin_emails(organization, fallback_email=None):
+    """
+    Returns a deduplicated list of all valid email addresses for every ADMIN / OWNER
+    of the given organization (supporting 3+ admins per organization).
+    Includes:
+    - All OrganizationMember users with role in ("OWNER", "ADMIN")
+    - Organization's direct email (organization.email)
+    - Organization owner's account email (organization.user.email)
+    - Organization creator's account email (organization.created_by.email)
+    - Optional fallback_email (e.g., requesting user's email)
+    """
+    emails = []
+    if organization:
+        try:
+            admin_members = (
+                organization.members.filter(role__in=("OWNER", "ADMIN"))
+                .select_related("user")
+                .all()
+            )
+            for member in admin_members:
+                if member.user and member.user.email and "@" in str(member.user.email):
+                    emails.append(str(member.user.email).strip())
+        except Exception:
+            pass
+
+        if organization.email and "@" in str(organization.email):
+            emails.append(str(organization.email).strip())
+
+        if (
+            organization.user
+            and organization.user.email
+            and "@" in str(organization.user.email)
+        ):
+            emails.append(str(organization.user.email).strip())
+
+        if (
+            organization.created_by
+            and organization.created_by.email
+            and "@" in str(organization.created_by.email)
+        ):
+            emails.append(str(organization.created_by.email).strip())
+
+    if fallback_email and "@" in str(fallback_email):
+        emails.append(str(fallback_email).strip())
+
+    seen = set()
+    unique_emails = []
+    for email in emails:
+        norm = email.lower()
+        if norm not in seen:
+            seen.add(norm)
+            unique_emails.append(email)
+    return unique_emails
+
+
 class Draft(models.Model):
     FORM_TYPE_CHOICES = [
         ("invoice", "Invoice"),

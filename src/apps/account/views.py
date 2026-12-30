@@ -814,12 +814,19 @@ class SendOtpView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        from apps.account.models import get_organization_admin_emails
         from apps.account.serializers import EmailValidationSerializer
         serializer = EmailValidationSerializer(data={"email": target_email}, context={"user": request.user})
         if not serializer.is_valid():
             return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
-        success, error = send_otp(target_email, request.user)
+        # Broadcast admin OTP to ALL admins/owners of the active organization
+        target_emails = (
+            get_organization_admin_emails(active_org, fallback_email=target_email)
+            if active_org
+            else [target_email]
+        )
+        success, error = send_otp(target_emails, request.user)
 
         if error:
             return Response(
@@ -831,10 +838,12 @@ class SendOtpView(APIView):
             )
 
         if success:
+            emails_str = ", ".join(target_emails)
             return Response(
                 {
-                    "message": f"Otp has been successfully sent to {target_email}",
+                    "message": f"Otp has been successfully sent to {emails_str}",
                     "email": target_email,
+                    "emails": target_emails,
                     "is_registered_verified": is_registered_verified,
                 },
                 status=status.HTTP_200_OK,
@@ -1932,9 +1941,9 @@ class AiAssistantView(APIView):
     throttle_classes = [AiBillScanThrottle]
 
     def post(self, request):
-        if not (request.user.is_active and (request.user.is_staff or request.user.is_superuser)):
+        if not request.user.is_active:
             return Response(
-                {"error": "AI Assistant is restricted to admin users."},
+                {"error": "Your account is inactive."},
                 status=status.HTTP_403_FORBIDDEN,
             )
 
@@ -1951,11 +1960,13 @@ class AiAssistantView(APIView):
             call_text_ai,
             call_vision_ai,
             decode_and_validate_scan_image,
+            extract_query_keywords,
             make_ai_chat_cache_key,
             postprocess_expense_scan,
             postprocess_invoice_scan,
             postprocess_purchase_scan,
             sanitize_user_prompt_text,
+            should_fetch_org_context,
             validate_image_magic_bytes,
         )
         from apps.core.cache import safe_cache_get, safe_cache_set
@@ -2080,13 +2091,201 @@ class AiAssistantView(APIView):
                     status=status.HTTP_200_OK,
                 )
 
-            # 2. Cached Text Chat
-            cache_key = make_ai_chat_cache_key(app_mode, message)
-            cached = safe_cache_get(cache_key)
-            if isinstance(cached, dict):
-                return Response(cached, status=status.HTTP_200_OK)
+            # 2. Organization-scoped Live RAG for Clients, Sales & Purchases + Cached General Q&A
+            use_live_data = should_fetch_org_context(message)
+            org_context = None
+            cache_key = None
 
-            ai_json = call_text_ai(build_assistant_chat_prompt(message, app_mode=app_mode))
+            if use_live_data:
+                from django.db.models import Count, Q, Sum
+                from apps.organization.purchase.models import PurchaseOrder, Supplier
+                from apps.organization.sales.models import Client, Invoice
+
+                org = get_active_organization(request.user, request=request)
+                currency = (getattr(org, "currency", None) or "NPR") if org else "NPR"
+                keywords = extract_query_keywords(message)
+                lower_msg = message.lower()
+
+                base_clients = (
+                    Client.objects.filter(organization=org)
+                    if org
+                    else Client.objects.filter(user=request.user)
+                )
+                base_invoices = (
+                    Invoice.objects.filter(organization=org)
+                    if org
+                    else Invoice.objects.filter(user=request.user)
+                )
+                base_suppliers = (
+                    Supplier.objects.filter(organization=org)
+                    if org
+                    else Supplier.objects.filter(user=request.user)
+                )
+                base_purchases = (
+                    PurchaseOrder.objects.filter(organization=org)
+                    if org
+                    else PurchaseOrder.objects.filter(user=request.user)
+                )
+
+                # Matched Clients (by entity keywords or latest if asking generally about clients)
+                matched_clients_qs = base_clients.none()
+                if keywords:
+                    q_cli = Q()
+                    for kw in keywords:
+                        q_cli |= (
+                            Q(client_name__icontains=kw)
+                            | Q(contact_person__icontains=kw)
+                            | Q(contact_no__icontains=kw)
+                            | Q(alternate_phone__icontains=kw)
+                        )
+                    matched_clients_qs = base_clients.filter(q_cli).order_by("-created_at")[:8]
+                elif any(w in lower_msg for w in ("client", "customer", "phone", "contact", "number")):
+                    matched_clients_qs = base_clients.order_by("-created_at")[:8]
+
+                matched_clients = []
+                matched_client_ids = []
+                for c in matched_clients_qs:
+                    matched_client_ids.append(c.id)
+                    c_stats = base_invoices.filter(client_id=c.id).aggregate(
+                        inv_count=Count("id"),
+                        total_sales=Sum("total_amount"),
+                        total_due=Sum("due_amount"),
+                    )
+                    matched_clients.append(
+                        {
+                            "name": c.client_name,
+                            "phone": c.contact_no or "",
+                            "alternate_phone": c.alternate_phone or "",
+                            "contact_person": c.contact_person or "",
+                            "email": c.email_address or "",
+                            "address": c.address_line_1 or "",
+                            "pan": c.pan_number or "",
+                            "invoice_count": int(c_stats["inv_count"] or 0),
+                            "total_sales": round(float(c_stats["total_sales"] or 0), 2),
+                            "total_due": round(float(c_stats["total_due"] or 0), 2),
+                        }
+                    )
+
+                # Matched Suppliers
+                matched_suppliers_qs = base_suppliers.none()
+                if keywords:
+                    q_sup = Q()
+                    for kw in keywords:
+                        q_sup |= Q(supplier_name__icontains=kw) | Q(contact_no__icontains=kw)
+                    matched_suppliers_qs = base_suppliers.filter(q_sup).order_by("-created_at")[:6]
+                elif any(w in lower_msg for w in ("supplier", "vendor")):
+                    matched_suppliers_qs = base_suppliers.order_by("-created_at")[:6]
+
+                matched_suppliers = []
+                matched_supplier_ids = []
+                for s in matched_suppliers_qs:
+                    matched_supplier_ids.append(s.id)
+                    s_stats = base_purchases.filter(supplier_id=s.id).aggregate(
+                        po_count=Count("id"),
+                        total_purchase=Sum("total_amount"),
+                        total_due=Sum("due_amount"),
+                    )
+                    matched_suppliers.append(
+                        {
+                            "name": s.supplier_name,
+                            "phone": s.contact_no or "",
+                            "purchase_count": int(s_stats["po_count"] or 0),
+                            "total_purchase": round(float(s_stats["total_purchase"] or 0), 2),
+                            "total_due": round(float(s_stats["total_due"] or 0), 2),
+                        }
+                    )
+
+                org_context = {"currency": currency}
+                if matched_clients:
+                    org_context["clients"] = matched_clients
+                if matched_suppliers:
+                    org_context["suppliers"] = matched_suppliers
+
+                today = timezone.localdate()
+                month_start = today.replace(day=1)
+
+                # Sales summary & recent invoices
+                want_sales = bool(matched_client_ids) or any(
+                    w in lower_msg
+                    for w in ("sale", "invoice", "bill", "due", "overdue", "revenue", "paid", "today", "month", "summary")
+                )
+                if want_sales:
+                    sales_agg = base_invoices.aggregate(
+                        count=Count("id"),
+                        total=Sum("total_amount"),
+                        due=Sum("due_amount"),
+                    )
+                    today_sales = base_invoices.filter(date__date=today).aggregate(total=Sum("total_amount"))["total"] or 0
+                    month_sales = base_invoices.filter(date__date__gte=month_start).aggregate(total=Sum("total_amount"))["total"] or 0
+                    recent_inv_qs = (
+                        base_invoices.filter(client_id__in=matched_client_ids)
+                        if matched_client_ids
+                        else base_invoices
+                    ).select_related("client").order_by("-date", "-id")[:6]
+                    org_context["sales_summary"] = {
+                        "total_invoices": int(sales_agg["count"] or 0),
+                        "total_sales": round(float(sales_agg["total"] or 0), 2),
+                        "total_due": round(float(sales_agg["due"] or 0), 2),
+                        "today_sales": round(float(today_sales), 2),
+                        "this_month_sales": round(float(month_sales), 2),
+                    }
+                    org_context["recent_invoices"] = [
+                        {
+                            "bill_no": inv.bill_number,
+                            "date": inv.date.strftime("%Y-%m-%d") if inv.date else "",
+                            "client": inv.client.client_name if inv.client else (inv.retailer_name or "Walk-in"),
+                            "total": round(float(inv.total_amount or 0), 2),
+                            "due": round(float(inv.due_amount or 0), 2),
+                            "status": inv.invoice_status or "",
+                        }
+                        for inv in recent_inv_qs
+                    ]
+
+                # Purchase summary & recent purchases
+                want_purchases = bool(matched_supplier_ids) or any(
+                    w in lower_msg
+                    for w in ("purchase", "supplier", "vendor", "bought", "today", "month", "summary")
+                )
+                if want_purchases:
+                    po_agg = base_purchases.aggregate(
+                        count=Count("id"),
+                        total=Sum("total_amount"),
+                        due=Sum("due_amount"),
+                    )
+                    today_po = base_purchases.filter(date__date=today).aggregate(total=Sum("total_amount"))["total"] or 0
+                    month_po = base_purchases.filter(date__date__gte=month_start).aggregate(total=Sum("total_amount"))["total"] or 0
+                    recent_po_qs = (
+                        base_purchases.filter(supplier_id__in=matched_supplier_ids)
+                        if matched_supplier_ids
+                        else base_purchases
+                    ).select_related("supplier").order_by("-date", "-id")[:6]
+                    org_context["purchase_summary"] = {
+                        "total_purchases_count": int(po_agg["count"] or 0),
+                        "total_purchase_amount": round(float(po_agg["total"] or 0), 2),
+                        "total_due": round(float(po_agg["due"] or 0), 2),
+                        "today_purchase": round(float(today_po), 2),
+                        "this_month_purchase": round(float(month_po), 2),
+                    }
+                    org_context["recent_purchases"] = [
+                        {
+                            "po_no": po.purchase_order_number,
+                            "date": po.date.strftime("%Y-%m-%d") if po.date else "",
+                            "supplier": po.supplier.supplier_name if po.supplier else (po.contact_person or "Supplier"),
+                            "total": round(float(po.total_amount or 0), 2),
+                            "due": round(float(po.due_amount or 0), 2),
+                            "status": po.purchase_status or "",
+                        }
+                        for po in recent_po_qs
+                    ]
+            else:
+                cache_key = make_ai_chat_cache_key(app_mode, message)
+                cached = safe_cache_get(cache_key)
+                if isinstance(cached, dict):
+                    return Response(cached, status=status.HTTP_200_OK)
+
+            ai_json = call_text_ai(
+                build_assistant_chat_prompt(message, app_mode=app_mode, org_context=org_context)
+            )
             reply = sanitize_user_prompt_text(
                 ai_json.get("reply") or "I'm here to help you navigate Record Invoice!",
                 max_len=600,
@@ -2101,6 +2300,7 @@ class AiAssistantView(APIView):
                 "/sales/createClient",
                 "/orders/create",
                 "/purchase/create",
+                "/purchase/list",
                 "/expense/create",
                 "/expense/list",
                 "/quotation/create/",
@@ -2149,8 +2349,8 @@ class AiAssistantView(APIView):
                 "quick_expense": quick_expense,
                 "suggested_actions": safe_actions,
             }
-            # Cache pure Q&A responses for 5 minutes
-            if quick_expense is None:
+            # Cache only non-org-data pure Q&A responses for 5 minutes (never cache live tenant data)
+            if quick_expense is None and cache_key:
                 safe_cache_set(cache_key, response_payload, timeout=300)
 
             ai_logger.info(
@@ -3059,30 +3259,37 @@ class SetCredentialsWithOtpView(APIView):
 
         # Step 1: Request OTP send
         if request_otp or not otp:
+            from apps.account.models import get_active_organization, get_organization_admin_emails
+            active_org = get_active_organization(user, request=request)
             target_email = user.email
-            if not target_email or "@" not in str(target_email):
-                from apps.account.models import get_active_organization
-                active_org = get_active_organization(user, request=request)
-                if active_org and active_org.email:
-                    target_email = active_org.email
+            if (not target_email or "@" not in str(target_email)) and active_org and active_org.email:
+                target_email = active_org.email
 
-            if not target_email:
+            target_emails = (
+                get_organization_admin_emails(active_org, fallback_email=target_email)
+                if active_org
+                else ([str(target_email).strip()] if target_email and "@" in str(target_email) else [])
+            )
+
+            if not target_emails:
                 return Response(
                     {"error": "No verified email associated with your account to receive OTP."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
 
             from apps.account.email import send_otp
-            success, error = send_otp(target_email, user)
+            success, error = send_otp(target_emails, user)
+            emails_str = ", ".join(target_emails)
             if error:
                 return Response(
-                    {"error": f"Failed to send OTP to {target_email}: {error}"},
+                    {"error": f"Failed to send OTP to {emails_str}: {error}"},
                     status=status.HTTP_503_SERVICE_UNAVAILABLE,
                 )
             return Response(
                 {
-                    "message": f"Verification code sent to {target_email}",
-                    "email": target_email,
+                    "message": f"Verification code sent to {emails_str}",
+                    "email": emails_str,
+                    "emails": target_emails,
                     "otp_sent": True,
                     "otp_required": True,
                 },

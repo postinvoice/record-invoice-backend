@@ -841,28 +841,29 @@ def _mask_email(email: str) -> str:
 
 
 class ProductQRRequestOtpView(APIView):
-    """Send a 4-digit OTP to authorize creating a revised QR for a product."""
+    """Send a 4-digit OTP to all organization admins to authorize creating a revised QR."""
 
     permission_classes = [IsAuthenticated]
 
     def post(self, request, pk):
-        product, active_org = _get_scoped_product_or_404(request, pk)
-        target_email = (getattr(request.user, "email", None) or "").strip()
-        if not target_email and active_org:
-            target_email = (getattr(active_org, "email", None) or "").strip()
+        from apps.account.email import send_otp
+        from apps.account.models import OTP, get_organization_admin_emails
 
-        if not target_email:
+        product, active_org = _get_scoped_product_or_404(request, pk)
+        fallback_email = (getattr(request.user, "email", None) or "").strip()
+        target_emails = get_organization_admin_emails(
+            active_org, fallback_email=fallback_email
+        )
+
+        if not target_emails:
             return Response(
                 {
-                    "error": "No verified email found on your account. Add an email in Settings to receive OTP."
+                    "error": "No verified admin email found for this organization. Add an email in Settings to receive OTP."
                 },
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        from apps.account.email import send_otp
-        from apps.account.models import OTP
-
-        success, err = send_otp(target_email, request.user)
+        success, err = send_otp(target_emails, request.user)
         if not success:
             return Response(
                 {
@@ -872,11 +873,19 @@ class ProductQRRequestOtpView(APIView):
                 status=status.HTTP_500_INTERNAL_SERVER_ERROR,
             )
 
+        masked_list = [_mask_email(e) for e in target_emails]
+        masked_display = ", ".join(masked_list)
         resp = {
             "otp_sent": True,
             "product_id": product.id,
-            "masked_email": _mask_email(target_email),
-            "message": f"OTP sent to {_mask_email(target_email)}",
+            "masked_email": masked_display,
+            "masked_emails": masked_list,
+            "recipient_count": len(target_emails),
+            "message": (
+                f"OTP sent to all {len(target_emails)} organization admins ({masked_display})"
+                if len(target_emails) > 1
+                else f"OTP sent to {masked_display}"
+            ),
         }
         if settings.DEBUG:
             last_otp = OTP.objects.filter(user=request.user).order_by("-id").first()
@@ -4627,24 +4636,28 @@ class OrganizationListCreateView(APIView):
             except Exception:
                 pass
 
-        return Response({
-            "message": "Organization updated successfully",
-            "id": org.id,
-            "name": org.name,
-            "organization_name": org.organization_name,
-            "business_category": org.business_category,
-            "system_type": org.system_type,
-            "country": org.country,
-            "currency": getattr(org, "currency", None) or "NPR",
-            "fiscal_year_start_month": org.fiscal_year_start_month,
-            "invoice_template": getattr(org, "invoice_template", None) or "ird_classic",
-            "logo": getattr(org, "logo", None) or "",
-            "pan_number": getattr(org, "pan_number", None) or "",
-            "vat_number": getattr(org, "vat_number", None) or "",
-            "registration_number": getattr(org, "registration_number", None) or "",
-            "address": getattr(org, "address", None) or "",
-            "phone": getattr(org, "phone", None) or "",
-        }, status=status.HTTP_200_OK)
+        return Response(
+            {
+                "message": "Organization updated successfully",
+                "id": org.id,
+                "name": org.name,
+                "organization_name": org.organization_name,
+                "business_category": org.business_category,
+                "system_type": org.system_type,
+                "country": org.country,
+                "currency": getattr(org, "currency", None) or "NPR",
+                "fiscal_year_start_month": org.fiscal_year_start_month,
+                "invoice_template": getattr(org, "invoice_template", None)
+                or "ird_classic",
+                "logo": getattr(org, "logo", None) or "",
+                "pan_number": getattr(org, "pan_number", None) or "",
+                "vat_number": getattr(org, "vat_number", None) or "",
+                "registration_number": getattr(org, "registration_number", None) or "",
+                "address": getattr(org, "address", None) or "",
+                "phone": getattr(org, "phone", None) or "",
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class OrganizationSetPinView(APIView):
@@ -4737,18 +4750,24 @@ class OrganizationEmailUpdateView(APIView):
                 return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
 
             from apps.account.email import send_otp
+            from apps.account.models import get_organization_admin_emails
 
-            success, error = send_otp(target_email, request.user)
+            target_emails = get_organization_admin_emails(
+                organization, fallback_email=target_email
+            )
+            success, error = send_otp(target_emails, request.user)
             if error:
                 return Response(
                     {"error": error, "detail": str(error)},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+            emails_str = ", ".join(target_emails)
             return Response(
                 {
-                    "message": f"Verification code sent to {target_email}",
+                    "message": f"Verification code sent to {emails_str}",
                     "otp_required": True,
                     "email": target_email,
+                    "emails": target_emails,
                     "target_email": target_email,
                 },
                 status=status.HTTP_200_OK,
