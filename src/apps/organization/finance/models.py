@@ -523,7 +523,19 @@ class FixedAsset(models.Model):
     purchase_date = models.DateField(help_text="Date of acquisition")
     purchase_cost = models.DecimalField(
         max_digits=15, decimal_places=2,
-        help_text="Initial acquisition / capitalized cost",
+        help_text="Initial acquisition / capitalized cost (excluding VAT if vatable)",
+    )
+    is_vatable = models.BooleanField(
+        default=False,
+        help_text="Whether this fixed asset is vatable",
+    )
+    vat_rate = models.DecimalField(
+        max_digits=5, decimal_places=2, default=Decimal("13.00"),
+        help_text="VAT rate % (default 13% in Nepal)",
+    )
+    vat_amount = models.DecimalField(
+        max_digits=15, decimal_places=2, default=Decimal("0.00"),
+        help_text="VAT amount paid on acquisition",
     )
     salvage_value = models.DecimalField(
         max_digits=15, decimal_places=2, default=Decimal("0.00"),
@@ -566,6 +578,23 @@ class FixedAsset(models.Model):
 
     def __str__(self):
         return f"{self.name} ({self.asset_code or 'No Code'})"
+
+    def save(self, *args, **kwargs):
+        if not self.is_vatable:
+            self.vat_amount = Decimal("0.00")
+        elif self.vat_amount is None or self.vat_amount < Decimal("0.00"):
+            base = Decimal(str(self.purchase_cost or 0))
+            rate = Decimal(str(self.vat_rate or 0))
+            self.vat_amount = (base * rate / Decimal("100")).quantize(
+                Decimal("0.01"), rounding=ROUND_HALF_UP
+            )
+        super().save(*args, **kwargs)
+
+    @property
+    def total_cost_with_vat(self) -> Decimal:
+        base = Decimal(str(self.purchase_cost or 0))
+        vat = Decimal(str(self.vat_amount or 0)) if self.is_vatable else Decimal("0.00")
+        return (base + vat).quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
 
     @property
     def effective_depreciation_rate(self) -> Decimal:

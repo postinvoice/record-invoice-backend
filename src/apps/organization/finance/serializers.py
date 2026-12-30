@@ -170,6 +170,9 @@ class FixedAssetSerializer(serializers.ModelSerializer):
     current_book_value = serializers.DecimalField(
         max_digits=15, decimal_places=2, read_only=True
     )
+    total_cost_with_vat = serializers.DecimalField(
+        max_digits=15, decimal_places=2, read_only=True
+    )
     is_warranty_active = serializers.BooleanField(read_only=True)
 
     # Recent depreciations (last 5)
@@ -189,6 +192,10 @@ class FixedAssetSerializer(serializers.ModelSerializer):
             "party_name",
             "purchase_date",
             "purchase_cost",
+            "is_vatable",
+            "vat_rate",
+            "vat_amount",
+            "total_cost_with_vat",
             "salvage_value",
             "useful_life_years",
             "depreciation_method",
@@ -213,6 +220,7 @@ class FixedAssetSerializer(serializers.ModelSerializer):
             "effective_depreciation_rate",
             "accumulated_depreciation",
             "current_book_value",
+            "total_cost_with_vat",
             "is_warranty_active",
             "created_at",
             "updated_at",

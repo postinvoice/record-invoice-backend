@@ -42,6 +42,7 @@ from apps.account.views import (
     SetCredentialsWithOtpView,
     FCMDeviceTokenView,
     UserDashboardView,
+    CompanyContactsView,
 )
 # from .views import UserProfileView
 
@@ -82,6 +83,7 @@ urlpatterns = [
     path("invoice-template/", OrganizationInvoiceTemplateView.as_view(), name="organization-invoice-template"),
     path("ai-scan-bill/", AiBillScanView.as_view(), name="ai-scan-bill"),
     path("ai-assistant/", AiAssistantView.as_view(), name="ai-assistant"),
+    path("contacts/", CompanyContactsView.as_view(), name="company-contacts"),
     path("switch/", SwitchOrganizationView.as_view()),
     path("switch-organization/", SwitchOrganizationView.as_view()),
     path("organizations/switch/", SwitchOrganizationView.as_view()),

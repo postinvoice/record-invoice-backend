@@ -3489,3 +3489,231 @@ class FCMDeviceTokenView(APIView):
             return Response({"message": "FCM token registered successfully."}, status=status.HTTP_200_OK)
         except Exception as e:
             return Response({"error": str(e)}, status=status.HTTP_500_INTERNAL_SERVER_ERROR)
+
+
+class CompanyContactsView(APIView):
+    """
+    GET /api/account/contacts/
+    Unified, organization-scoped phonebook of all registered contacts in the active
+    company: Clients, Suppliers, Employees, Hired Services, Drivers, and Finance Parties.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        import re
+
+        active_org = get_active_organization(request.user, request=request)
+        contacts = []
+        seen_keys = set()
+
+        def _add_contact(
+            cid,
+            name,
+            phone,
+            role_label,
+            category,
+            alternate_phone="",
+            detail="",
+            email="",
+        ):
+            clean_phone = str(phone or "").strip()
+            clean_alt = str(alternate_phone or "").strip()
+            if not clean_phone and not clean_alt:
+                return
+            primary_phone = clean_phone or clean_alt
+            clean_name = str(name or "").strip() or primary_phone
+            digits = re.sub(r"\D+", "", primary_phone)
+            dedup_key = (clean_name.lower(), digits or primary_phone.lower(), category)
+            if dedup_key in seen_keys:
+                return
+            seen_keys.add(dedup_key)
+            contacts.append(
+                {
+                    "id": str(cid),
+                    "name": clean_name,
+                    "phone": primary_phone,
+                    "alternate_phone": clean_alt if clean_alt and clean_alt != primary_phone else "",
+                    "role_label": str(role_label),
+                    "category": str(category),
+                    "detail": str(detail or "").strip(),
+                    "email": str(email or "").strip(),
+                }
+            )
+
+        # 1. Sales Clients
+        try:
+            from apps.organization.sales.models import Client
+
+            clients_qs = (
+                Client.objects.filter(organization=active_org)
+                if active_org
+                else Client.objects.filter(user=request.user)
+            )
+            for c in clients_qs.only(
+                "id",
+                "client_name",
+                "contact_no",
+                "alternate_phone",
+                "contact_person",
+                "address_line_1",
+                "email_address",
+            ):
+                detail = c.contact_person or c.address_line_1 or ""
+                _add_contact(
+                    f"client-{c.id}",
+                    c.client_name,
+                    c.contact_no,
+                    "Client",
+                    "client",
+                    alternate_phone=c.alternate_phone or "",
+                    detail=detail,
+                    email=c.email_address or "",
+                )
+        except Exception:
+            pass
+
+        # 2. Purchase Suppliers
+        try:
+            from apps.organization.purchase.models import Supplier
+
+            suppliers_qs = (
+                Supplier.objects.filter(organization=active_org)
+                if active_org
+                else Supplier.objects.filter(user=request.user)
+            )
+            for s in suppliers_qs.only(
+                "id", "supplier_name", "contact_no", "address_line_1", "email_address"
+            ):
+                _add_contact(
+                    f"supplier-{s.id}",
+                    s.supplier_name,
+                    s.contact_no,
+                    "Supplier",
+                    "supplier",
+                    detail=getattr(s, "address_line_1", "") or "",
+                    email=getattr(s, "email_address", "") or "",
+                )
+        except Exception:
+            pass
+
+        # 3. HRM Employees & Hired Services / Drivers (org-scoped)
+        if active_org:
+            try:
+                from apps.organization.hrm.models import (
+                    Employee,
+                    ServiceProvider,
+                    ServiceVehicle,
+                )
+
+                for emp in Employee.objects.filter(organization=active_org).only(
+                    "id",
+                    "name",
+                    "phone",
+                    "email",
+                    "emergency_contact_name",
+                    "emergency_contact_phone",
+                ):
+                    if emp.phone:
+                        _add_contact(
+                            f"employee-{emp.id}",
+                            emp.name,
+                            emp.phone,
+                            "Employee",
+                            "employee",
+                            email=emp.email or "",
+                        )
+                    if emp.emergency_contact_phone:
+                        _add_contact(
+                            f"employee-emg-{emp.id}",
+                            emp.emergency_contact_name or f"{emp.name} (Emergency)",
+                            emp.emergency_contact_phone,
+                            "Emergency Contact",
+                            "employee",
+                            detail=f"For {emp.name}",
+                        )
+
+                for sp in ServiceProvider.objects.filter(organization=active_org).only(
+                    "id", "name", "service_type", "contact_person", "phone", "email"
+                ):
+                    svc_type = ""
+                    try:
+                        svc_type = sp.get_service_type_display() or ""
+                    except Exception:
+                        svc_type = ""
+                    role_lbl = f"Hired Service · {svc_type}" if svc_type else "Hired Service"
+                    _add_contact(
+                        f"service-{sp.id}",
+                        sp.name,
+                        sp.phone,
+                        role_lbl,
+                        "hired_service",
+                        detail=sp.contact_person or "",
+                        email=sp.email or "",
+                    )
+
+                for veh in ServiceVehicle.objects.filter(
+                    provider__organization=active_org
+                ).select_related("provider").only(
+                    "id", "driver_name", "driver_phone", "vehicle_number", "provider__name"
+                ):
+                    if veh.driver_phone:
+                        driver_label = veh.driver_name or f"Driver ({veh.vehicle_number or veh.provider.name})"
+                        role_lbl = (
+                            f"Hired Service · Driver ({veh.vehicle_number})"
+                            if veh.vehicle_number
+                            else "Hired Service · Driver"
+                        )
+                        _add_contact(
+                            f"driver-{veh.id}",
+                            driver_label,
+                            veh.driver_phone,
+                            role_lbl,
+                            "hired_service",
+                            detail=veh.provider.name if veh.provider else "",
+                        )
+            except Exception:
+                pass
+
+        # 4. Finance Parties (Banks, Lenders, Customers, Suppliers)
+        try:
+            from apps.organization.finance.models import Party
+
+            parties_qs = (
+                Party.objects.filter(organization=active_org)
+                if active_org
+                else Party.objects.filter(user=request.user)
+            )
+            for p in parties_qs.only(
+                "id", "name", "phone", "email", "address", "is_bank", "is_customer", "is_supplier"
+            ):
+                if p.is_bank:
+                    role_lbl = "Bank / Finance"
+                elif p.is_supplier:
+                    role_lbl = "Supplier (Finance)"
+                elif p.is_customer:
+                    role_lbl = "Client (Finance)"
+                else:
+                    role_lbl = "Finance Party"
+                _add_contact(
+                    f"party-{p.id}",
+                    p.name,
+                    p.phone,
+                    role_lbl,
+                    "other",
+                    detail=p.address or "",
+                    email=p.email or "",
+                )
+        except Exception:
+            pass
+
+        contacts.sort(key=lambda item: (item["name"].lower(), item["role_label"].lower()))
+
+        return Response(
+            {
+                "organization_name": active_org.name if active_org else "",
+                "total": len(contacts),
+                "contacts": contacts,
+            },
+            status=status.HTTP_200_OK,
+        )
