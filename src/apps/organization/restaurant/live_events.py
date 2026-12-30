@@ -15,13 +15,13 @@ from apps.core.cache import safe_cache_get, safe_cache_set
 logger = logging.getLogger(__name__)
 
 _MEM_LOCK = threading.Lock()
-_MEM_STORE: dict[int, dict] = {}
+_MEM_STORE: dict[tuple[str, int], dict] = {}
 _MAX_EVENTS = 25
 _EVENT_TTL_SECONDS = 3600
 
 
-def _cache_key(org_id: int) -> str:
-    return f"restaurant:live_events:{org_id}"
+def _cache_key(org_id: int, channel: str = "restaurant") -> str:
+    return f"{channel}:live_events:{org_id}"
 
 
 def publish_restaurant_event(
@@ -33,15 +33,16 @@ def publish_restaurant_event(
     message: str = "",
     play_sound: bool = True,
     meta: dict | None = None,
+    channel: str = "restaurant",
 ) -> dict:
-    """Append a live event for an organization and increment its monotonic version."""
-    key = _cache_key(org_id)
+    """Append a live event for an organization channel and increment its monotonic version."""
+    key = _cache_key(org_id, channel)
     now_iso = timezone.now().isoformat()
 
     state = safe_cache_get(key)
     if not isinstance(state, dict):
         with _MEM_LOCK:
-            state = dict(_MEM_STORE.get(org_id) or {"version": 0, "events": []})
+            state = dict(_MEM_STORE.get((channel, org_id)) or {"version": 0, "events": []})
 
     next_ver = int(state.get("version") or 0) + 1
     event = {
@@ -63,18 +64,20 @@ def publish_restaurant_event(
     new_state = {"version": next_ver, "events": events}
     safe_cache_set(key, new_state, timeout=_EVENT_TTL_SECONDS)
     with _MEM_LOCK:
-        _MEM_STORE[org_id] = new_state
+        _MEM_STORE[(channel, org_id)] = new_state
 
     return event
 
 
-def get_restaurant_events(org_id: int, since_version: int = 0) -> dict:
+def get_restaurant_events(
+    org_id: int, since_version: int = 0, channel: str = "restaurant"
+) -> dict:
     """Read live events newer than `since_version` with zero database queries."""
-    key = _cache_key(org_id)
+    key = _cache_key(org_id, channel)
     state = safe_cache_get(key)
     if not isinstance(state, dict):
         with _MEM_LOCK:
-            state = _MEM_STORE.get(org_id) or {"version": 0, "events": []}
+            state = _MEM_STORE.get((channel, org_id)) or {"version": 0, "events": []}
 
     current_ver = int(state.get("version") or 0)
     events = state.get("events") or []

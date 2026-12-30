@@ -9,6 +9,7 @@ from django.db import connection, router, transaction, IntegrityError
 from django.db.models import Sum, Q, F
 from django.db.models.functions import TruncDate, TruncMonth
 from django.core.exceptions import ObjectDoesNotExist
+from django.utils import timezone
 
 # from apps.utils.clients_utils import decrypt_client_data
 from django.conf import settings
@@ -805,6 +806,72 @@ class ProductView(APIView):
         except Exception:
             pass
 
+    def _apply_initial_stall_placements(self, raw_items, saved_products, user, active_org):
+        if not isinstance(raw_items, list) or not saved_products:
+            return
+        from decimal import Decimal, InvalidOperation
+        from apps.organization.sales.models import (
+            InventoryMovement,
+            InventoryStock,
+            WarehouseStall,
+        )
+
+        stalls_qs = (
+            WarehouseStall.objects.filter(organization=active_org)
+            if active_org
+            else WarehouseStall.objects.filter(user=user)
+        )
+
+        for raw_item, product in zip(raw_items, saved_products):
+            if not isinstance(raw_item, dict):
+                continue
+            raw_stall_qr = str(raw_item.get("initial_stall_qr") or "").strip()
+            raw_stall_id = raw_item.get("initial_stall_id")
+            raw_qty = raw_item.get("initial_quantity")
+            if not raw_stall_qr and not raw_stall_id:
+                continue
+
+            stall = None
+            if raw_stall_qr:
+                stall_token = _extract_stall_qr_token(raw_stall_qr)
+                stall = (
+                    stalls_qs.filter(qr_token=stall_token).first()
+                    or stalls_qs.filter(code__iexact=stall_token).first()
+                )
+            elif raw_stall_id:
+                stall = stalls_qs.filter(pk=raw_stall_id).first()
+            if not stall:
+                continue
+
+            try:
+                qty = Decimal(str(raw_qty)) if raw_qty not in (None, "") else Decimal("0")
+            except (InvalidOperation, TypeError, ValueError):
+                qty = Decimal("0")
+            if qty <= 0:
+                continue
+
+            stock, _ = InventoryStock.objects.select_for_update().get_or_create(
+                organization=active_org,
+                product=product,
+                stall=stall,
+                defaults={"user": user, "quantity": Decimal("0")},
+            )
+            stock.quantity = stock.quantity + qty
+            stock.save(update_fields=["quantity", "updated_at"])
+
+            InventoryMovement.objects.create(
+                user=user,
+                organization=active_org,
+                product=product,
+                stall=stall,
+                movement_type="IN",
+                quantity=qty,
+                scanned_qr_code=raw_stall_qr[:200],
+                source="QR_SCAN" if raw_stall_qr else "MANUAL",
+                reference="Initial Product Creation",
+                remarks=f"Opening stock placed in {stall.name}",
+            )
+
     def post(self, request):
         serializer = ProductSerializer(data=request.data, many=True)
         if serializer.is_valid():
@@ -814,6 +881,9 @@ class ProductView(APIView):
                     saved_products = serializer.save(user=request.user, organization=active_org)
                     self._sync_department_store_purchase_products(
                         saved_products, request.user, active_org
+                    )
+                    self._apply_initial_stall_placements(
+                        request.data, saved_products, request.user, active_org
                     )
                 bump_cache_version(
                     "sales_products", get_org_or_user_scope(request.user, active_org)
@@ -5119,6 +5189,72 @@ def _extract_qr_token_from_scan(raw_code: str) -> str:
     return cleaned
 
 
+def _extract_stall_qr_token(raw_code: str) -> str:
+    """Extract clean stall qr_token from URL (?stall_qr=<token> or /stall/<token>), STALL:<token>, or raw token."""
+    cleaned = str(raw_code or "").strip()
+    if not cleaned:
+        return ""
+    if "stall_qr=" in cleaned:
+        return cleaned.split("stall_qr=")[-1].split("&")[0].split("#")[0].strip("/")
+    if "/stall/" in cleaned:
+        return cleaned.split("/stall/")[-1].split("?")[0].split("#")[0].strip("/")
+    if cleaned.upper().startswith("STALL:"):
+        return cleaned[6:].strip()
+    return cleaned
+
+
+def _publish_inventory_event(active_org, event_type, *, title="", message="", meta=None):
+    """Fire-and-forget live inventory event so other devices (desktop/mobile) refresh instantly."""
+    if not active_org:
+        return
+    try:
+        from apps.organization.restaurant.live_events import publish_restaurant_event
+
+        publish_restaurant_event(
+            active_org.id,
+            event_type,
+            title=title,
+            message=message,
+            play_sound=False,
+            meta=meta or {},
+            channel="inventory",
+        )
+    except Exception:
+        # Live updates are best-effort; never break the stock transaction.
+        pass
+
+
+def _serialize_warehouse_stall(stall, active_org=None, total_units=0.0, product_count=0):
+    from apps.organization.sales.models import generate_stall_qr_token
+
+    if not stall.qr_token:
+        stall.qr_token = generate_stall_qr_token()
+        stall.qr_version = stall.qr_version or 1
+        stall.qr_generated_at = timezone.now()
+        stall.save(update_fields=["qr_token", "qr_version", "qr_generated_at"])
+
+    org = active_org or stall.organization
+    return {
+        "id": stall.id,
+        "name": stall.name,
+        "code": stall.code,
+        "zone": stall.zone,
+        "location_type": stall.location_type,
+        "capacity": stall.capacity,
+        "notes": stall.notes,
+        "qr_token": stall.qr_token,
+        "qr_version": int(stall.qr_version or 1),
+        "qr_generated_at": (
+            stall.qr_generated_at.isoformat() if stall.qr_generated_at else None
+        ),
+        "company_name": getattr(org, "name", "") if org else "",
+        "is_active": stall.is_active,
+        "total_units": float(total_units or 0),
+        "product_count": int(product_count or 0),
+        "created_at": stall.created_at.isoformat() if stall.created_at else "",
+    }
+
+
 class WarehouseStallView(APIView):
     """GET/POST/PATCH/DELETE warehouse & store stalls for the active organization."""
 
@@ -5138,7 +5274,7 @@ class WarehouseStallView(APIView):
     def get(self, request, pk=None):
         from django.db.models import Count, Q, Sum
 
-        qs, _ = self._scope_qs(request)
+        qs, active_org = self._scope_qs(request)
         if pk:
             stall = qs.filter(pk=pk).first()
             if not stall:
@@ -5156,39 +5292,26 @@ class WarehouseStallView(APIView):
                     "updated_at",
                 )
             )
-            return Response(
-                {
-                    "id": stall.id,
-                    "name": stall.name,
-                    "code": stall.code,
-                    "zone": stall.zone,
-                    "location_type": stall.location_type,
-                    "capacity": stall.capacity,
-                    "notes": stall.notes,
-                    "is_active": stall.is_active,
-                    "stocks": stocks,
-                },
-                status=status.HTTP_200_OK,
+            payload = _serialize_warehouse_stall(
+                stall,
+                active_org=active_org,
+                total_units=sum(float(s["quantity"] or 0) for s in stocks),
+                product_count=len(stocks),
             )
+            payload["stocks"] = stocks
+            return Response(payload, status=status.HTTP_200_OK)
 
         stalls = qs.annotate(
             total_units=Sum("stocks__quantity"),
             product_count=Count("stocks", filter=Q(stocks__quantity__gt=0)),
         )
         data = [
-            {
-                "id": s.id,
-                "name": s.name,
-                "code": s.code,
-                "zone": s.zone,
-                "location_type": s.location_type,
-                "capacity": s.capacity,
-                "notes": s.notes,
-                "is_active": s.is_active,
-                "total_units": float(s.total_units or 0),
-                "product_count": int(s.product_count or 0),
-                "created_at": s.created_at.isoformat(),
-            }
+            _serialize_warehouse_stall(
+                s,
+                active_org=active_org,
+                total_units=s.total_units,
+                product_count=s.product_count,
+            )
             for s in stalls
         ]
         return Response(data, status=status.HTTP_200_OK)
@@ -5223,24 +5346,21 @@ class WarehouseStallView(APIView):
             capacity=capacity,
             notes=str(request.data.get("notes") or "").strip()[:500],
         )
+        _publish_inventory_event(
+            active_org,
+            "STALL_CREATED",
+            title=f"Stall created: {stall.name}",
+            meta={"stall_id": stall.id},
+        )
         return Response(
-            {
-                "id": stall.id,
-                "name": stall.name,
-                "code": stall.code,
-                "zone": stall.zone,
-                "location_type": stall.location_type,
-                "capacity": stall.capacity,
-                "notes": stall.notes,
-                "is_active": stall.is_active,
-                "total_units": 0,
-                "product_count": 0,
-            },
+            _serialize_warehouse_stall(stall, active_org=active_org),
             status=status.HTTP_201_CREATED,
         )
 
     def patch(self, request, pk):
-        qs, _ = self._scope_qs(request)
+        from django.db.models import Sum
+
+        qs, active_org = self._scope_qs(request)
         stall = qs.filter(pk=pk).first()
         if not stall:
             return Response({"error": "Stall not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -5263,22 +5383,26 @@ class WarehouseStallView(APIView):
         if "is_active" in request.data:
             stall.is_active = bool(request.data.get("is_active"))
         stall.save()
+        active_stocks = stall.stocks.filter(quantity__gt=0)
+        total_units = active_stocks.aggregate(total=Sum("quantity"))["total"] or 0
+        _publish_inventory_event(
+            active_org,
+            "STALL_UPDATED",
+            title=f"Stall updated: {stall.name}",
+            meta={"stall_id": stall.id},
+        )
         return Response(
-            {
-                "id": stall.id,
-                "name": stall.name,
-                "code": stall.code,
-                "zone": stall.zone,
-                "location_type": stall.location_type,
-                "capacity": stall.capacity,
-                "notes": stall.notes,
-                "is_active": stall.is_active,
-            },
+            _serialize_warehouse_stall(
+                stall,
+                active_org=active_org,
+                total_units=total_units,
+                product_count=active_stocks.count(),
+            ),
             status=status.HTTP_200_OK,
         )
 
     def delete(self, request, pk):
-        qs, _ = self._scope_qs(request)
+        qs, active_org = self._scope_qs(request)
         stall = qs.filter(pk=pk).first()
         if not stall:
             return Response({"error": "Stall not found."}, status=status.HTTP_404_NOT_FOUND)
@@ -5287,8 +5411,157 @@ class WarehouseStallView(APIView):
                 {"error": "Cannot delete a stall that still has stock. Move or scan items out first."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+        stall_name = stall.name
         stall.delete()
+        _publish_inventory_event(
+            active_org, "STALL_DELETED", title=f"Stall deleted: {stall_name}"
+        )
         return Response(status=status.HTTP_204_NO_CONTENT)
+
+
+class WarehouseStallQRRequestOtpView(APIView):
+    """Send a 4-digit OTP to organization admins to authorize regenerating an existing stall's QR."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        from apps.account.email import send_otp
+        from apps.account.models import OTP, get_organization_admin_emails
+        from apps.organization.sales.models import WarehouseStall
+
+        active_org = get_active_organization(request.user, request=request)
+        qs = (
+            WarehouseStall.objects.filter(organization=active_org)
+            if active_org
+            else WarehouseStall.objects.filter(user=request.user)
+        )
+        stall = qs.filter(pk=pk).first()
+        if not stall:
+            return Response({"error": "Stall not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        fallback_email = (getattr(request.user, "email", None) or "").strip()
+        target_emails = get_organization_admin_emails(
+            active_org, fallback_email=fallback_email
+        )
+        if not target_emails:
+            return Response(
+                {
+                    "error": "No verified admin email found for this organization. Add an email in Settings to receive OTP."
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        success, err = send_otp(target_emails, request.user)
+        if not success:
+            return Response(
+                {"error": "Failed to send OTP email. Please try again."},
+                status=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            )
+
+        masked_list = [_mask_email(e) for e in target_emails]
+        masked_display = ", ".join(masked_list)
+        resp = {
+            "otp_sent": True,
+            "stall_id": stall.id,
+            "masked_email": masked_display,
+            "masked_emails": masked_list,
+            "recipient_count": len(target_emails),
+            "message": (
+                f"OTP sent to all {len(target_emails)} organization admins ({masked_display})"
+                if len(target_emails) > 1
+                else f"OTP sent to {masked_display}"
+            ),
+        }
+        if settings.DEBUG:
+            last_otp = OTP.objects.filter(user=request.user).order_by("-id").first()
+            if last_otp and last_otp.otp:
+                resp["dev_otp"] = str(last_otp.otp)
+        return Response(resp, status=status.HTTP_200_OK)
+
+
+class WarehouseStallQRRegenerateView(APIView):
+    """Regenerate a stall's QR token after verifying an admin OTP."""
+
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        from django.db.models import Sum
+        from apps.account.models import OTP
+        from apps.organization.sales.models import WarehouseStall, generate_stall_qr_token
+
+        active_org = get_active_organization(request.user, request=request)
+        qs = (
+            WarehouseStall.objects.filter(organization=active_org)
+            if active_org
+            else WarehouseStall.objects.filter(user=request.user)
+        )
+        stall = qs.filter(pk=pk).first()
+        if not stall:
+            return Response({"error": "Stall not found."}, status=status.HTTP_404_NOT_FOUND)
+
+        data = request.data if isinstance(request.data, dict) else {}
+
+        # Any already-formed stall with an existing qr_token requires OTP verification
+        if stall.qr_token:
+            supplied_otp = str(data.get("otp") or "").strip()
+            if not supplied_otp:
+                return Response(
+                    {
+                        "otp_required": True,
+                        "error": "OTP verification is required to regenerate this stall's QR code.",
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            last_otp = OTP.objects.filter(user=request.user).order_by("-id").first()
+            is_expired = bool(
+                last_otp
+                and last_otp.created_at
+                and (timezone.now() - last_otp.created_at) > timedelta(minutes=10)
+            )
+            if (
+                not last_otp
+                or is_expired
+                or not hmac.compare_digest(str(last_otp.otp), supplied_otp)
+            ):
+                return Response(
+                    {
+                        "error": "Invalid or expired OTP. Please request a new OTP and try again."
+                    },
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            # Consume OTP so it cannot be replayed
+            OTP.objects.filter(user=request.user).delete()
+
+        with transaction.atomic():
+            new_token = generate_stall_qr_token()
+            while WarehouseStall.objects.filter(qr_token=new_token).exists():
+                new_token = generate_stall_qr_token()
+            stall.qr_token = new_token
+            stall.qr_version = int(stall.qr_version or 1) + 1
+            stall.qr_generated_at = timezone.now()
+            stall.save(update_fields=["qr_token", "qr_version", "qr_generated_at", "updated_at"])
+
+        active_stocks = stall.stocks.filter(quantity__gt=0)
+        total_units = active_stocks.aggregate(total=Sum("quantity"))["total"] or 0
+        _publish_inventory_event(
+            active_org,
+            "STALL_QR_REGENERATED",
+            title=f"Stall QR regenerated: {stall.name}",
+            meta={"stall_id": stall.id, "qr_version": stall.qr_version},
+        )
+        return Response(
+            {
+                "message": f'Stall "{stall.name}" QR regenerated (v{stall.qr_version}).',
+                "stall": _serialize_warehouse_stall(
+                    stall,
+                    active_org=active_org,
+                    total_units=total_units,
+                    product_count=active_stocks.count(),
+                ),
+            },
+            status=status.HTTP_200_OK,
+        )
 
 
 class InventorySummaryView(APIView):
@@ -5323,9 +5596,9 @@ class InventorySummaryView(APIView):
             else InventoryMovement.objects.filter(user=request.user)
         )
         products_qs = (
-            Product.objects.filter(organization=active_org, status=True)
+            Product.objects.filter(organization=active_org)
             if active_org
-            else Product.objects.filter(user=request.user, status=True)
+            else Product.objects.filter(user=request.user)
         )
 
         today = timezone.localdate()
@@ -5404,7 +5677,7 @@ class InventorySummaryView(APIView):
 
         products_list = sorted(
             product_map.values(),
-            key=lambda x: (-x["total_qty"], x["product_name"].lower()),
+            key=lambda x: (-x["total_qty"], (x["product_name"] or "").lower()),
         )
 
         return Response(
@@ -5464,10 +5737,34 @@ class InventoryScanView(APIView):
             )
 
         raw_qr = str(request.data.get("qr_code") or "").strip()
+        raw_stall_qr = str(request.data.get("stall_qr_code") or "").strip()
+        raw_to_stall_qr = str(request.data.get("to_stall_qr_code") or "").strip()
         product_id = request.data.get("product_id")
         stall_id = request.data.get("stall_id")
         to_stall_id = request.data.get("to_stall_id")
-        source = "QR_SCAN" if raw_qr else "MANUAL"
+        source = "QR_SCAN" if (raw_qr or raw_stall_qr) else "MANUAL"
+
+        stalls_qs = (
+            WarehouseStall.objects.filter(organization=active_org)
+            if active_org
+            else WarehouseStall.objects.filter(user=request.user)
+        )
+
+        # Resolve stall by scanned Stall QR if provided
+        stall = None
+        if raw_stall_qr:
+            stall_token = _extract_stall_qr_token(raw_stall_qr)
+            stall = (
+                stalls_qs.filter(qr_token=stall_token).first()
+                or stalls_qs.filter(code__iexact=stall_token).first()
+            )
+            if not stall:
+                return Response(
+                    {"error": f"No stall found matching scanned Stall QR '{stall_token[:60]}'."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+        elif stall_id:
+            stall = stalls_qs.filter(pk=stall_id).first()
 
         # 1. Resolve Product (org-scoped)
         products_qs = (
@@ -5504,25 +5801,26 @@ class InventoryScanView(APIView):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # 2. Resolve Stall(s) (org-scoped)
-        stalls_qs = (
-            WarehouseStall.objects.filter(organization=active_org)
-            if active_org
-            else WarehouseStall.objects.filter(user=request.user)
-        )
-        stall = stalls_qs.filter(pk=stall_id).first() if stall_id else None
+        # 2. Validate Stall(s) (org-scoped)
         if not stall:
             return Response(
-                {"error": "Please select a valid warehouse/store stall."},
+                {"error": "Please select a stall or scan a valid Stall QR."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
         to_stall = None
         if movement_type == "TRANSFER":
-            to_stall = stalls_qs.filter(pk=to_stall_id).first() if to_stall_id else None
+            if raw_to_stall_qr:
+                to_token = _extract_stall_qr_token(raw_to_stall_qr)
+                to_stall = (
+                    stalls_qs.filter(qr_token=to_token).first()
+                    or stalls_qs.filter(code__iexact=to_token).first()
+                )
+            elif to_stall_id:
+                to_stall = stalls_qs.filter(pk=to_stall_id).first()
             if not to_stall:
                 return Response(
-                    {"error": "Please select a destination stall for transfer."},
+                    {"error": "Please select or scan a destination stall for transfer."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
             if to_stall.id == stall.id:
@@ -5530,6 +5828,20 @@ class InventoryScanView(APIView):
                     {"error": "Destination stall must be different from source stall."},
                     status=status.HTTP_400_BAD_REQUEST,
                 )
+
+        # Optional client idempotency key: lets phones safely retry a scan after a dropped
+        # connection / closed tab without ever double-counting stock.
+        import re as _re
+
+        raw_cid = str(request.data.get("client_request_id") or "").strip()
+        client_ref = ""
+        if raw_cid:
+            if not _re.fullmatch(r"[A-Za-z0-9_-]{8,64}", raw_cid):
+                return Response(
+                    {"error": "Invalid client_request_id."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            client_ref = f"cid:{raw_cid}"
 
         # 3. Atomic Stock Update + Audit Log
         with transaction.atomic():
@@ -5539,6 +5851,31 @@ class InventoryScanView(APIView):
                 stall=stall,
                 defaults={"user": request.user, "quantity": Decimal("0")},
             )
+
+            # Re-check AFTER taking the row lock so concurrent retries of the same scan serialize.
+            if client_ref:
+                dup = InventoryMovement.objects.filter(
+                    organization=active_org, user=request.user, reference=client_ref
+                ).first()
+                if dup:
+                    return Response(
+                        {
+                            "message": f"{dup.movement_type}: {float(dup.quantity):g} \u00d7 {product.name} ({stall.name}) \u2014 already recorded",
+                            "duplicate": True,
+                            "movement": {
+                                "id": dup.id,
+                                "movement_type": dup.movement_type,
+                                "product_id": product.id,
+                                "product_name": product.name,
+                                "stall_id": stall.id,
+                                "stall_name": stall.name,
+                                "quantity": float(dup.quantity),
+                                "source": dup.source,
+                                "created_at": dup.created_at.isoformat(),
+                            },
+                        },
+                        status=status.HTTP_200_OK,
+                    )
 
             if movement_type == "IN":
                 stock.quantity = stock.quantity + qty
@@ -5585,9 +5922,27 @@ class InventoryScanView(APIView):
                 quantity=qty,
                 scanned_qr_code=raw_qr[:200],
                 source=source,
-                reference=str(request.data.get("reference") or "").strip()[:120],
+                reference=client_ref
+                or str(request.data.get("reference") or "").strip()[:120],
                 remarks=str(request.data.get("remarks") or "").strip()[:255],
             )
+
+        _publish_inventory_event(
+            active_org,
+            f"STOCK_{movement_type}",
+            title=f"{movement_type}: {float(qty):g} \u00d7 {product.name}",
+            message=(
+                f"{stall.name}" + (f" \u2192 {to_stall.name}" if to_stall else "")
+                + f" \u00b7 by {request.user.name or request.user.username}"
+            ),
+            meta={
+                "movement_id": mv.id,
+                "product_id": product.id,
+                "stall_id": stall.id,
+                "to_stall_id": to_stall.id if to_stall else None,
+                "source": source,
+            },
+        )
 
         return Response(
             {
@@ -5669,3 +6024,96 @@ class InventoryMovementsView(APIView):
             for m in qs[:150]
         ]
         return Response(data, status=status.HTTP_200_OK)
+
+
+class InventoryEventsPingView(APIView):
+    """
+    GET /sales/inventory/events/ping/?since=<version>
+    Zero-DB-query Redis live feed so any device (desktop dashboard, other employees'
+    phones) refreshes instantly when someone scans stock IN / OUT / TRANSFER.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from apps.organization.restaurant.live_events import get_restaurant_events
+
+        active_org = get_active_organization(request.user, request=request)
+        if not active_org:
+            return Response(
+                {"version": 0, "events": []}, status=status.HTTP_200_OK
+            )
+        try:
+            since = max(0, int(request.query_params.get("since") or 0))
+        except (TypeError, ValueError):
+            since = 0
+        resp = Response(
+            get_restaurant_events(active_org.id, since_version=since, channel="inventory"),
+            status=status.HTTP_200_OK,
+        )
+        resp["Cache-Control"] = "no-store"
+        return resp
+
+
+class WarehouseStallByQRView(APIView):
+    """
+    GET /sales/inventory/stalls/by-qr/?token=<stall qr token | stall code | full scan URL>
+    Lets an employee's phone resolve a scanned Stall QR into the stall (org-scoped)
+    along with its current stock so the mobile scan screen can show live quantities.
+    """
+
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request):
+        from django.db.models import Sum
+        from apps.organization.sales.models import WarehouseStall
+
+        raw = str(request.query_params.get("token") or "").strip()[:300]
+        token = _extract_stall_qr_token(raw)
+        if not token:
+            return Response(
+                {"error": "Stall QR token is required."}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        active_org = get_active_organization(request.user, request=request)
+        qs = (
+            WarehouseStall.objects.filter(organization=active_org)
+            if active_org
+            else WarehouseStall.objects.filter(user=request.user)
+        )
+        stall = qs.filter(qr_token=token).first() or qs.filter(code__iexact=token).first()
+        if not stall:
+            return Response(
+                {"error": "No stall matches this QR. It may have been regenerated."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+        if not stall.is_active:
+            return Response(
+                {"error": "This stall is inactive."}, status=status.HTTP_400_BAD_REQUEST
+            )
+
+        stocks = list(
+            stall.stocks.filter(quantity__gt=0)
+            .select_related("product")
+            .order_by("product__name")
+            .values("product_id", "product__name", "product__size", "quantity")[:200]
+        )
+        total_units = stall.stocks.filter(quantity__gt=0).aggregate(
+            total=Sum("quantity")
+        )["total"] or 0
+        payload = _serialize_warehouse_stall(
+            stall,
+            active_org=active_org,
+            total_units=total_units,
+            product_count=len(stocks),
+        )
+        payload["stocks"] = [
+            {
+                "product_id": s["product_id"],
+                "product_name": s["product__name"],
+                "size": s["product__size"] or "",
+                "quantity": float(s["quantity"]),
+            }
+            for s in stocks
+        ]
+        return Response(payload, status=status.HTTP_200_OK)

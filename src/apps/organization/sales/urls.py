@@ -31,6 +31,10 @@ from apps.organization.sales.views import (
     OrganizationEmailUpdateView,
     ClientReportAPIView,
     WarehouseStallView,
+    WarehouseStallQRRequestOtpView,
+    WarehouseStallQRRegenerateView,
+    WarehouseStallByQRView,
+    InventoryEventsPingView,
     InventorySummaryView,
     InventoryScanView,
     InventoryMovementsView,
@@ -95,7 +99,27 @@ urlpatterns = [
     # Warehouse & Stall QR Inventory Tracking
     path("inventory/summary/", InventorySummaryView.as_view(), name="inventory-summary"),
     path("inventory/stalls/", WarehouseStallView.as_view(), name="inventory-stalls"),
+    path(
+        "inventory/stalls/by-qr/",
+        WarehouseStallByQRView.as_view(),
+        name="inventory-stall-by-qr",
+    ),
+    path(
+        "inventory/events/ping/",
+        InventoryEventsPingView.as_view(),
+        name="inventory-events-ping",
+    ),
     path("inventory/stalls/<int:pk>/", WarehouseStallView.as_view(), name="inventory-stall-detail"),
+    path(
+        "inventory/stalls/<int:pk>/qr/request-otp/",
+        WarehouseStallQRRequestOtpView.as_view(),
+        name="inventory-stall-qr-request-otp",
+    ),
+    path(
+        "inventory/stalls/<int:pk>/qr/regenerate/",
+        WarehouseStallQRRegenerateView.as_view(),
+        name="inventory-stall-qr-regenerate",
+    ),
     path("inventory/scan/", InventoryScanView.as_view(), name="inventory-scan"),
     path("inventory/movements/", InventoryMovementsView.as_view(), name="inventory-movements"),
 ]

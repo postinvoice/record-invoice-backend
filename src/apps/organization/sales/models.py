@@ -802,6 +802,10 @@ class Support(models.Model):
 # ---------------------------------------------------------------------------
 
 
+def generate_stall_qr_token():
+    return secrets.token_urlsafe(18)
+
+
 class WarehouseStall(models.Model):
     """Physical stall / rack / bay / store shelf where manufactured or purchased products are stored."""
 
@@ -830,6 +834,14 @@ class WarehouseStall(models.Model):
     )
     capacity = models.PositiveIntegerField(null=True, blank=True)
     notes = models.TextField(blank=True, default="")
+    qr_token = models.CharField(
+        max_length=64,
+        unique=True,
+        db_index=True,
+        default=generate_stall_qr_token,
+    )
+    qr_version = models.PositiveIntegerField(default=1)
+    qr_generated_at = models.DateTimeField(default=timezone.now)
     is_active = models.BooleanField(default=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
